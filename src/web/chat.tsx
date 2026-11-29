@@ -843,6 +843,14 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
   const forget = (p: Pending) => updatePending(id, (ps) => ps.filter((q) => q.key !== p.key));
   // bumped when the agent switches to another conversation (/clear): start over
   const [generation, setGeneration] = useState(0);
+  // too far behind: the latest page is shown, and what was shown before is held here until
+  // scrolling up has loaded the gap between them (then they are joined again)
+  const behind = useRef(false);
+  const held = useRef<{ items: ChatItem[]; page: { start: number; hasMore: boolean; pending: boolean }; end: number } | null>(null);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const pageRef = useRef(page);
+  pageRef.current = page;
 
   // initial page (tail of the log), then the live stream from where it ended
   useEffect(() => {
@@ -877,6 +885,11 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
             reset: () => {
               dropCache(id);
               logRef.current = undefined;
+              held.current = null;
+              setGeneration((g) => g + 1);
+            },
+            behind: () => {
+              behind.current = true;
               setGeneration((g) => g + 1);
             },
           },
@@ -893,7 +906,11 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
           if (cancelled) return;
           const j = joinTail(cached, p);
           arrived(id, j.items.slice(cached.items.length));
-          if (j.page !== cached.page) stick.current = true; // replaced, not joined: start at the bottom
+          if (j.page !== cached.page) {
+            stick.current = true; // replaced, not joined: start at the bottom
+            // the same conversation: the cached part joins on again once scrolling up gets there
+            if (cached.log && p.log === cached.log && cached.items.length) held.current = { items: cached.items, page: cached.page, end: cached.end };
+          }
           setItems(j.items);
           setPage(j.page);
           logRef.current = p.log;
@@ -901,10 +918,30 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
         })
         // offline: keep showing the cache; the stream catches up once the server is reachable
         .catch(() => !cancelled && begin(cached.end));
+    } else if (behind.current) {
+      // far behind: the latest page, joined to what's shown when they meet, else shown on its own
+      // with what was there held for when scrolling up reaches it
+      behind.current = false;
+      const was = { items: itemsRef.current, page: pageRef.current, end: endRef.current };
+      api<Page>('GET', `/_tw/api/sessions/${id}/messages?limit=30`)
+        .then((p) => {
+          if (cancelled) return;
+          if (p.log === logRef.current && p.start <= was.end && was.items.length) {
+            setItems([...was.items, ...p.items.filter((i) => offsetOf(i) >= was.end)]);
+          } else {
+            if (p.log === logRef.current && was.items.length && was.page) held.current = { items: was.items, page: was.page, end: was.end };
+            stick.current = true;
+            setItems(p.items);
+            setPage({ start: p.start, hasMore: p.hasMore, pending: !!p.pending });
+          }
+          logRef.current = p.log;
+          begin(p.end);
+        })
+        .catch(() => !cancelled && begin(was.end));
     } else {
-      // starting over (another conversation, or too far behind): what's shown stays up until
-      // the latest page is here
+      // starting over (another conversation): what's shown stays up until the new page is here
       stick.current = true;
+      held.current = null;
       api<Page>('GET', `/_tw/api/sessions/${id}/messages?limit=30`)
         .then((p) => {
           if (cancelled) return;
@@ -1011,8 +1048,16 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
       const p = await api<Page>('GET', `/_tw/api/sessions/${id}/messages?before=${page.start}&limit=30`);
       const el = scroller.current!;
       anchor.current = { height: el.scrollHeight, top: el.scrollTop };
-      setItems((cur) => [...p.items, ...cur]);
-      setPage((pg) => ({ ...pg!, start: p.start, hasMore: p.hasMore }));
+      const h = held.current;
+      if (h && p.start <= h.end) {
+        // the gap is filled: what was shown before joins on again, no need to load it twice
+        held.current = null;
+        setItems((cur) => [...h.items, ...p.items.filter((i) => offsetOf(i) >= h.end), ...cur]);
+        setPage((pg) => ({ ...pg!, start: h.page.start, hasMore: h.page.hasMore }));
+      } else {
+        setItems((cur) => [...p.items, ...cur]);
+        setPage((pg) => ({ ...pg!, start: p.start, hasMore: p.hasMore }));
+      }
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -1046,6 +1091,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
       setLoadingOlder(true);
       try {
         const p = await api<Page>('GET', `/_tw/api/sessions/${id}/messages?before=${page.start}&limit=10&until=${off}`);
+        if (held.current && p.start <= held.current.end) held.current = null; // loaded past it already
         setItems((cur) => [...p.items, ...cur]);
         setPage((pg) => ({ ...pg!, start: p.start, hasMore: p.hasMore }));
       } catch (e: any) {

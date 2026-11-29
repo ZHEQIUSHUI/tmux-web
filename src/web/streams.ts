@@ -8,6 +8,8 @@ export interface SessionHandlers {
   msg: (items: any[], end: number) => void;
   state: (st: any) => void;
   reset: () => void;
+  /** too far behind to send everything since: show the latest page instead */
+  behind: () => void;
 }
 interface Sub {
   /** where the chat is: byte offset reached, and which conversation log */
@@ -43,6 +45,7 @@ function reopen() {
       msg: route((s, d) => s.on.msg(d.data, d.end ?? 0)),
       state: route((s, d) => s.on.state(d.data)),
       reset: route((s) => s.on.reset()),
+      behind: route((s) => s.on.behind()),
     },
     (ok) => subs.forEach((s) => s.link(ok)),
     { fresh: true },
