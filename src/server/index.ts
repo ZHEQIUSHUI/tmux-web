@@ -289,6 +289,10 @@ route('GET', '/_tw/api/sessions/:id/messages', async (req, res, [id], url) => {
     // log: which conversation this is (a /clear starts a new log), so a client cache can tell
     sendJson(req, res, 200, { ...(await readPage(row.agent, live.host, file, before, limit, until)), log: path.posix.basename(file) });
   } catch (e: any) {
+    // the log was deleted (Claude Code removes logs unused for cleanupPeriodDays, 30 by default):
+    // say so instead of an error; anything the agent writes from now on shows up as usual
+    const gone = await live.host.shText('[ -e "$1" ] && echo y || echo n', [file]).then((o) => o.trim() === 'n', () => false);
+    if (gone) return sendJson(req, res, 200, { items: [], start: 0, end: 0, hasMore: false, gone: true, log: path.posix.basename(file) });
     throw new HttpError(502, `读取对话记录失败：${e.message}`);
   }
 });
@@ -570,6 +574,8 @@ function followSession(row: SessionRow, live: LiveSession, offset: number, log: 
       .catch(() => 0);
     if (closed) return;
     if (size - offset > GAP_MAX) return send('behind', 0);
+    // the log was deleted and has been started again: the page's offsets are from the old one
+    if (size && size < offset) return send('reset', 0);
     following = file;
     stopFollow = followLog(row.agent, host, file, offset, (items, end) => send('msg', items, end));
   };

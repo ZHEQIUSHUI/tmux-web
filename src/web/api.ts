@@ -67,6 +67,8 @@ export interface Page {
   end: number;
   hasMore: boolean;
   pending?: boolean;
+  /** the log file was deleted (Claude Code cleans up logs unused for 30 days) */
+  gone?: boolean;
   /** which conversation log (changes on /clear) */
   log?: string;
 }

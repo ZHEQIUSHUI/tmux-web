@@ -555,7 +555,7 @@ function usePending(id: number): Pending[] {
 /** What a chat view had, so coming back to a session shows it at once (and where you were). */
 export interface ChatCache {
   items: ChatItem[];
-  page: { start: number; hasMore: boolean; pending: boolean };
+  page: { start: number; hasMore: boolean; pending: boolean; gone?: boolean };
   /** log offset the live stream continues from */
   end: number;
   at: number;
@@ -589,7 +589,7 @@ const offsetOf = (it: ChatItem) => Number(it.id.split(':')[0]);
 function joinTail(c: ChatCache | undefined, pg: Page): Pick<ChatCache, 'items' | 'page'> {
   if (c && c.log && pg.log === c.log && pg.start <= c.end && c.items.length)
     return { items: [...c.items, ...pg.items.filter((i) => offsetOf(i) >= c.end)], page: c.page };
-  return { items: pg.items, page: { start: pg.start, hasMore: pg.hasMore, pending: !!pg.pending } };
+  return { items: pg.items, page: { start: pg.start, hasMore: pg.hasMore, pending: !!pg.pending, gone: pg.gone } };
 }
 export const CACHE_FRESH_MS = 30 * 60 * 1000;
 
@@ -797,7 +797,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
   const isClaude = session.agent === 'claude';
   // shown right away when you press send; removed once the agent's log has the message
   const pending = usePending(session.id);
-  const [page, setPage] = useState<{ start: number; hasMore: boolean; pending: boolean } | null>(cached?.page ?? null);
+  const [page, setPage] = useState<ChatCache['page'] | null>(cached?.page ?? null);
   const endRef = useRef(cached?.end ?? 0);
   const [state, setState] = useState<{ status: Status; preview: string; error?: string; choices?: Choices | null; suggestion?: string }>({ status: session.status, preview: '' });
   // the live screen grows at the bottom: keep its end in view
@@ -846,7 +846,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
   // too far behind: the latest page is shown, and what was shown before is held here until
   // scrolling up has loaded the gap between them (then they are joined again)
   const behind = useRef(false);
-  const held = useRef<{ items: ChatItem[]; page: { start: number; hasMore: boolean; pending: boolean }; end: number } | null>(null);
+  const held = useRef<{ items: ChatItem[]; page: ChatCache['page']; end: number } | null>(null);
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const pageRef = useRef(page);
@@ -932,7 +932,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
             if (p.log === logRef.current && was.items.length && was.page) held.current = { items: was.items, page: was.page, end: was.end };
             stick.current = true;
             setItems(p.items);
-            setPage({ start: p.start, hasMore: p.hasMore, pending: !!p.pending });
+            setPage({ start: p.start, hasMore: p.hasMore, pending: !!p.pending, gone: p.gone });
           }
           logRef.current = p.log;
           begin(p.end);
@@ -946,7 +946,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
         .then((p) => {
           if (cancelled) return;
           setItems(p.items);
-          setPage({ start: p.start, hasMore: p.hasMore, pending: !!p.pending });
+          setPage({ start: p.start, hasMore: p.hasMore, pending: !!p.pending, gone: p.gone });
           logRef.current = p.log;
           begin(p.end);
         })
@@ -1171,7 +1171,15 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
             </button>
           )}
           {page && !items.length && (
-            <div class="empty">{session.agent === 'bash' ? 'Shell 会话没有对话记录，请切换到「终端」。' : page.pending ? '还没有对话。在下方输入开始。' : '没有消息'}</div>
+            <div class="empty">
+              {session.agent === 'bash'
+                ? 'Shell 会话没有对话记录，请切换到「终端」。'
+                : page.gone
+                  ? `这个会话之前的对话记录文件已经不在了（${isClaude ? 'Claude Code 会自动删除 30 天没用过的对话记录' : '被删除了'}），之前的消息看不到了。会话本身还在，接着发消息就行，新的对话会照常显示；「终端」里也还能看到最近的内容。`
+                  : page.pending
+                    ? '还没有对话。在下方输入开始。'
+                    : '没有消息'}
+            </div>
           )}
           {!page && !error && <div class="empty">加载中…</div>}
           {blocks.map((b) => (b.kind === 'tools' ? <ToolGroup key={b.items[0].id} sid={id} items={b.items} onExpand={expand} /> : <Message key={b.it.id} sid={id} it={b.it} hit={b.it.id === hit} onExpand={expand} onRewind={canRewind ? rewind : undefined} />))}
