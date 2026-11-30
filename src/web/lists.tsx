@@ -9,7 +9,7 @@ import { Chevron, Icon, Modal, ThemeSwitch } from './ui';
 // ---------------- activity: order, unread ----------------
 
 /**
- * How far back the recent section reaches, per browser: a slider over 10-minute steps up to an
+ * How far back the recent section reaches, per account (kept on the server, a copy in the browser): a slider over 10-minute steps up to an
  * hour, then hours up to a day. Hidden is a separate switch, so the reach is kept for turning it back on.
  */
 const RECENT_STEPS = [10, 20, 30, 40, 50, ...Array.from({ length: 24 }, (_, i) => (i + 1) * 60)];
@@ -39,8 +39,23 @@ export function useRecentMinutes(): [number, (m: number) => void] {
       if (m) store.set('tw:recent-min', String(snap(m)));
       store.set('tw:recent-off', m ? null : '1');
       dispatchEvent(new Event('tw:recent'));
+      // kept for the account too, so other devices (and this one after its storage is cleared) have it
+      api('PUT', '/_tw/api/me/prefs', m ? { recentMin: snap(m), recentOff: false } : { recentOff: true }).catch(() => {});
     },
   ];
+}
+
+/** The account's saved setting (from the server) wins over what this browser had. */
+export function applyRecentPref(p: Me['prefs'] = {}) {
+  // nothing saved for the account yet: what this browser was set to becomes the account's
+  if (p.recentMin === undefined && p.recentOff === undefined) {
+    if (store.get('tw:recent-min') !== null || store.get('tw:recent-off') !== null)
+      api('PUT', '/_tw/api/me/prefs', readHidden() ? { recentOff: true, recentMin: readReach() } : { recentMin: readReach(), recentOff: false }).catch(() => {});
+    return;
+  }
+  if (typeof p.recentMin === 'number') store.set('tw:recent-min', String(snap(p.recentMin)));
+  if (typeof p.recentOff === 'boolean') store.set('tw:recent-off', p.recentOff ? '1' : null);
+  dispatchEvent(new Event('tw:recent'));
 }
 
 function RecentModal({ minutes, onPick, onClose }: { minutes: number; onPick: (m: number) => void; onClose: () => void }) {

@@ -10,6 +10,8 @@ export interface Me {
   groups: number[];
   /** server-side launch defaults, shown in the new-session dialog */
   defaults?: { codexArgs?: string };
+  /** view settings kept on the server for the account, the same on every device */
+  prefs?: { recentMin?: number; recentOff?: boolean };
 }
 
 export interface SessionInfo {

@@ -59,7 +59,22 @@ function publicUser(u: UserRow) {
     seeAllSessions: !!u.see_all_sessions,
     groups: groupIdsOf(u.id),
     defaults: { codexArgs: config.codexArgs },
+    prefs: readPrefs(u),
   };
+}
+
+/** View settings kept per account (so every device has them): name → check of the value. */
+const PREFS: Record<string, (v: unknown) => boolean> = {
+  recentMin: (v) => typeof v === 'number' && v > 0 && v <= 24 * 60,
+  recentOff: (v) => typeof v === 'boolean',
+};
+function readPrefs(u: UserRow): Record<string, unknown> {
+  try {
+    const o = JSON.parse(u.prefs || '{}');
+    return o && typeof o === 'object' ? o : {};
+  } catch {
+    return {};
+  }
 }
 
 function requireUser(req: IncomingMessage): UserRow {
@@ -116,6 +131,15 @@ route('POST', '/_tw/api/logout', (req, res) => {
 
 route('GET', '/_tw/api/me', (req, res) => {
   sendJson(req, res, 200, publicUser(requireUser(req)));
+});
+
+route('PUT', '/_tw/api/me/prefs', async (req, res) => {
+  const user = requireUser(req);
+  const b = await readJson(req);
+  const prefs = readPrefs(user);
+  for (const [k, ok] of Object.entries(PREFS)) if (k in b && ok(b[k])) prefs[k] = b[k];
+  q.setPrefs.run(JSON.stringify(prefs), user.id);
+  sendJson(req, res, 200, prefs);
 });
 
 route('POST', '/_tw/api/me/password', async (req, res) => {

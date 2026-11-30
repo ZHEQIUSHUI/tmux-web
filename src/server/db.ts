@@ -16,6 +16,8 @@ export interface UserRow {
   /** admin only: explicitly opt in to seeing and operating other accounts' sessions and hosts */
   see_all_sessions: number;
   created_at: number;
+  /** the account's view settings (JSON), the same on every device */
+  prefs: string;
 }
 
 export interface GroupRow {
@@ -176,9 +178,11 @@ for (const [col, ddl] of [
 }
 
 addColumn('users', 'see_all_sessions', 'alter table users add column see_all_sessions integer not null default 0');
+addColumn('users', 'prefs', "alter table users add column prefs text not null default '{}'");
 
 export const q = {
   userById: db.prepare<[number], UserRow>('select * from users where id = ?'),
+  setPrefs: db.prepare<[string, number]>('update users set prefs = ? where id = ?'),
   userByName: db.prepare<[string], UserRow>('select * from users where username = ?'),
   users: db.prepare<[], UserRow>('select * from users order by id'),
   userCount: db.prepare<[], { n: number }>('select count(*) as n from users'),

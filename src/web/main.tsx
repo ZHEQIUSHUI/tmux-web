@@ -3,6 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { api, type Me } from './api';
 import { applyLayout, coarsePointer, followTurns, layoutPref } from './lib';
 import { Shell } from './shell';
+import { applyRecentPref } from './lists';
 import { chatCache, type ChatCache } from './chat';
 import { clearChats, loadChats } from './chat-store';
 import { clearSessionSnapshot } from './session-store';
@@ -59,6 +60,7 @@ let lastUser = 0;
 let accountEpoch = 0;
 async function signedIn(m: Me): Promise<Me> {
   const epoch = ++accountEpoch;
+  applyRecentPref(m.prefs);
   if (lastUser && lastUser !== m.id) chatCache.clear(); // another account on this page
   lastUser = m.id;
   // The saved chats usually arrive in a few milliseconds. If storage is slow or blocked, show
