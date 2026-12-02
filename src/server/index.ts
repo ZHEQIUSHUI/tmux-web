@@ -469,6 +469,8 @@ for (const [prefix, scope] of FILE_SCOPES) {
       'Content-Length': end - start + 1,
       'Accept-Ranges': 'bytes',
       ...(range ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
+      // the file's own name when saved (right-click → save, or ?download=1: the 下载 link)
+      'Content-Disposition': `${url.searchParams.get('download') ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(path.posix.basename(p))}`,
       'Cache-Control': 'private, no-cache',
     });
     if (end < start) return void res.end();

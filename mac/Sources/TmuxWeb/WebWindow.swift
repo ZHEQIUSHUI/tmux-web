@@ -165,8 +165,10 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
       config.websiteDataStore = .default()
     }
     config.userContentController.add(self, name: "twNotify")
+    config.userContentController.addUserScript(PageWebView.menuTargetScript)
     config.preferences.setValue(true, forKey: "developerExtrasEnabled")
-    let web = WKWebView(frame: .zero, configuration: config)
+    let web = PageWebView(frame: .zero, configuration: config)
+    web.downloads = self
     web.allowsBackForwardNavigationGestures = false
     web.setValue(false, forKey: "drawsBackground")
     web.navigationDelegate = self
@@ -451,7 +453,8 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
 
   /// target=_blank (an original image…): a window of its own, same login
   func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-    let v = WKWebView(frame: .zero, configuration: c)
+    let v = PageWebView(frame: .zero, configuration: c)
+    v.downloads = self
     v.uiDelegate = self
     v.navigationDelegate = self
     let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -510,5 +513,47 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     sender.orderOut(nil)
     return false
+  }
+}
+
+/// The page's view. WebKit's own 下载视频 / 下载图片 / 下载链接的文件 menu items do nothing in an app
+/// (they need Safari's download handling): they are pointed at a download of ours instead, of the
+/// file under the pointer (the page notes it on right-click, see menuTargetScript).
+final class PageWebView: WKWebView {
+  weak var downloads: WKDownloadDelegate?
+
+  private static let downloadItems: Set<String> = [
+    "WKMenuItemIdentifierDownloadMediaToDisk", "WKMenuItemIdentifierDownloadImage", "WKMenuItemIdentifierDownloadLinkedFile",
+  ]
+
+  /// on right-click: the address of the video, audio, image or link under the pointer
+  static let menuTargetScript = WKUserScript(
+    source: """
+      addEventListener('contextmenu', (e) => {
+        const media = e.target.closest && e.target.closest('video, audio, img');
+        const link = e.target.closest && e.target.closest('a[href]');
+        window.__twMenu = { media: media ? media.currentSrc || media.src || '' : '', link: link ? link.href : '' };
+      }, true);
+      """,
+    injectionTime: .atDocumentStart, forMainFrameOnly: false)
+
+  override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+    for item in menu.items {
+      guard let id = item.identifier?.rawValue, Self.downloadItems.contains(id) else { continue }
+      item.target = self
+      item.action = #selector(downloadFromMenu(_:))
+      item.representedObject = id
+    }
+    super.willOpenMenu(menu, with: event)
+  }
+
+  @objc private func downloadFromMenu(_ item: NSMenuItem) {
+    let key = (item.representedObject as? String) == "WKMenuItemIdentifierDownloadLinkedFile" ? "link" : "media"
+    evaluateJavaScript("(window.__twMenu || {}).\(key) || ''") { [weak self] value, _ in
+      guard let self, let s = value as? String, !s.isEmpty, let url = URL(string: s, relativeTo: self.url)?.absoluteURL,
+        ["http", "https"].contains(url.scheme ?? "")
+      else { return NSSound.beep() }
+      self.startDownload(using: URLRequest(url: url)) { [weak self] d in d.delegate = self?.downloads }
+    }
   }
 }

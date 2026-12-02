@@ -74,11 +74,14 @@ export function imageUrl(href: string, c: ImageCtx | null = ctx): string | null 
  */
 export const shown = (url: string, width = 1280) => (/^\/_tw\/api\/.*\/(file-)?image\?/.test(url) ? `${url}&w=${width}` : url);
 
+/** the same audio/video file, sent as a download under its own name */
+export const downloadUrl = (url: string) => (/\/file-media\?/.test(url) ? `${url}&download=1` : url);
+
 export const imageHtml = (url: string, alt: string) => {
   const media = mediaKind(url);
   // preload="metadata": only the length and first frame until it's played
   if (media)
-    return `<span class="md-media ${media}"><${media} controls preload="metadata" src="${esc(url)}"${alt ? ` title="${esc(alt)}"` : ''}></${media}>${alt ? `<span class="md-media-alt">${esc(alt)}</span>` : ''}</span>`;
+    return `<span class="md-media ${media}"><${media} controls preload="metadata" src="${esc(url)}"${alt ? ` title="${esc(alt)}"` : ''}></${media}><span class="md-media-alt">${alt ? `<span>${esc(alt)}</span>` : ''}<a class="md-media-dl" href="${esc(downloadUrl(url))}" download>下载</a></span></span>`;
   return `<a class="md-img" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="点开查看"><img src="${esc(shown(url))}" alt="${esc(alt)}" loading="lazy" decoding="async"></a>`;
 };
 

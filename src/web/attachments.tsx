@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { attachmentHint, type Attachment, type AttachmentKind } from './attachment';
 import { filePreviewHref } from './lib';
-import { shown } from './markdown';
+import { downloadUrl, shown } from './markdown';
 
 const q = (p: string) => encodeURIComponent(p);
 
@@ -127,6 +127,9 @@ function MediaCard({ sid, item }: { sid: number; item: Attachment }) {
         <FileKindIcon kind={media} />
         <a href={filePreviewHref(sid, item.path)} target="_blank" rel="noopener noreferrer" title="在新页面打开">
           {item.name}
+        </a>
+        <a class="md-media-dl" href={downloadUrl(url)} download>
+          下载
         </a>
       </div>
       {media === 'audio' ? <audio controls preload="metadata" src={url} title={item.name} /> : <video controls preload="metadata" src={url} title={item.name} />}

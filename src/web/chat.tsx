@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api, type ChatItem, type Page, type SessionInfo, type Status } from './api';
-import { mediaKind, renderMarkdown, shown, splitImages } from './markdown';
+import { downloadUrl, mediaKind, renderMarkdown, shown, splitImages } from './markdown';
 import { markdownForUpload, parseAttachments, withoutLeadingImageBang } from './attachment';
 import { ChatAttachments } from './attachments';
 import { hydrateMermaid } from './mermaid-lazy';
@@ -24,6 +24,12 @@ function Images({ list }: { list: { url: string; alt: string }[] }) {
           return (
             <span key={im.url} class={`md-media ${media}`} onClick={(e) => e.stopPropagation()}>
               {media === 'audio' ? <audio controls preload="metadata" src={im.url} title={im.alt} /> : <video controls preload="metadata" src={im.url} title={im.alt} />}
+              <span class="md-media-alt">
+                {im.alt && <span>{im.alt}</span>}
+                <a class="md-media-dl" href={downloadUrl(im.url)} download>
+                  下载
+                </a>
+              </span>
             </span>
           );
         return (
