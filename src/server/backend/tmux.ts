@@ -8,12 +8,35 @@ import type { PaneCapture, PaneStream, PaneTarget, SessionBackend } from './type
  */
 const tmux = (socket: string, ...args: string[]) => ['tmux', '-u', '-L', socket, '-f', '/dev/null', ...args];
 
-async function run(t: PaneTarget, args: string[], input?: string | Buffer): Promise<string> {
+async function run(t: PaneTarget, args: string[], input?: string | Buffer, healed = false): Promise<string> {
   try {
     return (await t.host.exec(tmux(t.socket, ...args), input)).toString('utf8');
   } catch (e: any) {
+    const gone = /error connecting to (\/\S+) \(No such file or directory\)/.exec(e.message);
+    if (gone && !healed && (await recreateSocket(t, gone[1]))) return run(t, args, input, true);
     e.message = `tmux ${args[0]}: ${e.message}`;
     throw e;
+  }
+}
+
+/**
+ * The tmux server is running but its socket file is gone: something cleaned /tmp (some systems
+ * delete files there that look unused for 10 days). Every new tmux command then fails, though the
+ * sessions are fine. A server that gets SIGUSR1 creates its socket again (tmux's own way back).
+ * The server is found by the socket it still listens on. True if one was told.
+ */
+async function recreateSocket(t: PaneTarget, path: string): Promise<boolean> {
+  const script = `pid=$(ss -xlpn 2>/dev/null | awk -v p="$1" '$5 == p' | grep -o 'pid=[0-9]*' | head -n 1 | cut -d= -f2)
+[ -n "$pid" ] || exit 3
+mkdir -p -m 700 "$(dirname "$1")" && kill -USR1 "$pid" || exit 3
+for i in 1 2 3 4 5 6 7 8 9 10; do [ -S "$1" ] && exit 0; sleep 0.1; done
+exit 3`;
+  try {
+    await t.host.exec(['sh', '-c', script, 'sh', path]);
+    console.warn(`tmux socket ${path} on ${t.host.label} was gone: recreated`);
+    return true;
+  } catch {
+    return false;
   }
 }
 
