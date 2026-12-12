@@ -249,9 +249,9 @@ export class LiveSession extends EventEmitter {
       if (!this.screen) return;
       await this.screen.flush();
       if (!this.screen) return;
-      const { status, preview, mode, update, background, choices, suggestion: suggested } = this.screen.analyze();
-      // a turn that is still held busy (holdBusy) has no suggestion yet
-      const st = this.holdBusy(status);
+      const { status, preview, mode, update, background, choices, suggestion: suggested, explicitIdle } = this.screen.analyze();
+      // a turn that is still held busy (holdBusy) has no suggestion yet; explicit idle (e.g. AGY's "? for shortcuts") drops busy right away
+      const st = explicitIdle ? 'idle' : this.holdBusy(status);
       const suggestion = st === 'idle' ? suggested : '';
       const choicesKey = JSON.stringify(choices);
       if (mode !== this.mode || update !== this.update || background !== this.background || choicesKey !== JSON.stringify(this.choices) || suggestion !== this.suggestion) {

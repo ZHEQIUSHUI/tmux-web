@@ -234,6 +234,59 @@ test('agy: screen recognizes busy, footer modes, arrow trust prompt, and ignores
   );
   await idle.flush();
   assert.equal(idle.analyze().status, 'idle');
+  assert.equal(idle.analyze().explicitIdle, true);
   assert.equal(idle.hasPromptInput(), false);
   idle.dispose();
+
+  // AGY live preview immediately shows spinner right under echoed user prompt (no blank line between them)
+  const gen = new Screen(80, 20);
+  gen.write(
+    Buffer.from(
+      `\r\n${sep}\r\n> Run echo hi with\r\n  BypassSandbox true\r\n⣾  Generating...\r\n└ Tip: Use /btw\r\n${sep}\r\n>\r\n${sep}\r\nesc to cancel                             auto · Gemini 4 Neon · low`,
+    ),
+  );
+  await gen.flush();
+  const ga = gen.analyze();
+  assert.equal(ga.status, 'busy');
+  assert.match(ga.preview, /Generating\.\.\./);
+  gen.dispose();
+
+  // AGY command permission prompt with column-0 wrapped option lines is detected as waiting + choices
+  const perm = new Screen(80, 25);
+  perm.write(
+    Buffer.from(
+      [
+        '',
+        sep,
+        '> Run command: ls /tmp',
+        '',
+        'Command',
+        sep,
+        '',
+        'Requesting permission for:',
+        '   ls /tmp',
+        '',
+        'Run this command?',
+        '> 1. Yes, run command',
+        "  2. Yes, and always allow in this conversation for commands that start with",
+        "'ls'",
+        "  3. Yes, and always allow for commands that start with 'ls' (Persist to",
+        'settings.json)',
+        '  4. No, cancel',
+        '',
+        '  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command',
+        'esc to cancel                                 accept-edits · Gemini 4 Neon · low',
+      ].join('\r\n'),
+    ),
+  );
+  await perm.flush();
+  const pa = perm.analyze();
+  assert.equal(pa.status, 'waiting');
+  assert.equal(pa.choices?.arrow, true);
+  assert.equal(pa.choices?.question, 'Run this command?（ls /tmp）');
+  assert.equal(pa.choices?.options.length, 4);
+  assert.equal(pa.choices?.options[0].selected, true);
+  assert.match(pa.choices?.options[1].label ?? '', /start with 'ls'$/);
+  assert.match(pa.choices?.options[2].label ?? '', /Persist to settings\.json\)$/);
+  perm.dispose();
 });

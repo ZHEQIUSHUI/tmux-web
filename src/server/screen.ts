@@ -13,10 +13,11 @@ const FOOTER_BUSY = /esc to interrupt|esc to cancel|Press up to edit queued mess
 // Active spinner lines right above the input box (narrow window where footer drops "esc to interrupt",
 // Claude's "✻ Working… (12s · ↓ 1.2k tokens)", Codex's "Working (3s • ...)", AGY's "⣷  Generating..." / "⣟  Running command... 3s")
 const SPINNER_BUSY = /^\s*\S?\s*[A-Z][\w-]*…\s*\(\s*\d+[hms]|^\s*\S?\s*Working\s*\(\d+[hms]|^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]\s+\S/im;
-// A confirmation without a numbered menu (for example a shell's y/n question, or AGY's "↑/↓ Navigate · enter Confirm").
+// A confirmation without a numbered menu (for example a shell's y/n question, or AGY's "↑/↓ Navigate · ...").
 // Only the very bottom of the screen counts: the conversation above can quote these words without asking us
 // anything, which used to leave Codex sessions stuck on "等待确认".
-const PLAIN_CONFIRM = /(?:\(y\/n\)|Press enter to continue|Enter to confirm|enter Confirm|Do you want to .*\?)/i;
+// Slash-command autocomplete ("tab Complete") is excluded so typing "/" isn't treated as waiting.
+const PLAIN_CONFIRM = /(?:\(y\/n\)|Press enter to continue|Enter to confirm|enter Confirm|Do you want to .*\?|↑\/↓\s*Navigate(?![^\n]*tab Complete))/i;
 const MODES: [RegExp, string][] = [
   [/bypass permissions on/i, 'bypassPermissions'],
   [/accept edits on/i, 'acceptEdits'],
@@ -51,18 +52,32 @@ const ARROW_ITEM = /^\s{2,}(.*\S)\s*$/;
 export function findChoices(lines: string[]): Choices | null {
   const options: Choices['options'] = [];
   let question = '';
+  let questionIdx = -1;
   let optionEnd = -1;
+  let wrapped: string[] = [];
+  let wrappedCount = 0;
   for (let i = lines.length - 1; i >= Math.max(0, lines.length - 40); i--) {
     const l = lines[i].replace(/^\s*│\s?/, '').replace(/\s?│\s*$/, '');
     const m = OPTION.exec(l);
     if (m) {
       if (optionEnd === -1) optionEnd = i;
-      options.unshift({ n: Number(m[2]), label: m[3].trim(), selected: !!m[1] });
+      const suffix = wrapped.length ? ' ' + wrapped.join(' ') : '';
+      wrapped = [];
+      wrappedCount = 0;
+      options.unshift({ n: Number(m[2]), label: (m[3].trim() + suffix).trim(), selected: !!m[1] });
       continue;
     }
     if (!options.length) continue; // hints below the menu
     if (!l.trim() || SEPARATOR.test(l) || /^\s{3,}\S/.test(l)) continue; // option descriptions, rules
+    // Before reaching option 1, short non-indented lines between options are terminal-wrapped
+    // continuations of the option above (e.g. AGY's wrapped permission choices).
+    if (options[0].n > 1 && wrappedCount < 4) {
+      wrapped.unshift(l.trim());
+      wrappedCount++;
+      continue;
+    }
     question = l.trim();
+    questionIdx = i;
     break;
   }
   // the last run starting at 1
@@ -70,12 +85,29 @@ export function findChoices(lines: string[]): Choices | null {
   const run = start === -1 ? [] : options.slice(start);
   const consecutive = run.every((o, i) => o.n === i + 1);
   if (run.length && consecutive && run.some((o) => o.selected)) {
+    const below = lines.slice(optionEnd + 1);
     // Codex echoes old menus and user prompts above its live composer. A prompt/input line below
     // the options means this menu is history, not something waiting for a choice now.
-    for (const l of lines.slice(optionEnd + 1)) {
+    for (const l of below) {
       if (PROMPT_LINE.test(l) && !OPTION.test(l.replace(/^\s*│\s?/, '').replace(/\s?│\s*$/, ''))) return null;
     }
-    return { question, options: run };
+    // AGY's permission prompts show "Requesting permission for:\n  <cmd>" right above "Run this command?".
+    // Pull that context into the question so the web card shows what is being approved.
+    if (questionIdx > 0) {
+      const ctx: string[] = [];
+      for (let j = questionIdx - 1; j >= Math.max(0, questionIdx - 6); j--) {
+        const raw = lines[j].replace(/^\s*│\s?/, '').replace(/\s?│\s*$/, '').trim();
+        if (!raw) continue;
+        if (SEPARATOR.test(raw)) break;
+        if (/^Requesting permission for:/i.test(raw)) break;
+        ctx.unshift(raw);
+      }
+      if (ctx.length && lines.slice(Math.max(0, questionIdx - 6), questionIdx).some((l) => /Requesting permission for:/i.test(l))) {
+        question = `${question}（${ctx.join(' ')}）`;
+      }
+    }
+    const agyNav = below.some((l) => /↑\/↓\s*Navigate/i.test(l) && !/tab Complete/i.test(l));
+    return agyNav ? { question, options: run, arrow: true } : { question, options: run };
   }
 
   // Non-numbered arrow menu (e.g. AGY workspace trust / tool approval): hint at the bottom,
@@ -139,6 +171,8 @@ export function findChoices(lines: string[]): Choices | null {
 const SEPARATOR = /^\s*[─━═╌┄\-]{10,}\s*$/;
 const BOX_EDGE = /^\s*[╭╰┌└][─━]+[╮╯┐┘]\s*$/;
 const PROMPT_LINE = /^\s*[│|]?\s*[❯›>](\s|$)/;
+// Lines where an agent turn's live output begins right after the echoed user prompt without a blank line (e.g. AGY).
+const AGENT_LINE = /^\s*(?:[○●✻✶✳✢·✽*⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷└▸]|Working\s*\()/;
 const NOISE = [/tmux detected · scroll with/];
 
 /**
@@ -285,7 +319,7 @@ export class Screen {
   }
 
   /** Classify the agent's state and pull out the text it is producing right now. */
-  analyze(): { status: AgentStatus; preview: string; mode: string; update: boolean; background: string; choices: Choices | null; suggestion: string } {
+  analyze(): { status: AgentStatus; preview: string; mode: string; update: boolean; background: string; choices: Choices | null; suggestion: string; explicitIdle?: boolean } {
     const lines = this.lines().filter((l) => !NOISE.some((re) => re.test(l)));
     while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
     // Claude Code's footer shows the live permission mode ("⏵⏵ auto mode on", "⏸ plan mode on", ...)
@@ -302,7 +336,7 @@ export class Screen {
     if (!waiting) {
       // drop the input box at the bottom: find the prompt line, then cut at the frame above it
       for (let i = lines.length - 1; i >= Math.max(0, lines.length - 12); i--) {
-        if (PROMPT_LINE.test(lines[i])) {
+        if (PROMPT_LINE.test(lines[i]) && !OPTION.test(lines[i].replace(/^\s*│\s?/, '').replace(/\s?│\s*$/, ''))) {
           end = i;
           break;
         }
@@ -312,9 +346,9 @@ export class Screen {
     let begin = 0;
     if (!waiting) {
       for (let i = end - 1; i >= 0; i--) {
-        if (PROMPT_LINE.test(lines[i])) {
+        if (PROMPT_LINE.test(lines[i]) && !OPTION.test(lines[i].replace(/^\s*│\s?/, '').replace(/\s?│\s*$/, ''))) {
           begin = i + 1;
-          while (begin < end && lines[begin].trim()) begin++;
+          while (begin < end && lines[begin].trim() && !AGENT_LINE.test(lines[begin]) && !SEPARATOR.test(lines[begin])) begin++;
           break;
         }
       }
@@ -324,6 +358,8 @@ export class Screen {
     const turnTail = turnNonEmpty.slice(-4).join('\n');
     const busy = FOOTER_BUSY.test(footerArea) || SPINNER_BUSY.test(turnTail);
     const status: AgentStatus = waiting ? 'waiting' : busy ? 'busy' : 'idle';
+    // AGY's idle footer explicitly displays "? for shortcuts" once the turn finishes: no need to hold busy for 5s.
+    const explicitIdle = status === 'idle' && /\?\s*for shortcuts/i.test(footerArea);
     const kept: string[] = [];
     for (const raw of lines.slice(begin, end)) {
       if (SEPARATOR.test(raw) || BOX_EDGE.test(raw)) {
@@ -337,7 +373,7 @@ export class Screen {
     while (tail.length && !tail[0].trim()) tail.shift();
     // background work Claude Code is keeping alive ("1 shell, 1 monitor"); "← 1 agent" is just a hint
     const background = BACKGROUND.exec(footer)?.[0] ?? '';
-    return { status, preview: steadyPreview(tail.join('\n')), mode, update, background, choices: waiting ? choices : null, suggestion: status === 'idle' ? this.promptSuggestion() : '' };
+    return { status, preview: steadyPreview(tail.join('\n')), mode, update, background, choices: waiting ? choices : null, suggestion: status === 'idle' ? this.promptSuggestion() : '', explicitIdle };
   }
 
   dispose() {

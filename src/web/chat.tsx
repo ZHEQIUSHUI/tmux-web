@@ -1312,7 +1312,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
   const blocks = useMemo(() => groupItems(items), [items]);
   const messages = useRef<HTMLDivElement>(null);
   useHighlight(messages, search ? query : '', [blocks]);
-  const live = (state.status === 'busy' || state.status === 'waiting') && state.preview;
+  const live = state.status === 'busy' || state.status === 'waiting';
 
   return (
     <div class="chat">
@@ -1379,7 +1379,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
             </div>
           ))}
           {live && state.status === 'waiting' && state.choices ? (
-            // a menu on screen: show it as buttons; pressing the number picks it, like in the TUI
+            // a menu on screen: show it as buttons; pressing the number (or arrows+Enter for AGY) picks it
             <div class="live waiting">
               <div class="live-head">
                 <span class="dot waiting" />
@@ -1401,15 +1401,17 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
                       } else sendKeys([String(o.n)]);
                     }}
                   >
-                    <b>{state.choices?.arrow ? (o.selected ? '›' : '·') : o.n}</b>
+                    <b>{state.choices?.arrow ? (o.selected ? '›' : o.n) : o.n}</b>
                     <span>{o.label}</span>
                   </button>
                 ))}
               </div>
-              <details class="raw">
-                <summary>查看原始画面</summary>
-                <pre>{state.preview}</pre>
-              </details>
+              {state.preview && (
+                <details class="raw">
+                  <summary>查看原始画面</summary>
+                  <pre>{state.preview}</pre>
+                </details>
+              )}
             </div>
           ) : (
             live && (
@@ -1418,7 +1420,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
                   <span class={`dot ${state.status}`} />
                   {state.status === 'waiting' ? '等待你确认（可用下方快捷键，或切到终端）' : '实时画面'}
                 </div>
-                <pre ref={livePre}>{state.preview}</pre>
+                <pre ref={livePre}>{state.preview || '思考中…'}</pre>
               </div>
             )
           )}
