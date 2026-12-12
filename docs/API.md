@@ -16,12 +16,12 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `sessions` | 你能看到的会话列表（字段见下） |
-| POST | `sessions` | 新建：`{agent: "claude"\|"codex"\|"bash", hostId, cwd, name?, args?, resumeId?, fork?, groupId?, share?}`。`resumeId` 可以是 Claude 或 Codex 的历史会话 id。`cwd` 省略或留空时使用 `~/workspace`（不存在会自动创建） |
+| POST | `sessions` | 新建：`{agent: "claude"\|"codex"\|"agy"\|"bash", hostId, cwd, name?, args?, resumeId?, fork?, groupId?, share?}`。`resumeId` 可以是 Claude、Codex 或 AGY 的历史会话 id。`cwd` 省略或留空时使用 `~/workspace`（不存在会自动创建） |
 | PATCH | `sessions/:id` | 修改 `{name?, note?, groupId?, share?}`（有操作权限的人都能改 `note`） |
 | PUT | `sessions/:id/folder` | 放进你的某个文件夹：`{folderId \| null}` |
 | DELETE | `sessions/:id` | 删除（导入的 tmux 会话只是取消接管，原会话不会被关掉） |
 | POST | `sessions/:id/restart` | 重建整个 tmux 会话（导入的会话会迁移进 tmux-web） |
-| POST | `sessions/:id/restart-agent` | 只重启 claude 进程并接着原来的对话。有后台任务在跑时返回 409，带 `{force: true}` 可以强制重启。Claude 重新起来后才返回 |
+| POST | `sessions/:id/restart-agent` | 只重启 claude 或 agy 进程并接着原来的对话。有后台任务在跑时返回 409，带 `{force: true}` 可以强制重启。进程重新起来后才返回 |
 
 会话字段：`id, name, agent, cwd, hostId, host, owner, note, folderId, groupId, share, adopted, tmux, access ("view"|"control"), status, activityAt, title`。
 
@@ -36,6 +36,8 @@
 | GET | `sessions/:id/stream?from=<end>&log=<log>` | SSE：`msg`（新条目；事件 id 是记录文件的字节偏移，断线后用 `Last-Event-ID` 重连会从断点继续）、`state`（`{status, preview, mode, update, background, choices, suggestion}`）、`reset`（对话换了，比如 `/clear`，需要重新加载）、`ping` 心跳 |
 | GET | `streams?s=<id>:<from>:<log>,…` | 多个会话共用一条 SSE 连接（事件同上，数据都包成 `{sid, data, end}`；没有权限或不存在的会话收到 `gone`）。没有事件 id：重连时自己带上已经读到的偏移 |
 | GET | `sessions/:id/claude-state` | 模型、上下文用量、权限模式；`name`（Claude Code 给运行中的会话起的名字，比如 `workspace-a1`，其他 Claude 会话按这个名字给它发消息）、`sessionId`（Claude Code 的会话 ID，`claude --resume` 用）、`tmux`（`{socket, name}`，在主机上用 `tmux -L <socket> send-keys -t <name>` 操作） |
+| GET | `sessions/:id/agy-state` | AGY 会话的模型、上下文用量、权限模式、`sessionId`（`agy --conversation` 用）和 `tmux` |
+| GET | `sessions/:id/agy-usage` | AGY 账号额度（Gemini / Claude & GPT 的 5 小时与每周剩余/已用额度，每主机缓存 30 分钟） |
 | GET | `sessions/:id/image?off=<偏移>&n=<序号>&w=<宽度>` | 对话里嵌入的图片。消息里嵌入的 base64 图片会被替换成 `tw-img:<序号>`，`off` 是条目 `id` 的前半部分。带 `w` 时大图会压缩成适合这个宽度的 WebP |
 | GET | `sessions/:id/file-image?path=<路径>&w=<宽度>` | 主机上的图片文件（相对路径从会话的工作目录算起；工作目录以外的路径需要操作权限；最大 20MB）。`w` 同上 |
 | POST | `sessions/:id/input` | 发送文字并回车：`{text, submit?: true, now?: false}`；`now` 只对 Claude 会话有效，用 Ctrl+X Ctrl+S 立即插入对话而不是排队 |
@@ -85,7 +87,7 @@
 | GET/POST/DELETE | `tokens`, `tokens/:id` | 列出 / 新建 `{name}`（响应里的 `token` 只出现这一次）/ 吊销 API 令牌 |
 | GET/POST/PATCH/DELETE | `folders`, `folders/:id` | 你的文件夹 `{name, note, position}` |
 | GET | `admin/hosts` | 管理员管理全部主机时使用；普通的主机接口仍然只返回当前账号可用的主机 |
-| GET | `hosts`, `hosts/:id/dirs`, `hosts/:id/ports`, `hosts/:id/tmux`, `hosts/:id/claude-history`, `hosts/:id/codex-history`, `hosts/:id/codex-profiles` | 主机、目录建议、监听中的端口、已有的 tmux 会话、Claude / Codex 历史对话，以及可用的 Codex profile（来自 `~/.codex/*.config.toml`） |
+| GET | `hosts`, `hosts/:id/dirs`, `hosts/:id/ports`, `hosts/:id/tmux`, `hosts/:id/claude-history`, `hosts/:id/codex-history`, `hosts/:id/agy-history`, `hosts/:id/codex-profiles` | 主机、目录建议、监听中的端口、已有的 tmux 会话、Claude / Codex / AGY 历史对话，以及可用的 Codex profile（来自 `~/.codex/*.config.toml`） |
 | GET | `hosts/:id/stats` | 资源占用：CPU（采样半秒）、内存和交换分区、显卡（有 `nvidia-smi` 时）、磁盘、当前最占 CPU 的进程。结果缓存 2 秒 |
 | GET | `app/version.json` | App 的最新版本信息（转发自 GitHub 最新 Release 的 version.json，缓存 10 分钟）。不需要登录 |
 | GET | `app/download/<文件名>` | 下载最新版 App 的安装包（服务器从 GitHub 下载一次后缓存）。不需要登录 |

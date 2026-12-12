@@ -10,6 +10,7 @@ import { ensureSshKey, forgetHost, getHost, publicKey, type Host } from './host.
 import {
   accessOf,
   adoptSession,
+  agyHistoryCached,
   backend,
   canManageSession,
   claudeHistory,
@@ -32,8 +33,9 @@ import {
   type Access,
   type LiveSession,
 } from './sessions.js';
+import { agyUsage } from './agy-usage.js';
 import { claudeUsage } from './claude-usage.js';
-import { claudeState, followLog, readFull, readImage, readPage, searchLog } from './transcript.js';
+import { agyState, claudeState, followLog, readFull, readImage, readPage, searchLog, transcriptLogKey } from './transcript.js';
 import { changes, diff, fileSize, imageFile, insideCwd, listDir, readPart, search, streamFile, streamPart } from './files.js';
 import { shrink, thumbWidth } from './thumb.js';
 import { hostStats } from './stats.js';
@@ -58,7 +60,7 @@ function publicUser(u: UserRow) {
     disabled: !!u.disabled,
     seeAllSessions: !!u.see_all_sessions,
     groups: groupIdsOf(u.id),
-    defaults: { codexArgs: config.codexArgs },
+    defaults: { codexArgs: config.codexArgs, agyArgs: config.agyArgs },
     prefs: readPrefs(u),
   };
 }
@@ -161,7 +163,7 @@ route('POST', '/_tw/api/sessions', async (req, res) => {
   const user = requireUser(req);
   const b = await readJson(req);
   const agent = b.agent as Agent;
-  if (!['claude', 'codex', 'bash'].includes(agent)) throw new HttpError(400, 'agent 无效');
+  if (!['claude', 'codex', 'agy', 'bash'].includes(agent)) throw new HttpError(400, 'agent 无效');
   const host = q.hostById.get(Number(b.hostId));
   if (!host || !canUseHost(user, host)) throw new HttpError(400, '主机无效');
   const share = (['none', 'view', 'control'].includes(b.share) ? b.share : 'none') as Share;
@@ -311,12 +313,12 @@ route('GET', '/_tw/api/sessions/:id/messages', async (req, res, [id], url) => {
   const until = url.searchParams.has('until') ? Number(url.searchParams.get('until')) : null;
   try {
     // log: which conversation this is (a /clear starts a new log), so a client cache can tell
-    sendJson(req, res, 200, { ...(await readPage(row.agent, live.host, file, before, limit, until)), log: path.posix.basename(file) });
+    sendJson(req, res, 200, { ...(await readPage(row.agent, live.host, file, before, limit, until)), log: transcriptLogKey(row.agent, file) });
   } catch (e: any) {
     // the log was deleted (Claude Code removes logs unused for cleanupPeriodDays, 30 by default):
     // say so instead of an error; anything the agent writes from now on shows up as usual
     const gone = await live.host.shText('[ -e "$1" ] && echo y || echo n', [file]).then((o) => o.trim() === 'n', () => false);
-    if (gone) return sendJson(req, res, 200, { items: [], start: 0, end: 0, hasMore: false, gone: true, log: path.posix.basename(file) });
+    if (gone) return sendJson(req, res, 200, { items: [], start: 0, end: 0, hasMore: false, gone: true, log: transcriptLogKey(row.agent, file) });
     throw new HttpError(502, `读取对话记录失败：${e.message}`);
   }
 });
@@ -538,6 +540,13 @@ route('GET', '/_tw/api/sessions/:id/claude-usage', async (req, res, [id]) => {
   sendJson(req, res, 200, await claudeUsage(live.host));
 });
 
+/** Account quota usage of the AGY account on the session's host (`agy usage --json`). */
+route('GET', '/_tw/api/sessions/:id/agy-usage', async (req, res, [id]) => {
+  const { row, live } = sessionFor(requireUser(req), id, 'view');
+  if (row.agent !== 'agy' || !live.host) return sendJson(req, res, 200, null);
+  sendJson(req, res, 200, await agyUsage(live.host));
+});
+
 /** Claude Code's model and context usage, from the end of its log. */
 route('GET', '/_tw/api/sessions/:id/claude-state', async (req, res, [id]) => {
   const { row, live } = sessionFor(requireUser(req), id, 'view');
@@ -549,6 +558,21 @@ route('GET', '/_tw/api/sessions/:id/claude-state', async (req, res, [id]) => {
   if (!file || !live.host) return sendJson(req, res, 200, ids);
   try {
     sendJson(req, res, 200, { ...(await claudeState(live.host, file)), ...ids });
+  } catch (e: any) {
+    throw new HttpError(502, e.message);
+  }
+});
+
+/** AGY's model and context usage, from the end of its transcript. */
+route('GET', '/_tw/api/sessions/:id/agy-state', async (req, res, [id]) => {
+  const { row, live } = sessionFor(requireUser(req), id, 'view');
+  if (row.agent !== 'agy') return sendJson(req, res, 200, null);
+  await live.syncAgentSession();
+  const ids = { mode: live.mode, sessionId: row.agent_session_id || '', name: '', tmux: { socket: live.target.socket, name: live.target.name } };
+  const file = await live.transcriptPath().catch(() => null);
+  if (!file || !live.host) return sendJson(req, res, 200, ids);
+  try {
+    sendJson(req, res, 200, { ...(await agyState(live.host, file)), ...ids });
   } catch (e: any) {
     throw new HttpError(502, e.message);
   }
@@ -591,7 +615,7 @@ function followSession(row: SessionRow, live: LiveSession, offset: number, log: 
       timer = setTimeout(waitForLog, 2000);
       return;
     }
-    if (log && log !== path.posix.basename(file)) return send('reset', 0);
+    if (log && log !== transcriptLogKey(row.agent, file)) return send('reset', 0);
     // far behind (a page left open on a machine not used for a while): don't stream everything
     // since; the page shows the latest messages and fills the gap only when scrolled up
     const size = await host
@@ -976,6 +1000,18 @@ route('GET', '/_tw/api/hosts/:id/codex-history', async (req, res, [id]) => {
   if (!h || !canUseHost(user, h)) throw new HttpError(404, '主机不存在');
   try {
     sendJson(req, res, 200, await codexHistoryCached(getHost(h.id)!));
+  } catch (e: any) {
+    throw new HttpError(502, e.message);
+  }
+});
+
+/** Recent AGY conversations on a host, to continue one in a new session. */
+route('GET', '/_tw/api/hosts/:id/agy-history', async (req, res, [id]) => {
+  const user = requireUser(req);
+  const h = q.hostById.get(Number(id));
+  if (!h || !canUseHost(user, h)) throw new HttpError(404, '主机不存在');
+  try {
+    sendJson(req, res, 200, await agyHistoryCached(getHost(h.id)!));
   } catch (e: any) {
     throw new HttpError(502, e.message);
   }

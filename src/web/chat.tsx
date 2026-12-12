@@ -5,7 +5,7 @@ import { markdownForUpload, parseAttachments, withoutLeadingImageBang } from './
 import { ChatAttachments } from './attachments';
 import { hydrateMermaid } from './mermaid-lazy';
 import { MAX_SESSIONS, saveChat } from './chat-store';
-import { coarsePointer, liveStream, norm, quotePath, store } from './lib';
+import { AGENT_LABEL, coarsePointer, liveStream, norm, quotePath, store } from './lib';
 import { FilesView } from './files-view';
 import { followChat } from './streams';
 import { CopyBtn, Icon, Modal } from './ui';
@@ -241,10 +241,29 @@ export const SLASH: [string, string, boolean][] = [
   ['/help', '所有命令', true],
 ];
 
+/** Slash commands offered while typing "/" in AGY. Interactive ones open a menu in the TUI. */
+export const AGY_SLASH: [string, string, boolean][] = [
+  ['/model', '切换模型和推理强度', true],
+  ['/usage', '账号额度与用量', true],
+  ['/compact', '压缩上下文（释放空间）', false],
+  ['/clear', '清空对话，开始新会话', false],
+  ['/conversations', '切换或管理历史对话', true],
+  ['/plan', '进入计划模式', false],
+  ['/btw', '旁路提问（不打断当前任务）', false],
+  ['/artifact', '查看和审阅文档产物', true],
+  ['/agents', '查看可用子 agent', true],
+  ['/mcp', 'MCP 服务器管理', true],
+  ['/add-dir', '添加目录到工作区', false],
+  ['/changelog', '查看版本更新日志', true],
+  ['/help', '命令与快捷键帮助', true],
+];
+
+const slashList = (agent?: SessionInfo['agent']) => (agent === 'agy' ? AGY_SLASH : SLASH);
+
 /** A slash command without arguments that opens a menu in the TUI: best handled in the terminal. */
-export function isInteractive(text: string): boolean {
+export function isInteractive(text: string, agent?: SessionInfo['agent']): boolean {
   const m = /^\s*(\/[\w-]+)\s*$/.exec(text);
-  return !!m && SLASH.some(([c, , interactive]) => c === m[1] && interactive);
+  return !!m && slashList(agent).some(([c, , interactive]) => c === m[1] && interactive);
 }
 
 export interface ClaudeState {
@@ -276,6 +295,20 @@ export interface ClaudeUsage {
   at: number;
 }
 
+export interface AgyUsageBucket {
+  id: string;
+  name: string;
+  window: string;
+  pct: number;
+  remainingPct: number;
+  resetsAt: string | null;
+}
+export interface AgyUsage {
+  groups?: { name: string; description?: string; buckets: AgyUsageBucket[] }[];
+  error?: string;
+  at: number;
+}
+
 const usageLevel = (pct: number) => (pct >= 90 ? 'hi' : pct >= 70 ? 'mid' : 'lo');
 
 /** "3 天后（11/4 周二 20:00）" / "2 小时 10 分后（20:00）" */
@@ -299,13 +332,30 @@ export const MODE_LABEL: Record<string, string> = {
   default: '每次确认',
 };
 
-/** claude-opus-5-5 → Opus 5.5, claude-fable-5 → Fable 5 */
+const EFFORT_LABEL: Record<string, string> = { none: 'None', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max' };
+
+/** claude-opus-5-5 → Opus 5.5, gemini-4-neon-high → Gemini 4 Neon (High) */
 export function modelName(id?: string): string {
   if (!id) return '';
-  const parts = id.replace(/^claude-/, '').replace(/-\d{8}$/, '').split('-');
+  if (/^gemini-pro-orchestrator(?:-(.+))?$/i.test(id)) {
+    const suffix = id.replace(/^gemini-pro-orchestrator-?/i, '');
+    return suffix ? `Orchestrator (${suffix[0].toUpperCase() + suffix.slice(1)})` : 'Orchestrator';
+  }
+  const effortMatch = /-(none|low|medium|high|xhigh|max)$/i.exec(id);
+  const effort = effortMatch ? EFFORT_LABEL[effortMatch[1].toLowerCase()] : '';
+  const base = effortMatch ? id.slice(0, -effortMatch[0].length) : id;
+  if (/^gemini-/i.test(base)) {
+    const label = base
+      .split('-')
+      .map((p) => (/^\d+$/.test(p) ? p : p[0].toUpperCase() + p.slice(1)))
+      .join(' ');
+    return effort ? `${label} (${effort})` : label;
+  }
+  const parts = base.replace(/^claude-/, '').replace(/-\d{8}$/, '').split('-');
   const name = parts.filter((p) => !/^\d+$/.test(p)).map((p) => p[0].toUpperCase() + p.slice(1));
   const ver = parts.filter((p) => /^\d+$/.test(p)).join('.');
-  return [...name, ver].filter(Boolean).join(' ');
+  const label = [...name, ver].filter(Boolean).join(' ');
+  return effort ? `${label} (${effort})` : label;
 }
 
 export const fmtTokens = (n: number) => (n >= 1e6 ? `${+(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
@@ -314,13 +364,41 @@ export const fmtTokens = (n: number) => (n >= 1e6 ? `${+(n / 1e6).toFixed(n >= 1
 /** Where a restart of Claude stands, for the bar's feedback. */
 export type Restart = '' | 'run' | 'done' | 'fail';
 
-export function ClaudeBar({ st, usage, update, restart = '', onOpen, onRestart }: { st: ClaudeState | null; usage?: ClaudeUsage | null; update: boolean; restart?: Restart; onOpen: () => void; onRestart?: () => void }) {
-  const week = usage?.week;
+export function ClaudeBar({
+  agent = 'claude',
+  st,
+  usage,
+  agyUsage,
+  update,
+  restart = '',
+  onOpen,
+  onRestart,
+}: {
+  agent?: 'claude' | 'agy';
+  st: ClaudeState | null;
+  usage?: ClaudeUsage | null;
+  agyUsage?: AgyUsage | null;
+  update: boolean;
+  restart?: Restart;
+  onOpen: () => void;
+  onRestart?: () => void;
+}) {
+  const isAgy = agent === 'agy';
+  const agyBucket = isAgy
+    ? (() => {
+        const gs = agyUsage?.groups || [];
+        const preferClaude = /^claude-/i.test(st?.model || '');
+        const group = gs.find((g) => (preferClaude ? /claude|gpt/i.test(g.name) : /gemini/i.test(g.name))) ?? gs[0];
+        return group?.buckets.find((b) => b.window === 'weekly') ?? group?.buckets[0];
+      })()
+    : undefined;
+  const week = isAgy ? (agyBucket ? { pct: agyBucket.pct, resetsAt: agyBucket.resetsAt } : undefined) : usage?.week;
   // always rendered (fixed height) so the chat below doesn't jump when the data arrives
   st ||= {};
   const mode = st.mode || st.permissionMode || '';
   const pct = st.contextTokens && st.contextWindow ? Math.min(100, (st.contextTokens / st.contextWindow) * 100) : null;
   const level = pct === null ? '' : pct >= 80 ? 'hi' : pct >= 50 ? 'mid' : 'lo';
+  const label = isAgy ? 'AGY' : 'Claude';
   return (
     <div class="cbar">
       {(update || restart) && onRestart && (
@@ -329,9 +407,9 @@ export function ClaudeBar({ st, usage, update, restart = '', onOpen, onRestart }
           onClick={onRestart}
           disabled={restart === 'run'}
           title={
-            restart === 'run' ? '正在重启 Claude，对话会接着继续' : restart === 'fail' ? '重启失败，可以再点一次' : 'Claude Code 有新版本：点一下重启生效（对话会接着继续）'
+            restart === 'run' ? `正在重启 ${label}，对话会接着继续` : restart === 'fail' ? '重启失败，可以再点一次' : `${label} 有新版本：点一下重启生效（对话会接着继续）`
           }
-          aria-label="重启 Claude 以更新"
+          aria-label={`重启 ${label} 以更新`}
         >
           {/* short: the bar is narrow on phones; the tooltip says the rest */}
           {restart === 'run' ? (
@@ -352,30 +430,31 @@ export function ClaudeBar({ st, usage, update, restart = '', onOpen, onRestart }
           )}
         </button>
       )}
-      <button class="cbar-main" onClick={onOpen} title="Claude 状态与设置">
-      <span class="cbar-model">{modelName(st.model) || 'Claude'}</span>
-      {!st.model && <span class="cbar-loading">读取状态…</span>}
-      {mode && <span class={`cbar-mode ${mode}`}>{MODE_LABEL[mode] ?? mode}</span>}
-      {pct !== null && (
-        <span class="cbar-ctx" title={`上下文已用 ${fmtTokens(st.contextTokens!)} / ${fmtTokens(st.contextWindow!)}`}>
-          <span class="cbar-meter">
-            <span class={`cbar-fill ${level}`} style={{ width: `${pct}%` }} />
+      <button class="cbar-main" onClick={onOpen} title={`${label} 状态与设置`}>
+        <span class={`cbar-dot ${agent}`} />
+        <span class="cbar-model">{modelName(st.model) || label}</span>
+        {!st.model && !isAgy && <span class="cbar-loading">读取状态…</span>}
+        {mode && <span class={`cbar-mode ${mode}`}>{MODE_LABEL[mode] ?? mode}</span>}
+        {pct !== null && (
+          <span class="cbar-ctx" title={`上下文已用 ${fmtTokens(st.contextTokens!)} / ${fmtTokens(st.contextWindow!)}`}>
+            <span class="cbar-meter">
+              <span class={`cbar-fill ${level}`} style={{ width: `${pct}%` }} />
+            </span>
+            <span class={`cbar-num ${level}`}>
+              {fmtTokens(st.contextTokens!)}
+              <span class="cbar-win">/{fmtTokens(st.contextWindow!)}</span>
+            </span>
           </span>
-          <span class={`cbar-num ${level}`}>
-            {fmtTokens(st.contextTokens!)}
-            <span class="cbar-win">/{fmtTokens(st.contextWindow!)}</span>
+        )}
+        {week && (
+          // this week's share of the plan; the panel has the 5-hour window and reset times
+          <span class={`cbar-quota ${usageLevel(week.pct)}`} title={`本周额度已用 ${week.pct}%${week.resetsAt ? `，${resetText(week.resetsAt)}` : ''}`}>
+            周 {week.pct}%
           </span>
+        )}
+        <span class="cbar-more">
+          <Icon.more />
         </span>
-      )}
-      {week && (
-        // this week's share of the plan; the panel has the 5-hour window and reset times
-        <span class={`cbar-quota ${usageLevel(week.pct)}`} title={`本周额度已用 ${week.pct}%，${resetText(week.resetsAt)}`}>
-          周 {week.pct}%
-        </span>
-      )}
-      <span class="cbar-more">
-        <Icon.more />
-      </span>
       </button>
     </div>
   );
@@ -410,8 +489,20 @@ function IdRow(props: { label: string; value: string; title?: string }) {
   );
 }
 
-export function ClaudePanel(props: { session: SessionInfo; st: ClaudeState | null; usage?: ClaudeUsage | null; canControl: boolean; onClose: () => void; run: (cmd: string) => void; sendKeys: (k: string[]) => void; onRestart: () => void }) {
+export function ClaudePanel(props: {
+  session: SessionInfo;
+  st: ClaudeState | null;
+  usage?: ClaudeUsage | null;
+  agyUsage?: AgyUsage | null;
+  canControl: boolean;
+  onClose: () => void;
+  run: (cmd: string) => void;
+  sendKeys: (k: string[]) => void;
+  onRestart: () => void;
+}) {
   const { st } = props;
+  const isAgy = props.session.agent === 'agy';
+  const label = isAgy ? 'AGY' : 'Claude';
   const mode = st?.mode || st?.permissionMode || '';
   const pct = st?.contextTokens && st?.contextWindow ? Math.round((st.contextTokens / st.contextWindow) * 100) : null;
   const act = (cmd: string, confirmText?: string) => () => {
@@ -420,17 +511,15 @@ export function ClaudePanel(props: { session: SessionInfo; st: ClaudeState | nul
     props.onClose();
   };
   return (
-    <Modal title="Claude" onClose={props.onClose}>
+    <Modal title={isAgy ? 'AGY (Antigravity CLI)' : 'Claude'} onClose={props.onClose}>
       <div class="cpanel">
-        <IdRow label="会话名称" value={st?.name || ''} title="Claude Code 给这个会话起的名字，其他 Claude 会话用它发消息过来" />
-        <IdRow label="会话 ID" value={st?.sessionId || ''} title="Claude Code 的会话 ID，claude --resume 用" />
+        {!isAgy && <IdRow label="会话名称" value={st?.name || ''} title="Claude Code 给这个会话起的名字，其他 Claude 会话用它发消息过来" />}
+        <IdRow label="会话 ID" value={st?.sessionId || ''} title={isAgy ? 'AGY 对话 ID，agy --conversation 用' : 'Claude Code 的会话 ID，claude --resume 用'} />
         <IdRow label="tmux" value={tmuxTarget(st?.tmux)} title="在主机上用 tmux 操作这个会话，比如 send-keys" />
         <div class="cp-row">
           <span class="dim">模型</span>
           <b>{modelName(st?.model) || '—'}</b>
-          {props.canControl && (
-            <button onClick={act('/model')}>切换…</button>
-          )}
+          {props.canControl && <button onClick={act('/model')}>切换…</button>}
         </div>
         <div class="cp-row">
           <span class="dim">权限模式</span>
@@ -444,9 +533,9 @@ export function ClaudePanel(props: { session: SessionInfo; st: ClaudeState | nul
         <div class="cp-row">
           <span class="dim">上下文</span>
           <b>{st?.contextTokens ? `${fmtTokens(st.contextTokens)} / ${fmtTokens(st.contextWindow!)}${pct !== null ? `（${pct}%）` : ''}` : '—'}</b>
-          {props.canControl && <button onClick={act('/context')}>明细…</button>}
+          {!isAgy && props.canControl && <button onClick={act('/context')}>明细…</button>}
         </div>
-        {props.usage && (
+        {!isAgy && props.usage && (
           <div class="cp-usages">
             {props.usage.week && <UsageRow label="本周额度" w={props.usage.week} />}
             {props.usage.weekOpus && <UsageRow label="本周 Opus" w={props.usage.weekOpus} />}
@@ -456,15 +545,45 @@ export function ClaudePanel(props: { session: SessionInfo; st: ClaudeState | nul
             {!props.usage.error && <span class="dim small">{Math.max(1, Math.round((Date.now() - props.usage.at) / 60000))} 分钟前查询，每半小时更新</span>}
           </div>
         )}
+        {isAgy && props.agyUsage && (
+          <div class="cp-usages">
+            {(props.agyUsage.groups || []).map((g) =>
+              g.buckets.map((b) => (
+                <UsageRow
+                  key={`${g.name}-${b.id}`}
+                  label={`${g.name.replace(/ models?$/i, '')} · ${b.window === 'weekly' ? '本周已用' : b.window === '5h' ? '5 小时已用' : b.name}`}
+                  w={{ pct: b.pct, resetsAt: b.resetsAt }}
+                />
+              )),
+            )}
+            {props.agyUsage.error && <span class="dim small">账号额度：{props.agyUsage.error}</span>}
+            {!props.agyUsage.error && <span class="dim small">{Math.max(1, Math.round((Date.now() - props.agyUsage.at) / 60000))} 分钟前查询，每半小时更新</span>}
+          </div>
+        )}
         {props.canControl && (
           <div class="cp-actions">
-            <button onClick={act('/rewind')}>撤回 /rewind</button>
-            <button onClick={act('/usage')}>用量 /usage</button>
-            <button onClick={act('/permissions')}>权限规则 /permissions</button>
-            <button onClick={act('/compact', '压缩上下文？Claude 会把之前的对话总结成摘要，释放空间。')}>压缩上下文 /compact</button>
-            <button onClick={act('/clear', '清空对话、开始新会话？之前的对话仍可通过「从历史会话继续」找回。')}>清空对话 /clear</button>
-            <button onClick={act('/status')}>状态 /status</button>
-            <button onClick={act('/config')}>设置 /config</button>
+            {isAgy ? (
+              <>
+                <button onClick={act('/usage')}>用量 /usage</button>
+                <button onClick={act('/conversations')}>历史对话 /conversations</button>
+                <button onClick={act('/artifact')}>产物 /artifact</button>
+                <button onClick={act('/mcp')}>MCP /mcp</button>
+                <button onClick={act('/compact', '压缩上下文？AGY 会总结之前的对话释放空间。')}>压缩上下文 /compact</button>
+                <button onClick={act('/clear', '清空对话、开始新会话？之前的对话仍可通过「从历史会话继续」找回。')}>清空对话 /clear</button>
+                <button onClick={act('/agents')}>子 agent /agents</button>
+                <button onClick={act('/help')}>帮助 /help</button>
+              </>
+            ) : (
+              <>
+                <button onClick={act('/rewind')}>撤回 /rewind</button>
+                <button onClick={act('/usage')}>用量 /usage</button>
+                <button onClick={act('/permissions')}>权限规则 /permissions</button>
+                <button onClick={act('/compact', '压缩上下文？Claude 会把之前的对话总结成摘要，释放空间。')}>压缩上下文 /compact</button>
+                <button onClick={act('/clear', '清空对话、开始新会话？之前的对话仍可通过「从历史会话继续」找回。')}>清空对话 /clear</button>
+                <button onClick={act('/status')}>状态 /status</button>
+                <button onClick={act('/config')}>设置 /config</button>
+              </>
+            )}
             <button
               class="wide"
               onClick={() => {
@@ -472,26 +591,27 @@ export function ClaudePanel(props: { session: SessionInfo; st: ClaudeState | nul
                 props.onRestart();
               }}
             >
-              重启 Claude（更新版本后用，对话会接着继续）
+              重启 {label}（更新版本后用，对话会接着继续）
             </button>
           </div>
         )}
-        <p class="dim small">带「…」的会打开 Claude 自己的菜单，自动切到终端操作。也可以在输入框里直接输入任何 / 命令。</p>
+        <p class="dim small">带「…」的会打开 {label} 自己的菜单，自动切到终端操作。也可以在输入框里直接输入任何 / 命令。</p>
       </div>
     </Modal>
   );
 }
 
-/** A numbered menu on the agent's screen (see server/screen.ts findChoices). */
+/** A menu on the agent's screen (see server/screen.ts findChoices). */
 export interface Choices {
   question: string;
   options: { n: number; label: string; selected: boolean }[];
+  arrow?: boolean;
 }
 
-/** Restart only the claude process; asks first if it is in the middle of something. */
+/** Restart only the claude / agy process; asks first if it is in the middle of something. */
 export async function restartAgent(session: SessionInfo, status: Status): Promise<boolean> {
   const busy = status === 'busy' || status === 'waiting';
-  if (busy && !confirm('Claude 正在执行任务，重启会中断它。确定重启？')) return false;
+  if (busy && !confirm(`${AGENT_LABEL[session.agent]} 正在执行任务，重启会中断它。确定重启？`)) return false;
   try {
     await api('POST', `/_tw/api/sessions/${session.id}/restart-agent`, {});
   } catch (e: any) {
@@ -801,6 +921,8 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
   const [panel, setPanel] = useState(false);
   const [update, setUpdate] = useState(false);
   const isClaude = session.agent === 'claude';
+  const isAgy = session.agent === 'agy';
+  const hasBar = isClaude || isAgy;
   // shown right away when you press send; removed once the agent's log has the message
   const pending = usePending(session.id);
   const [page, setPage] = useState<ChatCache['page'] | null>(cached?.page ?? null);
@@ -984,11 +1106,12 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
   const lastAssistant = items.length ? items[items.length - 1].id : '';
   const firstState = useRef(true);
   useEffect(() => {
-    if (!isClaude) return;
+    if (!hasBar) return;
     const delay = firstState.current ? 0 : 800;
     firstState.current = false;
+    const endpoint = isAgy ? 'agy-state' : 'claude-state';
     const t = setTimeout(() => {
-      api<ClaudeState | null>('GET', `/_tw/api/sessions/${id}/claude-state`).then(
+      api<ClaudeState | null>('GET', `/_tw/api/sessions/${id}/${endpoint}`).then(
         (st) => st && setClaude((c) => ({ ...st, mode: st.mode || c?.mode })),
         () => {},
       );
@@ -996,28 +1119,34 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
     return () => clearTimeout(t);
   }, [id, lastAssistant, state.status === 'idle']);
 
-  // plan limits: no polling. They only move while Claude works, so ask when the session opens and
-  // when Claude finishes a turn; the server looks it up at most every half hour per machine
+  // plan limits: no polling. They only move while the agent works, so ask when the session opens and
+  // when it finishes a turn; the server looks it up at most every half hour per machine
   const [usage, setUsage] = useState<ClaudeUsage | null>(null);
-  const loadUsage = useCallback(
-    () =>
-      api<ClaudeUsage | null>('GET', `/_tw/api/sessions/${id}/claude-usage`).then(
-        (u) => setUsage((old) => (u && !u.error ? u : old && !old.error ? old : u)),
+  const [agyUsageData, setAgyUsageData] = useState<AgyUsage | null>(null);
+  const loadUsage = useCallback(() => {
+    if (isAgy) {
+      return api<AgyUsage | null>('GET', `/_tw/api/sessions/${id}/agy-usage`).then(
+        (u) => setAgyUsageData((old) => (u && !u.error ? u : old && !old.error ? old : u)),
         () => {},
-      ),
-    [id],
-  );
+      );
+    }
+    return api<ClaudeUsage | null>('GET', `/_tw/api/sessions/${id}/claude-usage`).then(
+      (u) => setUsage((old) => (u && !u.error ? u : old && !old.error ? old : u)),
+      () => {},
+    );
+  }, [id, isAgy]);
   useEffect(() => {
     if (isClaude) setUsage(null);
+    if (isAgy) setAgyUsageData(null);
   }, [id]);
   const idle = state.status === 'idle';
   useEffect(() => {
-    if (isClaude && document.visibilityState === 'visible') void loadUsage();
+    if (hasBar && document.visibilityState === 'visible') void loadUsage();
   }, [id, idle]);
 
   const runCommand = (cmd: string) =>
     api('POST', `/_tw/api/sessions/${id}/input`, { text: cmd })
-      .then(() => isInteractive(cmd) && onOpenTerminal())
+      .then(() => isInteractive(cmd, session.agent) && onOpenTerminal())
       .catch((e) => setError(e.message));
   const sendKeys = (keys: string[]) => api('POST', `/_tw/api/sessions/${id}/keys`, { keys }).catch((e) => setError(e.message));
   // restart feedback: "重启中…" at once, "✓ 已重启" when Claude is back (or after a while), "重启失败"
@@ -1166,8 +1295,31 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
 
   return (
     <div class="chat">
-      {isClaude && <ClaudeBar st={claude} usage={usage} update={update} restart={restart} onOpen={() => setPanel(true)} onRestart={session.access === 'control' ? restartClaude : undefined} />}
-      {panel && <ClaudePanel session={session} st={claude} usage={usage} canControl={session.access === 'control'} onClose={() => setPanel(false)} run={runCommand} sendKeys={sendKeys} onRestart={restartClaude} />}
+      {hasBar && (
+        <ClaudeBar
+          agent={isAgy ? 'agy' : 'claude'}
+          st={claude}
+          usage={usage}
+          agyUsage={agyUsageData}
+          update={update}
+          restart={restart}
+          onOpen={() => setPanel(true)}
+          onRestart={session.access === 'control' ? restartClaude : undefined}
+        />
+      )}
+      {panel && (
+        <ClaudePanel
+          session={session}
+          st={claude}
+          usage={usage}
+          agyUsage={agyUsageData}
+          canControl={session.access === 'control'}
+          onClose={() => setPanel(false)}
+          run={runCommand}
+          sendKeys={sendKeys}
+          onRestart={restartClaude}
+        />
+      )}
       {search && <ChatSearch sid={id} onQuery={setQuery} onPick={jump} onClose={() => onSearchClose?.()} />}
       <div class="scroller" ref={scroller} onScroll={onScroll}>
         <div class="messages" ref={messages}>
@@ -1195,7 +1347,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
                 <ChatContent sid={id} text={p.text} />
                 {p.lost ? (
                   <span class="pending-tag lost">
-                    Claude 好像没收到这条
+                    {AGENT_LABEL[session.agent]} 好像没收到这条
                     <button onClick={() => resend(p)}>重发</button>
                     <button onClick={() => forget(p)}>不要了</button>
                   </span>
@@ -1215,8 +1367,20 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
               {state.choices.question && <div class="choice-q">{state.choices.question}</div>}
               <div class="choices">
                 {state.choices.options.map((o) => (
-                  <button key={o.n} class={o.selected ? 'sel' : ''} disabled={session.access !== 'control'} onClick={() => sendKeys([String(o.n)])}>
-                    <b>{o.n}</b>
+                  <button
+                    key={o.n}
+                    class={o.selected ? 'sel' : ''}
+                    disabled={session.access !== 'control'}
+                    onClick={() => {
+                      if (state.choices?.arrow) {
+                        const cur = state.choices.options.find((x) => x.selected)?.n ?? 1;
+                        const diff = o.n - cur;
+                        const moves = Array.from({ length: Math.min(18, Math.abs(diff)) }, () => (diff > 0 ? 'Down' : 'Up'));
+                        sendKeys([...moves, 'Enter']);
+                      } else sendKeys([String(o.n)]);
+                    }}
+                  >
+                    <b>{state.choices?.arrow ? (o.selected ? '›' : '·') : o.n}</b>
                     <span>{o.label}</span>
                   </button>
                 ))}
@@ -1260,7 +1424,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
           sessionId={id}
           status={state.status}
           suggestion={state.status === 'idle' ? state.suggestion : ''}
-          slash={isClaude}
+          slash={hasBar}
           agent={session.agent}
           onInteractive={onOpenTerminal}
           onPending={(text) => {
@@ -1488,7 +1652,7 @@ export function Composer(props: {
       await api('POST', `/_tw/api/sessions/${sessionId}/input`, now ? { text: msg, now } : { text: msg });
       done(true);
       // menus like /model or /usage are operated in the TUI itself
-      if (props.slash && isInteractive(msg)) props.onInteractive?.();
+      if (props.slash && isInteractive(msg, props.agent)) props.onInteractive?.();
     } catch (e: any) {
       done(false);
       setErr(e.message);
@@ -1557,7 +1721,7 @@ export function Composer(props: {
 
   // "/mo" → suggestions; only while the box holds a single command word
   const slashMatch = props.slash ? /^\/([\w-]*)$/.exec(text) : null;
-  const suggestions = slashMatch ? SLASH.filter(([c]) => c.startsWith('/' + slashMatch[1])).slice(0, 8) : [];
+  const suggestions = slashMatch ? slashList(props.agent).filter(([c]) => c.startsWith('/' + slashMatch[1])).slice(0, 8) : [];
 
   return (
     <div class="composer" ref={root}>

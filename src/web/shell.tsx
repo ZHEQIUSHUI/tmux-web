@@ -367,7 +367,27 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             <GlobalFiles narrow={false} onBack={() => setFilesOpen(false)} onNewAt={newSessionAt} />
           ) : (
             <section class="pane placeholder">
-              <p class="dim">{sessions === null ? '加载中…' : '从左侧选择一个会话，或新建一个。'}</p>
+              {sessions === null ? (
+                <p class="dim">加载中…</p>
+              ) : (
+                <div class="empty-card">
+                  <img class="empty-logo" src="/_tw/icon-192.png" alt="" width="52" height="52" />
+                  <h2>tmux-web</h2>
+                  <p class="dim">
+                    {sessions.length
+                      ? `共 ${sessions.length} 个会话${sessions.some((s) => s.status === 'busy') ? ` · ${sessions.filter((s) => s.status === 'busy').length} 个运行中` : ''}${sessions.some((s) => s.status === 'waiting') ? ` · ${sessions.filter((s) => s.status === 'waiting').length} 个等待确认` : ''}`
+                      : '管理 Claude Code、Codex、AGY 与 Shell 会话'}
+                  </p>
+                  <div class="empty-actions">
+                    <button class="primary" onClick={() => setModal('new')}>
+                      ＋ 新建会话
+                    </button>
+                    <button onClick={openFiles}>文件浏览器</button>
+                    <button onClick={() => setModal('stats')}>服务器资源</button>
+                  </div>
+                  <p class="empty-tip dim small">提示：可将左侧任意会话拖入对话区实现最多 2×2 分屏</p>
+                </div>
+              )}
             </section>
           )}
         </>

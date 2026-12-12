@@ -7,35 +7,45 @@ const { SerializeAddon } = serializePkg;
 
 export type AgentStatus = 'starting' | 'idle' | 'busy' | 'waiting' | 'offline' | 'dead';
 
-// "esc to interrupt" in the footer, or — when the window is too narrow for the footer to say
+// "esc to interrupt" in the footer (AGY: "esc to cancel"), or — when the window is too narrow for the footer to say
 // it — Claude Code's spinner line "✻ Working… (12s · ↓ 1.2k tokens)" (finished: "✻ Crunched for 4s",
-// no ellipsis) and Codex's "Working (3s • esc to interrupt)"
+// no ellipsis), Codex's "Working (3s • esc to interrupt)", and AGY's braille spinner "⣷  Generating..."
 // queued messages ("Press up to edit queued messages") only exist while a turn is running
-const BUSY = /esc to interrupt|Press up to edit queued messages|^\s*\S?\s*[A-Z][\w-]*…\s*\(\s*\d+[hms]|^\s*\S?\s*Working\s*\(\d+[hms]/im;
-// A confirmation without a numbered menu (for example a shell's y/n question). Only the very
-// bottom of the screen counts: the conversation above can quote these words without asking us
+const BUSY = /esc to interrupt|esc to cancel|Press up to edit queued messages|^\s*\S?\s*[A-Z][\w-]*…\s*\(\s*\d+[hms]|^\s*\S?\s*Working\s*\(\d+[hms]|^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]\s+\S/im;
+// A confirmation without a numbered menu (for example a shell's y/n question, or AGY's "↑/↓ Navigate · enter Confirm").
+// Only the very bottom of the screen counts: the conversation above can quote these words without asking us
 // anything, which used to leave Codex sessions stuck on "等待确认".
-const PLAIN_CONFIRM = /(?:\(y\/n\)|Press enter to continue|Enter to confirm|Do you want to .*\?)/i;
+const PLAIN_CONFIRM = /(?:\(y\/n\)|Press enter to continue|Enter to confirm|enter Confirm|Do you want to .*\?)/i;
 const MODES: [RegExp, string][] = [
   [/bypass permissions on/i, 'bypassPermissions'],
   [/accept edits on/i, 'acceptEdits'],
   [/plan mode on/i, 'plan'],
   [/auto mode on/i, 'auto'],
+  // AGY right-aligned footer: "accept-edits", "plan", "auto · Gemini 4 Neon · low"
+  [/(?:\s{4,}|^)(?:accept-edits)(?:\s+·|\s*$)/im, 'acceptEdits'],
+  [/(?:\s{4,}|^)(?:plan)(?:\s+·|\s*$)/im, 'plan'],
+  [/(?:\s{4,}|^)(?:auto)(?:\s+·|\s*$)/im, 'auto'],
 ];
 const BACKGROUND = /\d+\s+(?:shells?|monitors?|bash(?:es)?|background tasks?)(?:,\s*\d+\s+(?:shells?|monitors?|bash(?:es)?|background tasks?))*/i;
-/** A numbered menu the agent shows (permission prompt, AskUserQuestion, submit/cancel...). */
+/** A menu the agent shows (permission prompt, AskUserQuestion, AGY arrow confirm...). */
 export interface Choices {
   question: string;
   options: { n: number; label: string; selected: boolean }[];
+  /** true for non-numbered arrow menus (e.g. AGY trust/permission prompts): navigate with Up/Down + Enter */
+  arrow?: boolean;
 }
 
 const OPTION = /^\s*([❯›>]\s*)?(\d{1,2})[.)]\s+(.*\S)\s*$/;
+const ARROW_HINT = /↑\/↓\s*Navigate\s*·\s*enter\s*(?:Confirm|Select)/i;
+const ARROW_SEL = /^\s*[❯›>]\s+(.*\S)\s*$/;
+const ARROW_ITEM = /^\s{2,}(.*\S)\s*$/;
 
 /**
  * Read the menu at the bottom of the screen: the numbered options (the highlighted one carries
  * ❯) and the question line above them. Description lines under an option are indented; footer
  * hints below the menu are skipped. Only a run 1..k that contains the highlighted option counts,
  * so numbered lists in the agent's text above are never mistaken for a menu.
+ * Also supports AGY's non-numbered arrow menus ("↑/↓ Navigate · enter Confirm").
  */
 export function findChoices(lines: string[]): Choices | null {
   const options: Choices['options'] = [];
@@ -58,13 +68,71 @@ export function findChoices(lines: string[]): Choices | null {
   const start = options.map((o) => o.n).lastIndexOf(1);
   const run = start === -1 ? [] : options.slice(start);
   const consecutive = run.every((o, i) => o.n === i + 1);
-  if (!run.length || !consecutive || !run.some((o) => o.selected)) return null;
-  // Codex echoes old menus and user prompts above its live composer. A prompt/input line below
-  // the options means this menu is history, not something waiting for a choice now.
-  for (const l of lines.slice(optionEnd + 1)) {
-    if (PROMPT_LINE.test(l) && !OPTION.test(l.replace(/^\s*│\s?/, '').replace(/\s?│\s*$/, ''))) return null;
+  if (run.length && consecutive && run.some((o) => o.selected)) {
+    // Codex echoes old menus and user prompts above its live composer. A prompt/input line below
+    // the options means this menu is history, not something waiting for a choice now.
+    for (const l of lines.slice(optionEnd + 1)) {
+      if (PROMPT_LINE.test(l) && !OPTION.test(l.replace(/^\s*│\s?/, '').replace(/\s?│\s*$/, ''))) return null;
+    }
+    return { question, options: run };
   }
-  return { question, options: run };
+
+  // Non-numbered arrow menu (e.g. AGY workspace trust / tool approval): hint at the bottom,
+  // options directly above it with one highlighted by ">". Skip slash-command autocomplete menus.
+  let hintIdx = -1;
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 4); i--) {
+    if (ARROW_HINT.test(lines[i])) {
+      hintIdx = i;
+      break;
+    }
+  }
+  if (hintIdx <= 0) return null;
+  if (/tab Complete/i.test(lines[hintIdx])) return null; // slash completion popup, not a confirmation prompt
+  const arrowOpts: { label: string; selected: boolean }[] = [];
+  let top = hintIdx - 1;
+  while (top >= 0 && (!lines[top].trim() || /^\s*↓\s+\d+\s+more/i.test(lines[top]))) top--;
+  let q = '';
+  for (let i = top; i >= Math.max(0, top - 12); i--) {
+    const l = lines[i].replace(/^\s*│\s?/, '').replace(/\s?│\s*$/, '');
+    if (!l.trim()) {
+      if (arrowOpts.length) {
+        for (let j = i - 1; j >= Math.max(0, i - 8); j--) {
+          const ql = lines[j].replace(/^\s*│\s?/, '').replace(/\s?│\s*$/, '').trim();
+          if (ql && !SEPARATOR.test(ql) && /\?$/.test(ql)) {
+            q = ql;
+            break;
+          }
+          if (ql && !q && !SEPARATOR.test(ql)) q = ql;
+        }
+        break;
+      }
+      continue;
+    }
+    if (SEPARATOR.test(l)) break;
+    const ms = ARROW_SEL.exec(l);
+    if (ms) {
+      arrowOpts.unshift({ label: ms[1].trim(), selected: true });
+      continue;
+    }
+    const mi = ARROW_ITEM.exec(l);
+    if (mi && arrowOpts.length <= 8) {
+      arrowOpts.unshift({ label: mi[1].trim(), selected: false });
+      continue;
+    }
+    if (arrowOpts.length) {
+      q = l.trim();
+      break;
+    }
+    break;
+  }
+  if (arrowOpts.length >= 2 && arrowOpts.some((o) => o.selected)) {
+    return {
+      question: q,
+      options: arrowOpts.map((o, idx) => ({ n: idx + 1, label: o.label, selected: o.selected })),
+      arrow: true,
+    };
+  }
+  return null;
 }
 
 const SEPARATOR = /^\s*[─━═╌┄\-]{10,}\s*$/;
@@ -148,9 +216,9 @@ export class Screen {
       const text = line?.translateToString(true) ?? '';
       if (!line || !/^[❯>]\s/.test(text)) continue;
       // only the box itself (right under its top edge): queued messages above it start with ❯ too.
-      // "Press up to edit queued messages" in the box is a hint, not typed text.
+      // "Press up to edit queued messages" and AGY's mode placeholder hints in the box are not typed text.
       const above = buf.getLine(buf.viewportY + y - 1)?.translateToString(true) ?? '';
-      if (!SEPARATOR.test(above) || /Press up to edit queued messages/i.test(text)) return false;
+      if (!SEPARATOR.test(above) || /Press up to edit queued messages|\(shift\+tab to cycle\)/i.test(text)) return false;
       for (let x = 1; x < line.length; x++) {
         const cell = line.getCell(x);
         const ch = cell?.getChars();
@@ -162,8 +230,8 @@ export class Screen {
   }
 
   /**
-   * Claude Code's UI is up: its input box (❯ under a box line) is on screen, below the line where
-   * `launch` was typed if that is still visible (the old UI can linger above it).
+   * Claude Code or AGY's UI is up: its input box (❯ or > under a box line) is on screen, below
+   * the line where `launch` was typed if that is still visible (the old UI can linger above it).
    */
   claudeReady(launch = ''): boolean {
     const lines = this.lines();
@@ -174,7 +242,7 @@ export class Screen {
         break;
       }
     }
-    return lines.some((l, i) => i >= from && i > 0 && /^❯/.test(l) && SEPARATOR.test(lines[i - 1]));
+    return lines.some((l, i) => i >= from && i > 0 && /^[❯>]/.test(l) && SEPARATOR.test(lines[i - 1]));
   }
 
   /**
@@ -205,7 +273,7 @@ export class Screen {
         parts.push(text.trim());
       }
       const s = parts.join(' ').trim();
-      return /^Try "/.test(s) ? '' : s;
+      return /^(?:Try "|(?:Accept-edits|Plan|Auto) mode:)/i.test(s) ? '' : s;
     }
     return '';
   }
@@ -273,5 +341,8 @@ export class Screen {
  * its spinner glyph several times a second. Passed on as is, the chat redrew (and jumped) each time.
  */
 export function steadyPreview(text: string): string {
-  return text.replace(/^ {2}(?=[A-Z]\w*\()/gm, '● ').replace(/^[·✢✳✶✻✽*] (?=\S[^\n]*…)/gm, '✻ ');
+  return text
+    .replace(/^ {2}(?=[A-Z]\w*\()/gm, '● ')
+    .replace(/^[·✢✳✶✻✽*] (?=\S[^\n]*…)/gm, '✻ ')
+    .replace(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷](\s+)/gm, '⠋$1');
 }

@@ -73,7 +73,7 @@ function RecentModal({ minutes, onPick, onClose }: { minutes: number; onPick: (m
   const at = (m: number) => `${(RECENT_STEPS.indexOf(m) / (RECENT_STEPS.length - 1)) * 100}%`;
   return (
     <Modal title="「最近」分组" onClose={onClose}>
-      <p class="dim small">显示多久以内有过活动的会话。正在运行、等待确认的会话总会显示。只对这个浏览器生效。</p>
+      <p class="dim small">显示多久以内有过活动的会话。正在运行、等待确认的会话总会显示。按账号保存，所有设备同步。</p>
       <div class={`reach ${hidden ? 'off' : ''}`}>
         <div class="reach-value">{recentLabel(reach)}以内</div>
         <input
@@ -425,10 +425,21 @@ export function Sidebar(props: {
   const multiHost = new Set(sessions.map((s) => s.hostId)).size > 1;
   const [collapsed, toggle] = useCollapsed();
   const { drop, zone, drag } = useFolderDrop();
-  const groups = groupByFolder(sortSessions(sessions), props.folders);
+  const [query, setQuery] = useState('');
+  const [agentFilter, setAgentFilter] = useState<SessionInfo['agent'] | 'all'>('all');
+  const agentTypes = (['claude', 'codex', 'agy', 'bash'] as SessionInfo['agent'][]).filter((a) => sessions.some((s) => s.agent === a));
+  const activeAgentFilter = agentFilter !== 'all' && agentTypes.includes(agentFilter) ? agentFilter : 'all';
+  const q = query.trim().toLowerCase();
+  const filtering = !!q || activeAgentFilter !== 'all';
+  const visibleSessions = sessions.filter(
+    (s) =>
+      (activeAgentFilter === 'all' || s.agent === activeAgentFilter) &&
+      (!q || `${s.name} ${s.note} ${s.title} ${s.cwd} ${s.host} ${AGENT_LABEL[s.agent]}`.toLowerCase().includes(q)),
+  );
+  const groups = groupByFolder(sortSessions(visibleSessions), filtering ? [] : props.folders);
   const [recentMin, setRecentMin] = useRecentMinutes();
   const [recentDlg, setRecentDlg] = useState(false);
-  const recent = recentSessions(sessions, recentMin);
+  const recent = filtering ? [] : recentSessions(sessions, recentMin);
   // split views stay in 最近 while one of their sessions does
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const recentIds = new Set(recent.map((s) => s.id));
@@ -537,6 +548,32 @@ export function Sidebar(props: {
           有主机连不上，点此查看
         </button>
       )}
+      {(sessions.length > 4 || agentTypes.length > 1) && (
+        <div class="side-filter">
+          {sessions.length > 4 && (
+            <label class="side-search">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+                <circle cx="11" cy="11" r="7" />
+                <path d="M20 20l-3.5-3.5" />
+              </svg>
+              <input type="search" value={query} onInput={(e) => setQuery((e.target as HTMLInputElement).value)} placeholder="筛选会话…" />
+            </label>
+          )}
+          {agentTypes.length > 1 && (
+            <div class="agent-pills" role="tablist" aria-label="按类型筛选">
+              <button type="button" class={`agent-pill ${activeAgentFilter === 'all' ? 'on' : ''}`} onClick={() => setAgentFilter('all')}>
+                全部
+              </button>
+              {agentTypes.map((a) => (
+                <button key={a} type="button" class={`agent-pill ${a} ${activeAgentFilter === a ? 'on' : ''}`} onClick={() => setAgentFilter(activeAgentFilter === a ? 'all' : a)}>
+                  <span class={`ap-dot ${a}`} />
+                  {AGENT_LABEL[a]}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {recentDlg && <RecentModal minutes={recentMin} onPick={setRecentMin} onClose={() => setRecentDlg(false)} />}
       <nav class="session-list">
         {recent.length > 0 && (
@@ -550,18 +587,26 @@ export function Sidebar(props: {
             )}
           </div>
         )}
-        {groups.map((g) => {
-          const key = folderKey(g.folder);
-          const open = !collapsed.has(key);
-          return (
-            <div class={`folder ${g.folder ? 'kind-folder' : 'kind-ungrouped'} ${drop === key ? 'drop' : ''}`} key={key} {...zone(key)}>
-              <FolderHeader group={g} open={open} onToggle={() => toggle(key)} onEdit={g.folder ? () => props.onEditFolder(g.folder) : undefined} />
-              {open && (g.sessions.length || g.folder) && (
-                <div class="folder-body">{g.sessions.length ? g.sessions.map(item) : <p class="dim small folder-empty">空文件夹。把会话拖到这里，或在会话设置里选择文件夹。</p>}</div>
-              )}
-            </div>
-          );
-        })}
+        {filtering ? (
+          visibleSessions.length ? (
+            <div class="folder-body">{sortSessions(visibleSessions).map(item)}</div>
+          ) : (
+            <p class="dim small pad">没有匹配的会话</p>
+          )
+        ) : (
+          groups.map((g) => {
+            const key = folderKey(g.folder);
+            const open = !collapsed.has(key);
+            return (
+              <div class={`folder ${g.folder ? 'kind-folder' : 'kind-ungrouped'} ${drop === key ? 'drop' : ''}`} key={key} {...zone(key)}>
+                <FolderHeader group={g} open={open} onToggle={() => toggle(key)} onEdit={g.folder ? () => props.onEditFolder(g.folder) : undefined} />
+                {open && (g.sessions.length || g.folder) && (
+                  <div class="folder-body">{g.sessions.length ? g.sessions.map(item) : <p class="dim small folder-empty">空文件夹。把会话拖到这里，或在会话设置里选择文件夹。</p>}</div>
+                )}
+              </div>
+            );
+          })
+        )}
         {!sessions.length && <p class="dim small pad">还没有会话，点「新建」开始。</p>}
       </nav>
       {/* the rarely used settings live behind ⚙ (the same sheet as 我的 on phones): a narrow list can't push them out */}
@@ -599,13 +644,21 @@ export function MobileHome(props: {
   const [collapsed, toggle] = useCollapsed();
   const { drop, zone, drag } = useFolderDrop();
   const [query, setQuery] = useState('');
+  const [agentFilter, setAgentFilter] = useState<SessionInfo['agent'] | 'all'>('all');
+  const agentTypes = (['claude', 'codex', 'agy', 'bash'] as SessionInfo['agent'][]).filter((a) => (sessions || []).some((s) => s.agent === a));
+  const activeAgentFilter = agentFilter !== 'all' && agentTypes.includes(agentFilter) ? agentFilter : 'all';
   const q = query.trim().toLowerCase();
-  const shown = (sessions || []).filter((s) => !q || `${s.name} ${s.note} ${s.cwd} ${s.host}`.toLowerCase().includes(q));
+  const filtering = !!q || activeAgentFilter !== 'all';
+  const shown = (sessions || []).filter(
+    (s) =>
+      (activeAgentFilter === 'all' || s.agent === activeAgentFilter) &&
+      (!q || `${s.name} ${s.note} ${s.title} ${s.cwd} ${s.host} ${AGENT_LABEL[s.agent]}`.toLowerCase().includes(q)),
+  );
   const sorted = sortSessions(shown);
-  const groups = groupByFolder(sorted, q ? [] : props.folders);
+  const groups = groupByFolder(sorted, filtering ? [] : props.folders);
   const [recentMin, setRecentMin] = useRecentMinutes();
   const [recentDlg, setRecentDlg] = useState(false);
-  const recent = q ? [] : recentSessions(sessions || [], recentMin);
+  const recent = filtering ? [] : recentSessions(sessions || [], recentMin);
   const recentRow = (s: SessionInfo) => (
     <button key={`r${s.id}`} class={`m-row ${s.status}`} onPointerDown={() => prefetchChat(s)} onClick={() => props.onPick(s.id)} {...drag(s)}>
       <span
@@ -700,6 +753,19 @@ export function MobileHome(props: {
             <input type="search" value={query} onInput={(e) => setQuery((e.target as HTMLInputElement).value)} placeholder="搜索名称、备注、路径" />
           </label>
         )}
+        {agentTypes.length > 1 && (
+          <div class="agent-pills m-agent-pills" role="tablist" aria-label="按类型筛选">
+            <button type="button" class={`agent-pill ${activeAgentFilter === 'all' ? 'on' : ''}`} onClick={() => setAgentFilter('all')}>
+              全部
+            </button>
+            {agentTypes.map((a) => (
+              <button key={a} type="button" class={`agent-pill ${a} ${activeAgentFilter === a ? 'on' : ''}`} onClick={() => setAgentFilter(activeAgentFilter === a ? 'all' : a)}>
+                <span class={`ap-dot ${a}`} />
+                {AGENT_LABEL[a]}
+              </button>
+            ))}
+          </div>
+        )}
         {props.hostBanner && (
           <button class="host-banner" onClick={props.onAdmin}>
             有主机连不上，点此查看
@@ -707,7 +773,7 @@ export function MobileHome(props: {
         )}
         {sessions === null && <p class="dim pad">加载中…</p>}
         {sessions?.length === 0 && <p class="dim pad">还没有会话，点右下角 ＋ 新建，或导入已有的 tmux 会话。</p>}
-        {q && !shown.length && <p class="dim pad">没有匹配的会话</p>}
+        {filtering && !shown.length && <p class="dim pad">没有匹配的会话</p>}
         {recent.length > 0 && (
           <div class="m-section kind-recent" key="recent">
             <FolderHeader big label="最近" note={`${recentLabel(recentMin)}内有活动`} group={{ folder: null, sessions: recent }} open={!collapsed.has('r')} onToggle={() => toggle('r')} onEdit={() => setRecentDlg(true)} />
@@ -716,8 +782,8 @@ export function MobileHome(props: {
         )}
         {groups.map((g) => {
           const key = folderKey(g.folder);
-          // search results: one plain list
-          if (q)
+          // search/filter results: one plain list
+          if (filtering)
             return (
               g.sessions.length > 0 && (
                 <div class="m-section" key={key}>

@@ -6,7 +6,7 @@ import { TmuxBackend } from './backend/tmux.js';
 import type { PaneStream, PaneTarget, SessionBackend } from './backend/types.js';
 import { getHost, shq, type Host } from './host.js';
 import { SCROLLBACK, Screen, type AgentStatus, type Choices } from './screen.js';
-import { claudeTranscript, codexThreadOf, codexTranscript, codexUserText, findCodexRollout } from './transcript.js';
+import { agyTranscript, claudeTranscript, codexThreadOf, codexTranscript, codexUserText, findAgyConversation, findCodexRollout } from './transcript.js';
 
 export const backend: SessionBackend = new TmuxBackend();
 
@@ -22,6 +22,7 @@ export function normalizeSessionCwd(cwd?: string): string {
 const INSTALL_HINT: Record<string, string[]> = {
   claude: ['未找到 claude。可以在下面的 shell 里安装：', '  curl -fsSL https://claude.ai/install.sh | bash', '装好后在会话设置里点「重启」。'],
   codex: ['未找到 codex。可以在下面的 shell 里安装：', '  npm install -g @openai/codex', '装好后在会话设置里点「重启」。'],
+  agy: ['未找到 agy。请先安装 Antigravity CLI，或确认 ~/.local/bin 在 PATH 中：', '  https://antigravity.google/docs/getting-started', '装好后在会话设置里点「重启」。'],
 };
 
 /**
@@ -29,7 +30,7 @@ const INSTALL_HINT: Record<string, string[]> = {
  * as an interactive login on the host; when the agent exits, a shell stays in the pane.
  */
 export function agentCommand(row: SessionRow, resume: boolean, fork = false): string {
-  const args = row.args.trim() || (row.agent === 'codex' ? config.codexArgs.trim() : '');
+  const args = row.args.trim() || (row.agent === 'codex' ? config.codexArgs.trim() : row.agent === 'agy' ? config.agyArgs.trim() : '');
   const extra = args ? ' ' + args : '';
   let cmd = '';
   if (row.agent === 'claude') {
@@ -43,8 +44,11 @@ export function agentCommand(row: SessionRow, resume: boolean, fork = false): st
     // inline, not full screen: what scrolls off stays in the terminal, so it can be scrolled back to
     const inline = /--no-alt-screen\b/.test(args) ? '' : ' --no-alt-screen';
     cmd = resume && row.agent_session_id ? `codex ${fork ? 'fork' : 'resume'} ${row.agent_session_id}${inline}${extra}` : `codex${inline}${extra}`;
+  } else if (row.agent === 'agy') {
+    cmd = resume && row.agent_session_id ? `agy --conversation ${row.agent_session_id}${extra}` : `agy${extra}`;
   }
-  if (cmd) cmd = `if command -v ${row.agent} >/dev/null; then ${cmd}; else printf '%s\\n' ${INSTALL_HINT[row.agent].map(shq).join(' ')}; fi; `;
+  const pathFix = row.agent === 'agy' ? 'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH";; esac; ' : '';
+  if (cmd) cmd = `${pathFix}if command -v ${row.agent} >/dev/null; then ${cmd}; else printf '%s\\n' ${INSTALL_HINT[row.agent].map(shq).join(' ')}; fi; `;
   return `exec bash -lc ${shq(`export LANG="\${LANG:-C.UTF-8}"; ${cmd}exec bash -l`)}`;
 }
 
@@ -303,17 +307,65 @@ export class LiveSession extends EventEmitter {
   }
 
   /**
-   * Restart only the claude process in the pane (e.g. after an update), keeping the tmux session
-   * and the conversation: stop it, then run `claude --resume <current conversation>` with the
-   * same options in the shell it leaves behind.
+   * Restart only the claude / agy process in the pane (e.g. after an update), keeping the tmux
+   * session and the conversation: stop it, then resume with the same options in the shell behind it.
    */
   async restartAgent(force = false): Promise<void> {
-    if (this.row.agent !== 'claude') throw new Error('只有 Claude 会话支持');
+    if (this.row.agent !== 'claude' && this.row.agent !== 'agy') throw new Error('只有 Claude 和 AGY 会话支持');
     // restarting ends Claude's background shells and monitors: only when asked to explicitly
-    if (this.background && !force) throw Object.assign(new Error(`Claude 有后台任务在运行（${this.background}），重启会结束它们`), { code: 'BACKGROUND' });
+    if (this.background && !force) throw Object.assign(new Error(`会话有后台任务在运行（${this.background}），重启会结束它们`), { code: 'BACKGROUND' });
     const host = this.host;
     if (!host || !this.stream) throw new Error('会话未连接');
     const t = this.target;
+    if (this.row.agent === 'agy') {
+      const out = await host.shText(
+        `pp=$(tmux -u -L "$1" display-message -p -t "=$2:" '#{pane_pid}') || exit 3; ` +
+          `cp=; for p in $pp $(pgrep -P "$pp" 2>/dev/null); do [ "$(ps -o comm= -p "$p" 2>/dev/null)" = agy ] && { cp=$p; break; }; done; ` +
+          `[ -n "$cp" ] || { echo NOAGY; exit 0; }; ` +
+          `sid=; for f in /proc/$cp/fd/*; do l=$(readlink "$f" 2>/dev/null) || continue; ` +
+          `case "$l" in */antigravity-cli/presence/*.lock) sid=\${l##*/}; sid=\${sid%.lock}; break;; esac; done; ` +
+          `if [ -z "$sid" ]; then for f in /proc/$cp/fd/*; do l=$(readlink "$f" 2>/dev/null) || continue; ` +
+          `case "$l" in */antigravity-cli/conversations/*.db) sid=\${l##*/}; sid=\${sid%.db}; break;; esac; done; fi; ` +
+          `printf 'SID %s\\n' "$sid"; ` +
+          `if [ -r /proc/$cp/cmdline ]; then tr '\\0' '\\n' < /proc/$cp/cmdline; else ps -o args= -p "$cp" | tr ' ' '\\n'; fi; ` +
+          `kill -TERM "$cp"; i=0; while kill -0 "$cp" 2>/dev/null && [ $i -lt 40 ]; do sleep 0.2; i=$((i+1)); done; ` +
+          `kill -0 "$cp" 2>/dev/null && kill -KILL "$cp"; true`,
+        [t.socket, t.name],
+      );
+      if (out.startsWith('NOAGY')) throw new Error('窗格里没有在运行的 agy');
+      const [sidLine, , ...argv] = out.split('\n').filter((l, i) => i === 0 || l !== '');
+      const sid = sidLine.replace(/^SID\s*/, '').trim() || this.row.agent_session_id;
+      const keep: string[] = [];
+      for (let i = 0; i < argv.length; i++) {
+        const a = argv[i];
+        if (a === '--conversation' || a === '-r' || a === '--resume' || a === '-i' || a === '--prompt-interactive') {
+          if (argv[i + 1] && !argv[i + 1].startsWith('-')) i++;
+          continue;
+        }
+        if (a === '--continue' || a === '-c' || a.startsWith('--conversation=') || a.startsWith('--resume=')) continue;
+        keep.push(a);
+      }
+      const pick = sid && /^[0-9a-f-]{36}$/.test(sid) ? ['--conversation', sid] : [];
+      const cmd = ['agy', ...pick, ...keep].map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : shq(a))).join(' ');
+      if (sid && sid !== this.row.agent_session_id) {
+        q.setTranscript.run(sid, null, this.row.id);
+        this.row.agent_session_id = sid;
+        this.row.transcript_path = null;
+      }
+      await new Promise((r) => setTimeout(r, 400));
+      await backend.keys(t, ['C-u']);
+      this.write(cmd + '\r');
+      this.update = false;
+      this.emit('state', this.stateView());
+      const until = Date.now() + 25_000;
+      await new Promise((r) => setTimeout(r, 800));
+      while (Date.now() < until) {
+        await this.screen?.flush();
+        if (!this.screen || this.screen.claudeReady(cmd.slice(0, 40)) || this.status === 'waiting') break;
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      return;
+    }
     const out = await host.shText(
       `pp=$(tmux -u -L "$1" display-message -p -t "=$2:" '#{pane_pid}') || exit 3; ` +
         `cp=; for p in $pp $(pgrep -P "$pp" 2>/dev/null); do [ "$(ps -o comm= -p "$p" 2>/dev/null)" = claude ] && { cp=$p; break; }; done; ` +
@@ -377,7 +429,7 @@ export class LiveSession extends EventEmitter {
    * /rewind, which is why we check first). Not while it is working or showing a menu.
    */
   async clearPromptInput(): Promise<void> {
-    if (this.row.agent !== 'claude' || !this.screen || this.status === 'busy' || this.status === 'waiting') return;
+    if ((this.row.agent !== 'claude' && this.row.agent !== 'agy') || !this.screen || this.status === 'busy' || this.status === 'waiting') return;
     await this.screen.flush();
     if (!this.screen?.hasPromptInput()) return;
     const t = this.target;
@@ -388,17 +440,17 @@ export class LiveSession extends EventEmitter {
   }
 
   /**
-   * After a message and Enter went into Claude Code: if the text still sits in its input box (the
-   * Enter came before the TUI had taken the paste in, and became a new line), press Enter again,
+   * After a message and Enter went into Claude Code / AGY: if the text still sits in its input box
+   * (the Enter came before the TUI had taken the paste in, and became a new line), press Enter again,
    * so it isn't left there unsent (and cleared by the next message). Not over a menu.
    */
   async confirmSubmitted(keys = ['Enter']): Promise<void> {
-    if (this.row.agent !== 'claude' || !this.screen) return;
+    if ((this.row.agent !== 'claude' && this.row.agent !== 'agy') || !this.screen) return;
     for (const wait of [400, 700, 1200]) {
       await new Promise((r) => setTimeout(r, wait));
       await this.screen?.flush();
       if (!this.screen || this.status === 'waiting' || !this.screen.hasPromptInput()) return;
-      console.warn(`session ${this.row.id}: message still in Claude's input box, pressing ${keys.join(' ')} again`);
+      console.warn(`session ${this.row.id}: message still in ${this.row.agent}'s input box, pressing ${keys.join(' ')} again`);
       await backend.keys(this.target, keys);
     }
   }
@@ -448,6 +500,32 @@ export class LiveSession extends EventEmitter {
       }
       return;
     }
+    if (r.agent === 'agy') {
+      // AGY holds a lock in ~/.gemini/antigravity-cli/presence/<id>.lock (and opens conversations/<id>.db)
+      // for the active conversation in the pane.
+      const id = (
+        await host
+          .shText(
+            `pp=$(tmux -L "$1" display-message -p -t "=$2:" '#{pane_pid}' 2>/dev/null) || exit 0; ` +
+              `pids="$pp $(pgrep -P "$pp" 2>/dev/null)"; ` +
+              `for p in $pids; do for f in /proc/$p/fd/*; do l=$(readlink "$f" 2>/dev/null) || continue; ` +
+              `case "$l" in */antigravity-cli/presence/*.lock) b=\${l##*/}; printf '%s\\n' "\${b%.lock}"; exit 0;; esac; done; done; ` +
+              `for p in $pids; do for f in /proc/$p/fd/*; do l=$(readlink "$f" 2>/dev/null) || continue; ` +
+              `case "$l" in */antigravity-cli/conversations/*.db) printf '%s\\t%s\\n' "$(stat -c %Y "$l" 2>/dev/null)" "\${l##*/}";; esac; done; done | sort | tail -n 1 | cut -f2 | sed 's/\\.db$//'`,
+            [t.socket, t.name],
+          )
+          .catch(() => '')
+      ).trim();
+      if (id && /^[0-9a-f-]{36}$/.test(id) && (id !== r.agent_session_id || !r.transcript_path)) {
+        const file = await agyTranscript(host, id).catch(() => null);
+        if (file) {
+          q.setTranscript.run(id, file, r.id);
+          r.agent_session_id = id;
+          r.transcript_path = file;
+        }
+      }
+      return;
+    }
     if (r.agent !== 'claude') return;
     // Claude Code's file for the running process: its session id, and the name other Claude
     // sessions address it by (SendMessage), like "workspace-a1"
@@ -490,6 +568,17 @@ export class LiveSession extends EventEmitter {
       if (!found) {
         const claimed = new Set(q.sessions.all().map((s) => s.transcript_path).filter((p): p is string => !!p));
         found = await findCodexRollout(host, r.cwd, r.created_at, claimed);
+      }
+    } else if (r.agent === 'agy') {
+      if (r.agent_session_id) {
+        const file = await agyTranscript(host, r.agent_session_id);
+        if (file) found = { id: r.agent_session_id, file };
+      }
+      if (!found) {
+        await this.syncAgentSession().catch(() => {});
+        if (r.transcript_path) return r.transcript_path;
+        const claimed = new Set(q.sessions.all().map((s) => s.transcript_path).filter((p): p is string => !!p));
+        found = await findAgyConversation(host, r.cwd, r.created_at, claimed);
       }
     }
     if (!found) return null;
@@ -607,6 +696,20 @@ async function codexTitle(host: Host, id: string): Promise<string> {
   return '';
 }
 
+/** AGY's conversation title, stored in ~/.gemini/antigravity-cli/conversation_summaries.db. */
+async function agyTitle(host: Host, id: string): Promise<string> {
+  if (!/^[0-9a-f-]{36}$/.test(id)) return '';
+  const out = await host.shText(
+    `db="$HOME/.gemini/antigravity-cli/conversation_summaries.db"; [ -f "$db" ] || exit 0; ` +
+      `if command -v python3 >/dev/null 2>&1; then ` +
+      `python3 -c 'import sqlite3,sys; c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True); r=c.execute("select title from conversation_summaries where conversation_id=?",(sys.argv[2],)).fetchone(); print((r[0] if r and r[0] else "").strip())' "$db" "$1" 2>/dev/null; ` +
+      `elif command -v sqlite3 >/dev/null 2>&1; then ` +
+      `sqlite3 -readonly "$db" "select title from conversation_summaries where conversation_id='$1' limit 1;" 2>/dev/null; fi; true`,
+    [id],
+  );
+  return out.replace(/\s+/g, ' ').trim();
+}
+
 const ACTIVITY_EVERY_MS = 10_000;
 
 /**
@@ -635,10 +738,10 @@ async function pollActivity() {
         sess.logSize = sizes[i];
         const ts = (
           await host
-            .shText(`tail -c 65536 -- "$1" | grep -o '"timestamp":"[^"]*"' | tail -n 1`, [sess.row.transcript_path!])
+            .shText(`tail -c 65536 -- "$1" | grep -o '"\\(timestamp\\|created_at\\)":"[^"]*"' | tail -n 1`, [sess.row.transcript_path!])
             .catch(() => '')
         ).trim();
-        const at = Date.parse(ts.replace(/^"timestamp":"|"$/g, ''));
+        const at = Date.parse(ts.replace(/^"(?:timestamp|created_at)":"|"$/g, ''));
         if (at) sess.touch(at);
       }
       // titles change rarely: re-read only for sessions whose log moved since
@@ -648,9 +751,13 @@ async function pollActivity() {
         const title =
           sess.row.agent === 'claude'
             ? await claudeTitle(host, sess.row.transcript_path!).catch(() => sess.title)
-            : sess.row.agent_session_id
-              ? await codexTitle(host, sess.row.agent_session_id).catch(() => sess.title)
-              : sess.title;
+            : sess.row.agent === 'agy'
+              ? sess.row.agent_session_id
+                ? await agyTitle(host, sess.row.agent_session_id).catch(() => sess.title)
+                : sess.title
+              : sess.row.agent_session_id
+                ? await codexTitle(host, sess.row.agent_session_id).catch(() => sess.title)
+                : sess.title;
         if (title !== sess.title) {
           sess.title = title;
           hub.emit('list');
@@ -700,16 +807,22 @@ export async function createSession(
   });
   if (input.resumeId && !input.fork) {
     // two agent processes on one conversation would interleave its log
-    const history = input.agent === 'codex' ? await codexHistory(host, 200) : await claudeHistory(host, 200);
+    const history = input.agent === 'codex' ? await codexHistory(host, 200) : input.agent === 'agy' ? await agyHistory(host, 200) : await claudeHistory(host, 200);
     const running = history.find((h) => h.id === input.resumeId)?.running;
     if (running) {
       const where = running.tmux ? ` tmux「${running.tmux}」` : '别处';
-      throw new Error(input.agent === 'codex' ? `这个 Codex 会话正在${where}运行，请直接导入那个 tmux 会话` : `这个会话正在${where}运行，请选择「复制一份继续」，或直接导入那个 tmux 会话`);
+      throw new Error(
+        input.agent === 'codex'
+          ? `这个 Codex 会话正在${where}运行，请直接导入那个 tmux 会话`
+          : input.agent === 'agy'
+            ? `这个 AGY 会话正在${where}运行，请直接导入那个 tmux 会话`
+            : `这个会话正在${where}运行，请选择「复制一份继续」，或直接导入那个 tmux 会话`,
+      );
     }
   }
   const cwd = await resolveSessionCwd(host, input.cwd);
-  const agentSessionId = input.agent === 'claude' ? input.resumeId || crypto.randomUUID() : input.agent === 'codex' ? input.resumeId || null : null;
-  const args = input.args.trim() || (input.agent === 'codex' ? config.codexArgs.trim() : '');
+  const agentSessionId = input.agent === 'claude' ? input.resumeId || crypto.randomUUID() : input.agent === 'codex' || input.agent === 'agy' ? input.resumeId || null : null;
+  const args = input.args.trim() || (input.agent === 'codex' ? config.codexArgs.trim() : input.agent === 'agy' ? config.agyArgs.trim() : '');
   const name = input.name || `${input.agent} ${cwd.split('/').pop() || '~'}`;
   const info = q.insertSession.run(name, owner.id, input.groupId, input.share, input.agent, agentSessionId, cwd, args, input.hostId, Date.now());
   const row = q.sessionById.get(Number(info.lastInsertRowid))!;
@@ -779,6 +892,8 @@ export interface ExistingTmux {
   claudeSession?: string;
   /** Codex conversation running in it, if its command line names one */
   codexSession?: string;
+  /** AGY conversation running in it, if any */
+  agySession?: string;
   /** tmux session creation time (ms), used to find the agent log it is writing */
   createdAt: number;
   attached: boolean;
@@ -791,13 +906,18 @@ export async function listExistingTmux(host: Host, socket = 'default'): Promise<
   const out = await host.shText(
     `tmux -L "$1" list-panes -a -F '#{session_name}\t#{window_index}.#{pane_index}\t#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}\t#{session_attached}\t#{session_created}' 2>/dev/null | ` +
       `while IFS="$(printf '\t')" read -r s wp pp cmd cwd att created; do ` +
-      `[ "$wp" = "0.0" ] || continue; sid=; csid=; acmd=$cmd; ` +
+      `[ "$wp" = "0.0" ] || continue; sid=; csid=; asid=; acmd=$cmd; ` +
       `for p in $pp $(pgrep -P "$pp" 2>/dev/null); do f="$HOME/.claude/sessions/$p.json"; ` +
       `if [ -f "$f" ]; then sid=$(sed -n 's/.*"sessionId" *: *"\\([0-9a-f-]*\\)".*/\\1/p' "$f" | head -n1) && acmd=claude && break; fi; ` +
+      `cm=$(ps -o comm= -p "$p" 2>/dev/null); ` +
+      `if [ "$cm" = agy ]; then acmd=agy; ` +
+      `for fd in /proc/$p/fd/*; do l=$(readlink "$fd" 2>/dev/null) || continue; ` +
+      `case "$l" in */antigravity-cli/presence/*.lock) b=\${l##*/}; asid=\${b%.lock}; break;; esac; done; ` +
+      `if [ -z "$asid" ]; then a=$(ps -o command= -p "$p" 2>/dev/null); asid=$(printf '%s\\n' "$a" | sed -n 's/.*--conversation[= ]\\([0-9a-f-]\\{36\\}\\).*/\\1/p; s/.*--resume[= ]\\([0-9a-f-]\\{36\\}\\).*/\\1/p; s/.* -r \\([0-9a-f-]\\{36\\}\\).*/\\1/p' | head -n1); fi; break; fi; ` +
       `a=$(ps -o command= -p "$p" 2>/dev/null); case "$a" in ` +
       `*codex*) acmd=codex; csid=$(printf '%s\\n' "$a" | sed -n 's/.*codex resume \\([0-9a-f-]\\{36\\}\\).*/\\1/p; s/.*codex fork \\([0-9a-f-]\\{36\\}\\).*/\\1/p' | head -n1); break;; ` +
       `*claude*) acmd=claude; break;; esac; done; ` +
-      `printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$acmd" "$cwd" "$att" "$sid" "$csid" "$created"; done`,
+      `printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$acmd" "$cwd" "$att" "$sid" "$csid" "$asid" "$created"; done`,
     [socket],
   );
   const adopted = new Map(
@@ -810,8 +930,8 @@ export async function listExistingTmux(host: Host, socket = 'default'): Promise<
     .split('\n')
     .filter(Boolean)
     .map((line) => {
-      const [name, command, cwd, att, sid, csid, created] = line.split('\t');
-      const agent: Agent = sid || command === 'claude' ? 'claude' : csid || command === 'codex' ? 'codex' : 'bash';
+      const [name, command, cwd, att, sid, csid, asid, created] = line.split('\t');
+      const agent: Agent = sid || command === 'claude' ? 'claude' : csid || command === 'codex' ? 'codex' : asid || command === 'agy' ? 'agy' : 'bash';
       return {
         socket,
         name,
@@ -820,6 +940,7 @@ export async function listExistingTmux(host: Host, socket = 'default'): Promise<
         agent,
         claudeSession: sid || undefined,
         codexSession: csid || undefined,
+        agySession: asid || undefined,
         createdAt: Number(created) * 1000 || Date.now(),
         attached: att !== '0',
         adoptedAs: adopted.get(`${socket}/${name}`),
@@ -836,8 +957,11 @@ export async function adoptSession(owner: UserRow, host: Host, socket: string, n
   if (found.agent === 'codex' && !found.codexSession) {
     const claimed = new Set(q.sessions.all().map((s) => s.transcript_path).filter((p): p is string => !!p));
     transcript = await findCodexRollout(host, found.cwd, found.createdAt, claimed).catch(() => null);
+  } else if (found.agent === 'agy' && found.agySession) {
+    const file = await agyTranscript(host, found.agySession).catch(() => null);
+    if (file) transcript = { id: found.agySession, file };
   }
-  const sessionId = found.claudeSession ?? found.codexSession ?? transcript?.id ?? null;
+  const sessionId = found.claudeSession ?? found.codexSession ?? found.agySession ?? transcript?.id ?? null;
   const info = q.insertAdopted.run(name, owner.id, found.agent, sessionId, found.cwd, host.row.id, socket, name, Date.now());
   const row = q.sessionById.get(Number(info.lastInsertRowid))!;
   if (transcript) {
@@ -1092,11 +1216,13 @@ export function parseCodexHistory(out: string): CodexHistory[] {
 }
 
 const codexHistoryCache = new Map<number, { at: number; list: Promise<CodexHistory[]> }>();
+const agyHistoryCache = new Map<number, { at: number; list: Promise<AgyHistory[]> }>();
 
-/** New/deleted sessions change history's openAs marker: drop both agents' cached picker data. */
+/** New/deleted sessions change history's openAs marker: drop all agents' cached picker data. */
 function clearHistoryCaches(hostId: number) {
   historyCache.delete(hostId);
   codexHistoryCache.delete(hostId);
+  agyHistoryCache.delete(hostId);
 }
 
 /** Codex history with the same short cache behaviour as Claude's picker. */
@@ -1145,6 +1271,174 @@ export async function codexHistory(host: Host, limit = 60, withRunning = true): 
     q.sessions
       .all()
       .filter((r) => r.host_id === host.row.id && r.agent === 'codex' && r.agent_session_id)
+      .map((r) => [r.agent_session_id!, r.id]),
+  );
+  for (const h of list) if (open.has(h.id)) h.openAs = open.get(h.id);
+  return list;
+}
+
+// ---------- AGY history ----------
+
+export interface AgyHistory {
+  id: string;
+  cwd: string;
+  title: string;
+  lastPrompt: string;
+  mtime: number;
+  size: number;
+  /** running in some agy process right now (its tmux pane if known) */
+  running?: { tmux?: string };
+  /** already open in tmux-web as this session */
+  openAs?: number;
+}
+
+function fileUriToPath(uri: string): string {
+  if (!uri) return '';
+  if (uri.startsWith('file://')) {
+    try {
+      return decodeURIComponent(uri.slice(7));
+    } catch {
+      return uri.slice(7);
+    }
+  }
+  return uri;
+}
+
+/**
+ * Parse the output of `agyHistory`'s host command. Kept separate so the format can be tested
+ * without a real AGY installation.
+ */
+export function parseAgyHistory(out: string): AgyHistory[] {
+  const byId = new Map<string, AgyHistory>();
+  const prompts = new Map<string, { text: string; workspace: string; ts: number }>();
+  const runningIds = new Set<string>();
+  let section = '';
+  for (const line of out.split('\n')) {
+    if (line === '@SUM' || line === '@BRAIN' || line === '@HIST' || line === '@RUN') {
+      section = line;
+      continue;
+    }
+    if (!line.trim()) continue;
+    if (section === '@SUM') {
+      const [id, title, urisRaw, modRaw, sizeRaw] = line.split('\t');
+      if (!id || !/^[0-9a-f-]{36}$/.test(id)) continue;
+      let cwd = '';
+      try {
+        const arr = JSON.parse(urisRaw || '[]');
+        if (Array.isArray(arr) && typeof arr[0] === 'string') cwd = fileUriToPath(arr[0]);
+      } catch {
+        /* ignore */
+      }
+      const normalizedTs = (modRaw || '').replace(' ', 'T').replace(/\+00:00$/, 'Z');
+      const mtime = Date.parse(normalizedTs) || 0;
+      byId.set(id, {
+        id,
+        cwd,
+        title: (title || '').replace(/\s+/g, ' ').trim(),
+        lastPrompt: '',
+        mtime,
+        size: Number(sizeRaw) || 0,
+      });
+    } else if (section === '@BRAIN') {
+      const [id, stat] = line.split('\t');
+      if (!id || !/^[0-9a-f-]{36}$/.test(id)) continue;
+      const [mtimeSec, size] = (stat || '').split(' ').map(Number);
+      const cur = byId.get(id);
+      if (cur) {
+        if (!cur.mtime && mtimeSec) cur.mtime = mtimeSec * 1000;
+        if (!cur.size && size) cur.size = size;
+      } else {
+        byId.set(id, { id, cwd: '', title: '', lastPrompt: '', mtime: (mtimeSec || 0) * 1000, size: size || 0 });
+      }
+    } else if (section === '@HIST') {
+      try {
+        const o = JSON.parse(line);
+        const id = typeof o.conversationId === 'string' ? o.conversationId : '';
+        if (!id) continue;
+        const text = typeof o.display === 'string' ? o.display.replace(/\s+/g, ' ').trim() : '';
+        const workspace = typeof o.workspace === 'string' ? o.workspace.trim() : '';
+        const ts = Number(o.timestamp) || 0;
+        if (text || workspace) prompts.set(id, { text, workspace, ts });
+      } catch {
+        /* partial */
+      }
+    } else if (section === '@RUN') {
+      const id = line.trim();
+      if (/^[0-9a-f-]{36}$/.test(id)) runningIds.add(id);
+    }
+  }
+  const list: AgyHistory[] = [];
+  for (const h of byId.values()) {
+    const p = prompts.get(h.id);
+    if (p) {
+      if (p.text) h.lastPrompt = p.text;
+      if (!h.cwd && p.workspace) h.cwd = p.workspace;
+      if (!h.mtime && p.ts) h.mtime = p.ts;
+    }
+    if (runningIds.has(h.id)) h.running = {};
+    list.push(h);
+  }
+  return list.sort((a, b) => b.mtime - a.mtime);
+}
+
+/** AGY history with the same short cache behaviour as Claude/Codex's picker. */
+export function agyHistoryCached(host: Host): Promise<AgyHistory[]> {
+  const hit = agyHistoryCache.get(host.row.id);
+  const refresh = () => {
+    const list = agyHistory(host);
+    agyHistoryCache.set(host.row.id, { at: Date.now(), list });
+    list.catch(() => agyHistoryCache.delete(host.row.id));
+    return list;
+  };
+  if (!hit) return refresh();
+  if (Date.now() - hit.at > 15_000) {
+    const prev = hit.list;
+    refresh().catch(() => {});
+    return prev;
+  }
+  return hit.list;
+}
+
+export async function agyHistory(host: Host, limit = 60, withRunning = true): Promise<AgyHistory[]> {
+  const out = await host.shText(
+    `base="$HOME/.gemini/antigravity-cli"; [ -d "$base" ] || exit 0; ` +
+      `sum_ok=0; ` +
+      `if [ -f "$base/conversation_summaries.db" ] && command -v python3 >/dev/null 2>&1; then ` +
+      `printf '@SUM\\n'; ` +
+      `python3 -c 'import sqlite3,sys,os\n` +
+      `db,lim,brain=sys.argv[1],int(sys.argv[2]),sys.argv[3]\n` +
+      `c=sqlite3.connect("file:"+db+"?mode=ro",uri=True)\n` +
+      `for cid,title,uris,mod in c.execute("select conversation_id,title,workspace_uris,last_modified_time from conversation_summaries where length(parent_conversation_id)=0 and killed=0 order by last_modified_time desc limit ?",(lim,)):\n` +
+      `  p=os.path.join(brain,cid,".system_generated","logs","transcript_full.jsonl")\n` +
+      `  if not os.path.isfile(p): p=os.path.join(brain,cid,".system_generated","logs","transcript.jsonl")\n` +
+      `  sz=os.path.getsize(p) if os.path.isfile(p) else 0\n` +
+      `  print("\\t".join([cid or "",(title or "").replace("\\t"," ").replace("\\n"," "),uris or "[]",str(mod or ""),str(sz)]))\n' "$base/conversation_summaries.db" "$1" "$base/brain" 2>/dev/null && sum_ok=1; fi; ` +
+      `if [ "$sum_ok" = "0" ] && [ -d "$base/brain" ]; then printf '@BRAIN\\n'; ` +
+      `for f in "$base"/brain/*/.system_generated/logs/transcript_full.jsonl "$base"/brain/*/.system_generated/logs/transcript.jsonl; do [ -f "$f" ] || continue; ` +
+      `d=\${f%/\.system_generated/*}; id=\${d##*/}; printf '%s\\t%s\\n' "$id" "$(stat -c '%Y %s' -- "$f" 2>/dev/null || stat -f '%m %z' -- "$f" 2>/dev/null)"; done | head -n "$1"; fi; ` +
+      `printf '@HIST\\n'; ` +
+      `if [ -f "$base/history.jsonl" ]; then tail -n 2000 "$base/history.jsonl"; fi; ` +
+      `printf '@RUN\\n'; ` +
+      `for p in $(pgrep -x agy 2>/dev/null); do for fd in /proc/$p/fd/*; do l=$(readlink "$fd" 2>/dev/null) || continue; ` +
+      `case "$l" in */antigravity-cli/presence/*.lock) b=\${l##*/}; printf '%s\\n' "\${b%.lock}";; esac; done; done; true`,
+    [String(limit)],
+  );
+  const list = parseAgyHistory(out).slice(0, limit);
+  if (withRunning) {
+    const running = new Map<string, { tmux?: string }>();
+    for (const socket of new Set(['default', config.tmuxSocket])) {
+      try {
+        for (const t of await listExistingTmux(host, socket)) if (t.agySession) running.set(t.agySession, { tmux: t.name });
+      } catch {
+        /* tmux is optional for reading history */
+      }
+    }
+    for (const h of list) if (running.has(h.id)) h.running = running.get(h.id);
+  }
+  const open = new Map(
+    q.sessions
+      .all()
+      .filter((r) => r.host_id === host.row.id && r.agent === 'agy' && r.agent_session_id)
       .map((r) => [r.agent_session_id!, r.id]),
   );
   for (const h of list) if (open.has(h.id)) h.openAs = open.get(h.id);

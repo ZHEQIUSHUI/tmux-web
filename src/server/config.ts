@@ -30,4 +30,6 @@ export const config = {
   defaultRows: 36,
   /** Extra arguments for new Codex sessions. Profiles are selected per session in the new-session dialog. */
   codexArgs: process.env.CODEX_ARGS ?? '--yolo',
+  /** Extra arguments for new AGY (Antigravity CLI) sessions. */
+  agyArgs: process.env.AGY_ARGS ?? '',
 };

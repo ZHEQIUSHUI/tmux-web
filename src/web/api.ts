@@ -9,7 +9,7 @@ export interface Me {
   seeAllSessions: boolean;
   groups: number[];
   /** server-side launch defaults, shown in the new-session dialog */
-  defaults?: { codexArgs?: string };
+  defaults?: { codexArgs?: string; agyArgs?: string };
   /** view settings kept on the server for the account, the same on every device */
   prefs?: { recentMin?: number; recentOff?: boolean };
 }
@@ -17,7 +17,7 @@ export interface Me {
 export interface SessionInfo {
   id: number;
   name: string;
-  agent: 'claude' | 'codex' | 'bash';
+  agent: 'claude' | 'codex' | 'agy' | 'bash';
   cwd: string;
   hostId: number;
   host: string;

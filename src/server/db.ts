@@ -4,7 +4,7 @@ import Database from 'better-sqlite3';
 import { config } from './config.js';
 
 export type Role = 'admin' | 'member';
-export type Agent = 'claude' | 'codex' | 'bash';
+export type Agent = 'claude' | 'codex' | 'agy' | 'bash';
 export type Share = 'none' | 'view' | 'control';
 
 export interface UserRow {

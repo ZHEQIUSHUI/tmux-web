@@ -1952,16 +1952,20 @@ a.btn {
   font-size: 16px;
   color: #fff;
   background: #6b7079;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 1px 2px rgb(0 0 0 / 0.12);
   flex: none;
 }
 .m-badge.claude {
-  background: #c96f4a;
+  background: linear-gradient(135deg, #d97757, #b95c3c);
 }
 .m-badge.codex {
-  background: #2f6fde;
+  background: linear-gradient(135deg, #3b82f6, #1d5bd6);
+}
+.m-badge.agy {
+  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 52%, #06b6d4 100%);
 }
 .m-badge.bash {
-  background: #3a3f48;
+  background: linear-gradient(135deg, #4b5563, #313640);
 }
 .m-dot {
   position: absolute;
@@ -3780,4 +3784,278 @@ body.resizing .splitter:active {
 }
 .md-img {
   cursor: zoom-in;
+}
+
+/* ---------- AGY support & UI polish ---------- */
+
+/* subtle thin scrollbars on desktop */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--dim) 32%, transparent) transparent;
+}
+
+/* smooth micro-transitions */
+button,
+.session-item,
+.agent-card,
+.cbar-main,
+.hist-item {
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+/* modal backdrop depth */
+.overlay {
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.modal {
+  box-shadow: 0 20px 50px rgb(0 0 0 / 0.22);
+}
+
+/* status bar agent dot, hover & extra mode tints */
+.cbar-main:hover {
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.cbar-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.cbar-dot.claude {
+  background: #d97757;
+}
+.cbar-dot.agy {
+  background: linear-gradient(135deg, #6366f1, #06b6d4);
+}
+.cbar-mode.auto {
+  color: var(--idle);
+  border-color: color-mix(in srgb, var(--idle) 40%, transparent);
+}
+.cbar-mode.acceptEdits {
+  color: #8b5cf6;
+  border-color: color-mix(in srgb, #8b5cf6 40%, transparent);
+}
+.cbar-fill {
+  transition: width 0.28s ease;
+}
+
+/* desktop sidebar search & agent filter pills */
+.side-filter {
+  display: grid;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+.side-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 8px;
+  color: var(--dim);
+}
+.side-search:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+}
+.side-search input {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  padding: 5px 0;
+  font-size: 12.5px;
+  outline: none;
+}
+.agent-pills {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.agent-pills::-webkit-scrollbar {
+  display: none;
+}
+.m-agent-pills {
+  margin: -2px 0 8px;
+}
+.agent-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--dim);
+}
+.agent-pill:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--dim) 50%, var(--line));
+}
+.agent-pill.on {
+  background: color-mix(in srgb, var(--accent) 13%, var(--panel));
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.ap-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+.ap-dot.claude {
+  background: #d97757;
+}
+.ap-dot.codex {
+  background: #2f6fde;
+}
+.ap-dot.agy {
+  background: linear-gradient(135deg, #6366f1, #06b6d4);
+}
+.ap-dot.bash {
+  background: #6b7079;
+}
+
+/* tactile agent selector cards in NewSession dialog */
+.field-group {
+  display: grid;
+  gap: 6px;
+}
+.field-label {
+  font-size: 13px;
+  color: var(--dim);
+}
+.agent-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.agent-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  text-align: left;
+}
+.agent-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 4%, var(--panel));
+}
+.agent-card.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.agent-card-meta {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
+}
+.agent-card-meta b {
+  font-size: 13.5px;
+  color: var(--text);
+}
+.agent-card-meta .dim {
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* desktop empty state welcome card */
+.empty-card {
+  max-width: 400px;
+  padding: 28px 24px;
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--side) 55%, var(--panel));
+}
+.empty-logo {
+  border-radius: 14px;
+  box-shadow: 0 6px 20px rgb(47 111 222 / 0.22);
+}
+.empty-card h2 {
+  margin: 4px 0 0;
+  font-size: 19px;
+  letter-spacing: -0.01em;
+}
+.empty-card p {
+  margin: 0;
+}
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.empty-tip {
+  margin-top: 4px !important;
+  opacity: 0.8;
+}
+
+/* refined tool call groups & live preview */
+.tools {
+  border-left: 2px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: color-mix(in srgb, var(--side) 55%, transparent);
+  border-radius: 0 8px 8px 0;
+  padding: 5px 10px;
+}
+.tools[open] {
+  padding-bottom: 8px;
+}
+.live {
+  background: color-mix(in srgb, var(--side) 45%, transparent);
+  border-radius: 10px;
+}
+.live.busy {
+  border-color: color-mix(in srgb, var(--busy) 55%, var(--line));
+}
+.live.waiting {
+  background: color-mix(in srgb, var(--waiting) 6%, var(--panel));
+}
+
+/* code block language pill */
+.md pre.code-wrap {
+  position: relative;
+}
+.code-lang {
+  position: absolute;
+  top: 7px;
+  right: 36px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--dim);
+  opacity: 0.7;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* user message bubble subtle polish */
+.bubble {
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  .session-item,
+  .agent-card,
+  .cbar-main,
+  .hist-item,
+  .cbar-fill {
+    transition: none !important;
+  }
 }

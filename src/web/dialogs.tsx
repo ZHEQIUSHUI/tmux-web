@@ -55,9 +55,10 @@ export interface ExistingTmux {
   name: string;
   cwd: string;
   command: string;
-  agent: 'claude' | 'codex' | 'bash';
+  agent: 'claude' | 'codex' | 'agy' | 'bash';
   claudeSession?: string;
   codexSession?: string;
+  agySession?: string;
   createdAt: number;
   attached: boolean;
   adoptedAs?: number;
@@ -130,8 +131,8 @@ export interface HistorySession {
   openAs?: number;
 }
 
-/** Pick an earlier Claude Code or Codex conversation on the host to continue. */
-export function HistoryPicker({ agent, hostId, selected, onSelect }: { agent: 'claude' | 'codex'; hostId: number; selected: HistorySession | null; onSelect: (h: HistorySession | null) => void }) {
+/** Pick an earlier Claude Code, Codex, or AGY conversation on the host to continue. */
+export function HistoryPicker({ agent, hostId, selected, onSelect }: { agent: 'claude' | 'codex' | 'agy'; hostId: number; selected: HistorySession | null; onSelect: (h: HistorySession | null) => void }) {
   const [list, setList] = useState<HistorySession[] | null>(null);
   const [err, setErr] = useState('');
   const [filter, setFilter] = useState('');
@@ -183,7 +184,7 @@ export function NewSession({ me, at, onClose, onCreated }: { me: Me; at?: { host
   const [args, setArgs] = useState(() => store.get('tw:args:claude') ?? '');
   useEffect(() => {
     setResume(null);
-    setArgs(store.get(`tw:args:${agent}`) ?? (agent === 'codex' ? (me.defaults?.codexArgs ?? '') : ''));
+    setArgs(store.get(`tw:args:${agent}`) ?? (agent === 'codex' ? (me.defaults?.codexArgs ?? '') : agent === 'agy' ? (me.defaults?.agyArgs ?? '') : ''));
   }, [agent]);
   const [resume, setResume] = useState<HistorySession | null>(null);
   const [hosts] = useHosts();
@@ -264,16 +265,21 @@ export function NewSession({ me, at, onClose, onCreated }: { me: Me; at?: { host
       )}
       {mode === 'adopt' && hostId !== null && <AdoptList hostId={hostId} onAdopted={onCreated} />}
       <form onSubmit={submit} class="form" style={mode === 'adopt' ? 'display:none' : ''}>
-        <label>
-          类型
-          <select name="agent" value={agent} onChange={(e) => setAgent((e.target as HTMLSelectElement).value as keyof typeof AGENT_LABEL)}>
+        <div class="field-group">
+          <span class="field-label">类型</span>
+          <input type="hidden" name="agent" value={agent} />
+          <div class="agent-grid" role="radiogroup" aria-label="选择会话类型">
             {(Object.keys(AGENT_LABEL) as (keyof typeof AGENT_LABEL)[]).map((a) => (
-              <option key={a} value={a}>
-                {AGENT_LABEL[a]}
-              </option>
+              <button type="button" key={a} role="radio" aria-checked={agent === a} class={`agent-card ${agent === a ? 'on' : ''}`} onClick={() => setAgent(a)}>
+                <span class={`m-badge s-badge ${a}`}>{AGENT_LABEL[a].slice(0, 1)}</span>
+                <span class="agent-card-meta">
+                  <b>{AGENT_LABEL[a]}</b>
+                  <span class="dim">{AGENT_DESC[a]}</span>
+                </span>
+              </button>
             ))}
-          </select>
-        </label>
+          </div>
+        </div>
         {hosts && hosts.length > 1 && (
           <label>
             主机
@@ -296,7 +302,7 @@ export function NewSession({ me, at, onClose, onCreated }: { me: Me; at?: { host
                 这个会话正在{resume.running.tmux ? ` tmux「${resume.running.tmux}」` : '别处'}运行。两个进程同时写同一个对话会互相干扰，所以会<b>复制一份</b>再继续（--fork-session），原会话不受影响。
               </>
             ) : (
-              <>这个 Codex 会话正在{resume.running.tmux ? ` tmux「${resume.running.tmux}」` : '别处'}运行，不能同时恢复。请用「导入已有 tmux」直接打开原会话。</>
+              <>这个 {AGENT_LABEL[agent]} 会话正在{resume.running.tmux ? ` tmux「${resume.running.tmux}」` : '别处'}运行，不能同时恢复。请用「导入已有 tmux」直接打开原会话。</>
             )}
             {resume.openAs ? (
               <>
@@ -343,12 +349,19 @@ export function NewSession({ me, at, onClose, onCreated }: { me: Me; at?: { host
         )}
         <label>
           额外启动参数
-          <input name="args" value={args} onInput={(e) => setArgs((e.target as HTMLInputElement).value)} placeholder={agent === 'codex' && me.defaults?.codexArgs ? `默认：${me.defaults.codexArgs}` : '点下面的常用项，或自己填写'} autocapitalize="off" spellcheck={false} />
+          <input
+            name="args"
+            value={args}
+            onInput={(e) => setArgs((e.target as HTMLInputElement).value)}
+            placeholder={agent === 'codex' && me.defaults?.codexArgs ? `默认：${me.defaults.codexArgs}` : agent === 'agy' && me.defaults?.agyArgs ? `默认：${me.defaults.agyArgs}` : '点下面的常用项，或自己填写'}
+            autocapitalize="off"
+            spellcheck={false}
+          />
         </label>
         {ARG_PRESETS[agent] && <ArgPresets presets={ARG_PRESETS[agent]!} args={args} onChange={setArgs} />}
         <ShareFields groups={groups} />
         {err && <p class="error">{err}</p>}
-        <button class="primary" disabled={busy || hostId === null || (agent === 'codex' && !!resume?.running)}>
+        <button class="primary" disabled={busy || hostId === null || ((agent === 'codex' || agent === 'agy') && !!resume?.running)}>
           {busy ? '创建中…' : agent !== 'bash' && resume ? (resume.running ? (agent === 'claude' ? '复制一份并继续' : '会话运行中') : '继续这个会话') : '创建'}
         </button>
       </form>
@@ -447,9 +460,9 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
         <button class="primary">保存</button>
         {err && <p class="error">{err}</p>}
         <div class="row-actions">
-          {session.access === 'control' && session.agent === 'claude' && (
-            <button type="button" onClick={restartClaude} title="只重启 claude 进程，对话接着继续（更新版本后用）">
-              重启 Claude
+          {session.access === 'control' && (session.agent === 'claude' || session.agent === 'agy') && (
+            <button type="button" onClick={restartClaude} title={`只重启 ${session.agent} 进程，对话接着继续（更新版本后用）`}>
+              重启 {AGENT_LABEL[session.agent]}
             </button>
           )}
           {session.access === 'control' && (
@@ -852,7 +865,14 @@ interface ArgPreset {
   danger?: boolean;
 }
 
-/** Common launch options per agent (checked against `claude --help` / `codex --help`). */
+const AGENT_DESC: Record<keyof typeof AGENT_LABEL, string> = {
+  claude: 'Claude Code',
+  codex: 'OpenAI Codex',
+  agy: 'Antigravity CLI',
+  bash: '交互式终端',
+};
+
+/** Common launch options per agent (checked against `claude --help` / `codex --help` / `agy --help`). */
 const ARG_PRESETS: Partial<Record<keyof typeof AGENT_LABEL, ArgPreset[]>> = {
   claude: [
     { arg: '--dangerously-skip-permissions', label: '跳过所有确认', group: 'perm', danger: true },
@@ -866,10 +886,20 @@ const ARG_PRESETS: Partial<Record<keyof typeof AGENT_LABEL, ArgPreset[]>> = {
     { arg: '--effort max', label: '思考 max', group: 'effort' },
   ],
   codex: [
-    { arg: '--yolo', label: '跳过确认和沙箱', group: 'perm', danger: true },
+    { arg: '--yolo', label: 'YOLO（跳过确认）', group: 'perm', danger: true },
     { arg: '--dangerously-bypass-approvals-and-sandbox', label: '跳过确认和沙箱', group: 'perm', danger: true },
     { arg: '-s workspace-write', label: '可写工作区沙箱', group: 'perm' },
     { arg: '--search', label: '联网搜索' },
+  ],
+  agy: [
+    { arg: '--dangerously-skip-permissions', label: '跳过所有确认', group: 'perm', danger: true },
+    { arg: '--mode auto', label: '自动模式', group: 'perm' },
+    { arg: '--mode accept-edits', label: '自动接受编辑', group: 'perm' },
+    { arg: '--mode plan', label: '计划模式', group: 'perm' },
+    { arg: '--sandbox', label: '终端沙箱' },
+    { arg: '--effort high', label: '思考 high', group: 'effort' },
+    { arg: '--effort xhigh', label: '思考 xhigh', group: 'effort' },
+    { arg: '--effort max', label: '思考 max', group: 'effort' },
   ],
 };
 

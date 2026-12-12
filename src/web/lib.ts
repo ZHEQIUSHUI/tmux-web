@@ -5,7 +5,7 @@ import { store } from './storage';
 export { store } from './storage';
 
 export const STATUS_LABEL: Record<Status, string> = { starting: '连接中', idle: '空闲', busy: '运行中', waiting: '等待确认', offline: '主机离线', dead: '已停止' };
-export const AGENT_LABEL = { claude: 'Claude', codex: 'Codex', bash: 'Shell' } as const;
+export const AGENT_LABEL = { claude: 'Claude', codex: 'Codex', agy: 'AGY', bash: 'Shell' } as const;
 
 export const coarsePointer = matchMedia('(pointer: coarse)').matches;
 

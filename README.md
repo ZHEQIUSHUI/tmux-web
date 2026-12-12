@@ -1,6 +1,6 @@
 # tmux-web
 
-一个面向弱网环境的多会话网页，用来驱动 Claude Code、Codex 等 agent 的 TUI。
+一个面向弱网环境的多会话网页，用来驱动 Claude Code、Codex、AGY (Antigravity CLI) 等 agent 的 TUI。
 
 - 左侧是会话列表（带运行中、等待确认、空闲、主机离线状态），右侧是**对话视图**（Markdown 渲染）和**终端视图**（xterm.js）
 - 对话只加载最后 30 条，往上滚动时再按需加载更早的；生成过程中显示实时画面
@@ -13,7 +13,7 @@
 - **全局文件浏览器**（侧边栏 / 手机首页顶部的文件图标）：浏览任意可用主机，从主目录开始，也可以进入根目录；可以在任意目录「在这里新建会话」
 - 可以通过 SSH 管理**多台主机**；支持账号和分组
 - 可以**导入主机上已有的 tmux 会话**：里面的程序不重启，你在本机照常 attach，网页上同时可见
-- **Claude Code / Codex 历史会话都能继续**：从网页新建时可以选择旧对话；Codex 的 rollout、标题和最近提问会自动识别。Codex 配置会索引主机上的 `~/.codex/*.config.toml`，新建会话时可选 `--profile`，默认使用基础配置
+- **Claude Code / Codex / AGY 历史会话都能继续**：从网页新建时可以选择旧对话；Codex 的 rollout、标题和最近提问，以及 AGY 的对话摘要、状态栏、上下文用量和账号额度会自动识别。Codex 配置会索引主机上的 `~/.codex/*.config.toml`，新建会话时可选 `--profile`，默认使用基础配置
 - **默认工作目录是 `~/workspace`**：新建会话时自动创建并使用它；继续历史会话时仍使用原对话的工作目录
 - **Mac / Windows / 安卓 App 可以在局域网里互相共享配置**：选择服务器和 SSH 私钥，设置端口与访问密码后，另一台设备输入地址和密码即可导入；完全相同的配置和私钥会自动跳过
 - 手机端按终端 App 的方式设计：会话卡片列表、终端附加键栏（Ctrl/Alt/Esc/方向键/粘贴）、双指缩放字号，可以添加到主屏幕
@@ -106,6 +106,7 @@ agent 在主机上启动的网页（比如 `npm run dev` 监听在 5173），可
 | `COOKIE_SECURE` | `auto` | `auto` 表示根据请求是否为 https（包括 `X-Forwarded-Proto`）决定 |
 | `TRUST_PROXY` | `true` | 是否信任 `X-Forwarded-*` 头（用于限速时识别 IP 以及判断 https）|
 | `CODEX_ARGS` | `--yolo` | 新建 Codex 会话时附加的基础启动参数；profile 在新建会话时从 `~/.codex/*.config.toml` 里选择，默认不传 `--profile`。设为空字符串可启动不带参数的 `codex` |
+| `AGY_ARGS` | 空 | 新建 AGY 会话时附加的基础启动参数（例如 `--mode auto`） |
 
 `/data` 里保存 SQLite 数据库（账号、分组、主机、会话）和 SSH 私钥。SSH 私钥能登录你的主机，请保护好这个目录。如果想限制这把钥匙只能从本机使用，可以在 `authorized_keys` 里对应那一行前面加上 `from="127.0.0.1"`。
 

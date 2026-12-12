@@ -152,7 +152,7 @@ const md = new Marked({
       const kind = lang?.trim().split(/\s/)[0].toLowerCase() ?? '';
       if (kind !== 'mermaid')
         // the button floats in the corner: only the lines beside it make room
-        return `<pre class="code-wrap"><button type="button" class="md-copy" data-copy-code title="复制" aria-label="复制">${COPY_ICON}</button><code${kind ? ` class="language-${esc(kind)}"` : ''}>${esc(text.replace(/\n$/, ''))}</code></pre>`;
+        return `<pre class="code-wrap">${kind ? `<span class="code-lang">${esc(kind)}</span>` : ''}<button type="button" class="md-copy" data-copy-code title="复制" aria-label="复制">${COPY_ICON}</button><code${kind ? ` class="language-${esc(kind)}"` : ''}>${esc(text.replace(/\n$/, ''))}</code></pre>`;
       return `<div class="mermaid-block" data-src="${esc(text)}"><pre><code>${esc(text)}</code></pre><button class="link" type="button">显示图表</button></div>`;
     },
     // a quote is often something to pass on ("可以直接转给…"): copy it as Markdown, without the "> "

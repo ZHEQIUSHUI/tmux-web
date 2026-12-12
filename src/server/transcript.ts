@@ -56,7 +56,22 @@ function clip(item: Omit<ChatItem, 'id'>, full: boolean): Omit<ChatItem, 'id'> {
 
 function toolSummary(name: string, input: Record<string, unknown> | undefined): string {
   if (!input) return '';
-  const pick = input.command ?? input.file_path ?? input.path ?? input.pattern ?? input.url ?? input.query ?? input.description ?? input.prompt;
+  const pick =
+    input.command ??
+    input.CommandLine ??
+    input.file_path ??
+    input.path ??
+    input.Path ??
+    input.pattern ??
+    input.url ??
+    input.Url ??
+    input.query ??
+    input.Query ??
+    input.description ??
+    input.Description ??
+    input.toolSummary ??
+    input.prompt ??
+    input.Prompt;
   if (typeof pick === 'string') return pick;
   const s = JSON.stringify(input);
   return s.length > 400 ? s.slice(0, 400) + '…' : s;
@@ -215,6 +230,81 @@ function parseCodex(o: Record<string, any>): Omit<ChatItem, 'id'>[] {
   }
 }
 
+// ---------- AGY (Antigravity CLI) ----------
+
+function unquoteAgyArg(v: unknown): unknown {
+  if (typeof v !== 'string') return v;
+  const s = v.trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith('[') && s.endsWith(']')) || (s.startsWith('{') && s.endsWith('}'))) {
+    try {
+      return JSON.parse(s);
+    } catch {
+      /* keep raw */
+    }
+  }
+  return v;
+}
+
+/** Extract the user-typed text from an AGY USER_INPUT record (drops injected metadata tags). */
+export function agyUserText(content: string): string {
+  const req = /<USER_REQUEST>\r?\n?([\s\S]*?)\r?\n?<\/USER_REQUEST>/.exec(content);
+  if (req) return req[1].trim();
+  return content
+    .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, '')
+    .replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/g, '')
+    .trim();
+}
+
+function parseAgy(o: Record<string, any>): Omit<ChatItem, 'id'>[] {
+  const type = String(o.type || '');
+  const source = String(o.source || '');
+  if (type === 'USER_INPUT') {
+    if (source === 'SYSTEM') return [];
+    const raw = typeof o.content === 'string' ? o.content : blockText(o.content);
+    const text = agyUserText(raw);
+    return text ? [{ role: 'user', text }] : [];
+  }
+  if (type === 'PLANNER_RESPONSE') {
+    const out: Omit<ChatItem, 'id'>[] = [];
+    if (typeof o.content === 'string' && o.content.trim()) out.push({ role: 'assistant', text: o.content });
+    if (Array.isArray(o.tool_calls)) {
+      for (const tc of o.tool_calls) {
+        if (!tc || typeof tc !== 'object') continue;
+        const name = String(tc.name || 'tool');
+        let args: Record<string, unknown> | undefined;
+        if (tc.args && typeof tc.args === 'object') {
+          args = {};
+          for (const [k, v] of Object.entries(tc.args)) args[k] = unquoteAgyArg(v);
+        }
+        out.push({ role: 'tool', tool: name, text: toolSummary(name, args) });
+      }
+    }
+    return out;
+  }
+  if (type === 'SYSTEM_MESSAGE') {
+    const raw = typeof o.content === 'string' ? o.content : '';
+    if (!raw || /All your subagents and background tasks have been stopped/i.test(raw)) return [];
+    const taskDone = /Task id "[^"]+" finished with result:[\s\S]*?(Command exited with code \d+|Duration:[^\n]+)/.exec(raw);
+    if (taskDone) return [{ role: 'meta', text: `后台任务完成：${taskDone[1].trim()}` }];
+    return [];
+  }
+  if (type === 'ERROR_MESSAGE') {
+    const raw = typeof o.content === 'string' ? o.content.trim() : typeof o.error === 'string' ? o.error.trim() : '';
+    return raw ? [{ role: 'tool', tool: 'error', text: raw }] : [];
+  }
+  if (type === 'GENERIC' || (source === 'MODEL' && typeof o.content === 'string')) {
+    const raw = typeof o.content === 'string' ? o.content : blockText(o.content);
+    const cleaned = raw
+      .replace(/^(?:Created At:[^\n]*\n)?(?:Completed At:[^\n]*\n)?/, '')
+      .replace(/\n*The following is a <SYSTEM_MESSAGE>[\s\S]*?<\/SYSTEM_MESSAGE>\s*$/g, '')
+      .trim();
+    if (!cleaned) return [];
+    const isErr = (typeof o.exit_code === 'number' && o.exit_code !== 0) || o.status === 'ERROR';
+    return [{ role: 'tool', tool: isErr ? 'error' : 'result', text: cleaned }];
+  }
+  return [];
+}
+
 export function parseLine(agent: Agent, line: string, offset: number, full = false, images: LineImage[] = []): ChatItem[] {
   if (!line.trim()) return [];
   let o: Record<string, unknown>;
@@ -223,8 +313,9 @@ export function parseLine(agent: Agent, line: string, offset: number, full = fal
   } catch {
     return [];
   }
-  const items = agent === 'claude' ? parseClaude(o) : agent === 'codex' ? parseCodex(o) : [];
-  const at = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) : NaN;
+  const items = agent === 'claude' ? parseClaude(o) : agent === 'codex' ? parseCodex(o) : agent === 'agy' ? parseAgy(o) : [];
+  const rawAt = o.timestamp ?? o.created_at;
+  const at = typeof rawAt === 'string' ? Date.parse(rawAt) : typeof rawAt === 'number' ? rawAt : NaN;
   return items.map((it, i) => ({ id: `${offset}:${i}`, ...clip({ ...it, text: pullImages(it.text, images) }, full), ...(at > 0 ? { at } : {}) }));
 }
 
@@ -477,6 +568,90 @@ export function pickCodexRollout<T extends { ts: string }>(candidates: T[], sinc
   const at = (c: T) => Date.parse(c.ts);
   const after = candidates.filter((c) => at(c) >= since - 5000).sort((a, b) => at(a) - at(b));
   return after.find((c) => at(c) <= since + 60_000) ?? after[after.length - 1] ?? null;
+}
+
+/** Extract the conversation UUID from an AGY transcript path. */
+export function agyConversationOf(file: string): string | null {
+  return /brain\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/\.system_generated\/logs\/transcript(?:_full)?\.jsonl$/.exec(file)?.[1] ?? null;
+}
+
+/** Unique log identifier for client caching (AGY transcripts all share the basename transcript_full.jsonl). */
+export function transcriptLogKey(agent: Agent, file: string): string {
+  if (agent === 'agy') {
+    const id = agyConversationOf(file);
+    if (id) return `${id}.jsonl`;
+  }
+  return path.posix.basename(file);
+}
+
+/** AGY transcript path for a known conversation ID (prefers transcript_full.jsonl). */
+export async function agyTranscript(host: Host, sessionId: string): Promise<string | null> {
+  if (!/^[0-9a-f-]{36}$/.test(sessionId)) return null;
+  const out = await host.shText(
+    `d="$HOME/.gemini/antigravity-cli/brain/$1/.system_generated/logs"; ` +
+      `if [ -f "$d/transcript_full.jsonl" ]; then printf '%s' "$d/transcript_full.jsonl"; ` +
+      `elif [ -f "$d/transcript.jsonl" ]; then printf '%s' "$d/transcript.jsonl"; fi; true`,
+    [sessionId],
+  );
+  return out.trim() || null;
+}
+
+/**
+ * Find the AGY conversation created for a new pane when /proc lookup isn't available yet:
+ * matches workspace in history.jsonl (and recent brain/ transcripts) after `since`, unclaimed.
+ */
+export async function findAgyConversation(host: Host, cwd: string, since: number, claimed: Set<string>): Promise<{ id: string; file: string } | null> {
+  const out = await host.shText(
+    `f="$HOME/.gemini/antigravity-cli/history.jsonl"; [ -f "$f" ] && tail -n 200 "$f"; true`,
+  );
+  const targetCwd = path.posix.resolve(cwd);
+  const candidates: { id: string; at: number }[] = [];
+  for (const line of out.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const o = JSON.parse(line);
+      const id = typeof o.conversationId === 'string' ? o.conversationId : '';
+      const ws = typeof o.workspace === 'string' ? o.workspace : '';
+      const ts = Number(o.timestamp) || 0;
+      if (!id || !/^[0-9a-f-]{36}$/.test(id) || !ws || ts < since - 5000) continue;
+      if (path.posix.resolve(ws) !== targetCwd) continue;
+      if (!candidates.some((c) => c.id === id)) candidates.push({ id, at: ts });
+    } catch {
+      /* partial */
+    }
+  }
+  candidates.sort((a, b) => a.at - b.at);
+  const ordered = [
+    ...candidates.filter((c) => c.at <= since + 120_000),
+    ...candidates.filter((c) => c.at > since + 120_000).reverse(),
+  ];
+  for (const c of ordered) {
+    const file = await agyTranscript(host, c.id).catch(() => null);
+    if (file && !claimed.has(file)) return { id: c.id, file };
+  }
+  return null;
+}
+
+/** Read the end of an AGY transcript for the latest model and context token usage. */
+export async function agyState(host: Host, file: string): Promise<ClaudeState> {
+  const { data, size } = await host.readTail(file, 1024 * 1024);
+  const text = data.toString('utf8');
+  const lines = text.split('\n').slice(data.length < size ? 1 : 0);
+  const st: ClaudeState = { model: '', contextTokens: 0, contextWindow: 200_000, permissionMode: '' };
+  for (const line of lines) {
+    if (!line || !line.includes('"PLANNER_RESPONSE"')) continue;
+    try {
+      const o = JSON.parse(line);
+      if (o.type !== 'PLANNER_RESPONSE') continue;
+      if (typeof o.model === 'string' && o.model) st.model = o.model;
+      const inp = (Number(o.input_tokens) || 0) + (Number(o.cache_read_tokens) || 0);
+      if (inp > 0) st.contextTokens = inp;
+    } catch {
+      /* partial */
+    }
+  }
+  if (/^gemini-/i.test(st.model) || st.contextTokens > 200_000) st.contextWindow = 1_000_000;
+  return st;
 }
 
 // ---------- Claude Code state (model, context usage) ----------
