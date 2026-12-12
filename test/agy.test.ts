@@ -222,4 +222,18 @@ test('agy: screen recognizes busy, footer modes, arrow trust prompt, and ignores
     '  ↑/↓ Navigate · enter Select · tab Complete',
   ]);
   assert.equal(slashMenu, null);
+
+  // idle AGY screen whose previous assistant reply mentions "esc to cancel" must NOT stay stuck busy,
+  // and an empty ">" input box must NOT walk up into an echoed user prompt above it
+  const idle = new Screen(100, 20);
+  const sep = '─'.repeat(50);
+  idle.write(
+    Buffer.from(
+      `\r\n${sep}\r\n> 之前的用户消息\r\n\r\n  已修复 esc to cancel 和 esc to interrupt 识别。\r\n\r\n${sep}\r\n>\r\n${sep}\r\n? for shortcuts`,
+    ),
+  );
+  await idle.flush();
+  assert.equal(idle.analyze().status, 'idle');
+  assert.equal(idle.hasPromptInput(), false);
+  idle.dispose();
 });

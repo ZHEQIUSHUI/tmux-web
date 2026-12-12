@@ -7,11 +7,12 @@ const { SerializeAddon } = serializePkg;
 
 export type AgentStatus = 'starting' | 'idle' | 'busy' | 'waiting' | 'offline' | 'dead';
 
-// "esc to interrupt" in the footer (AGY: "esc to cancel"), or — when the window is too narrow for the footer to say
-// it — Claude Code's spinner line "✻ Working… (12s · ↓ 1.2k tokens)" (finished: "✻ Crunched for 4s",
-// no ellipsis), Codex's "Working (3s • esc to interrupt)", and AGY's braille spinner "⣷  Generating..."
-// queued messages ("Press up to edit queued messages") only exist while a turn is running
-const BUSY = /esc to interrupt|esc to cancel|Press up to edit queued messages|^\s*\S?\s*[A-Z][\w-]*…\s*\(\s*\d+[hms]|^\s*\S?\s*Working\s*\(\d+[hms]|^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]\s+\S/im;
+// Footer busy markers ("esc to interrupt", AGY's "esc to cancel", "Press up to edit queued messages"):
+// only checked in the input-box/footer area so mentioning these phrases in assistant prose never leaves a session stuck busy.
+const FOOTER_BUSY = /esc to interrupt|esc to cancel|Press up to edit queued messages/i;
+// Active spinner lines right above the input box (narrow window where footer drops "esc to interrupt",
+// Claude's "✻ Working… (12s · ↓ 1.2k tokens)", Codex's "Working (3s • ...)", AGY's "⣷  Generating..." / "⣟  Running command... 3s")
+const SPINNER_BUSY = /^\s*\S?\s*[A-Z][\w-]*…\s*\(\s*\d+[hms]|^\s*\S?\s*Working\s*\(\d+[hms]|^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]\s+\S/im;
 // A confirmation without a numbered menu (for example a shell's y/n question, or AGY's "↑/↓ Navigate · enter Confirm").
 // Only the very bottom of the screen counts: the conversation above can quote these words without asking us
 // anything, which used to leave Codex sessions stuck on "等待确认".
@@ -214,11 +215,14 @@ export class Screen {
     for (let y = last; y >= Math.max(0, last - 15); y--) {
       const line = buf.getLine(buf.viewportY + y);
       const text = line?.translateToString(true) ?? '';
-      if (!line || !/^[❯>]\s/.test(text)) continue;
+      // Empty AGY box trims down to ">" with no trailing space: match both "> text" and bare ">",
+      // so we stop at the live input box and never walk up into echoed earlier user prompts.
+      if (!line || !/^[❯>](\s|$)/.test(text)) continue;
       // only the box itself (right under its top edge): queued messages above it start with ❯ too.
       // "Press up to edit queued messages" and AGY's mode placeholder hints in the box are not typed text.
       const above = buf.getLine(buf.viewportY + y - 1)?.translateToString(true) ?? '';
-      if (!SEPARATOR.test(above) || /Press up to edit queued messages|\(shift\+tab to cycle\)/i.test(text)) return false;
+      if (!SEPARATOR.test(above)) continue;
+      if (/Press up to edit queued messages|\(shift\+tab to cycle\)/i.test(text)) return false;
       for (let x = 1; x < line.length; x++) {
         const cell = line.getCell(x);
         const ch = cell?.getChars();
@@ -255,7 +259,9 @@ export class Screen {
     while (last > 0 && !buf.getLine(buf.viewportY + last)?.translateToString(true).trim()) last--;
     for (let y = last; y >= Math.max(0, last - 15); y--) {
       const line = buf.getLine(buf.viewportY + y);
-      if (!line || !/^[❯>]\s/.test(line.translateToString(true))) continue;
+      if (!line || !/^[❯>](\s|$)/.test(line.translateToString(true))) continue;
+      const above = buf.getLine(buf.viewportY + y - 1)?.translateToString(true) ?? '';
+      if (y > 0 && !SEPARATOR.test(above)) continue;
       // the prompt line and any wrapped continuation, up to the box's bottom edge
       const parts: string[] = [];
       for (let yy = y; yy <= last; yy++) {
@@ -282,7 +288,6 @@ export class Screen {
   analyze(): { status: AgentStatus; preview: string; mode: string; update: boolean; background: string; choices: Choices | null; suggestion: string } {
     const lines = this.lines().filter((l) => !NOISE.some((re) => re.test(l)));
     while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-    const text = lines.join('\n');
     // Claude Code's footer shows the live permission mode ("⏵⏵ auto mode on", "⏸ plan mode on", ...)
     const footer = lines.slice(-4).join('\n');
     const mode = MODES.find(([re]) => re.test(footer))?.[1] ?? '';
@@ -292,7 +297,6 @@ export class Screen {
     const choices = findChoices(lines);
     const bottom = lines.filter((l) => l.trim()).slice(-3).join('\n');
     const waiting = choices !== null || PLAIN_CONFIRM.test(bottom);
-    const status: AgentStatus = waiting ? 'waiting' : BUSY.test(text) ? 'busy' : 'idle';
 
     let end = lines.length;
     if (!waiting) {
@@ -315,6 +319,11 @@ export class Screen {
         }
       }
     }
+    const footerArea = end < lines.length ? lines.slice(end).join('\n') : lines.slice(-5).join('\n');
+    const turnNonEmpty = lines.slice(begin, end).filter((l) => l.trim() && !SEPARATOR.test(l) && !BOX_EDGE.test(l));
+    const turnTail = turnNonEmpty.slice(-4).join('\n');
+    const busy = FOOTER_BUSY.test(footerArea) || SPINNER_BUSY.test(turnTail);
+    const status: AgentStatus = waiting ? 'waiting' : busy ? 'busy' : 'idle';
     const kept: string[] = [];
     for (const raw of lines.slice(begin, end)) {
       if (SEPARATOR.test(raw) || BOX_EDGE.test(raw)) {

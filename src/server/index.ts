@@ -544,7 +544,7 @@ route('GET', '/_tw/api/sessions/:id/claude-usage', async (req, res, [id]) => {
 route('GET', '/_tw/api/sessions/:id/agy-usage', async (req, res, [id]) => {
   const { row, live } = sessionFor(requireUser(req), id, 'view');
   if (row.agent !== 'agy' || !live.host) return sendJson(req, res, 200, null);
-  sendJson(req, res, 200, await agyUsage(live.host));
+  sendJson(req, res, 200, await agyUsage(live.host, { socket: live.target.socket, name: live.target.name }));
 });
 
 /** Claude Code's model and context usage, from the end of its log. */

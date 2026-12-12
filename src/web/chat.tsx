@@ -384,15 +384,17 @@ export function ClaudeBar({
   onRestart?: () => void;
 }) {
   const isAgy = agent === 'agy';
-  const agyBucket = isAgy
+  const agyGroup = isAgy
     ? (() => {
         const gs = agyUsage?.groups || [];
         const preferClaude = /^claude-/i.test(st?.model || '');
-        const group = gs.find((g) => (preferClaude ? /claude|gpt/i.test(g.name) : /gemini/i.test(g.name))) ?? gs[0];
-        return group?.buckets.find((b) => b.window === 'weekly') ?? group?.buckets[0];
+        return gs.find((g) => (preferClaude ? /claude|gpt/i.test(g.name) : /gemini/i.test(g.name))) ?? gs[0];
       })()
     : undefined;
-  const week = isAgy ? (agyBucket ? { pct: agyBucket.pct, resetsAt: agyBucket.resetsAt } : undefined) : usage?.week;
+  const agyWeek = agyGroup?.buckets.find((b) => b.window === 'weekly') ?? agyGroup?.buckets[0];
+  const agy5h = agyGroup?.buckets.find((b) => b.window === '5h');
+  const remLevel = (rem: number) => (rem <= 10 ? 'hi' : rem <= 30 ? 'mid' : 'lo');
+  const week = isAgy ? undefined : usage?.week;
   // always rendered (fixed height) so the chat below doesn't jump when the data arrives
   st ||= {};
   const mode = st.mode || st.permissionMode || '';
@@ -450,6 +452,16 @@ export function ClaudeBar({
           // this week's share of the plan; the panel has the 5-hour window and reset times
           <span class={`cbar-quota ${usageLevel(week.pct)}`} title={`本周额度已用 ${week.pct}%${week.resetsAt ? `，${resetText(week.resetsAt)}` : ''}`}>
             周 {week.pct}%
+          </span>
+        )}
+        {isAgy && agy5h && (
+          <span class={`cbar-quota ${remLevel(agy5h.remainingPct)}`} title={`5 小时剩余 ${agy5h.remainingPct}%${agy5h.resetsAt ? `，${resetText(agy5h.resetsAt)}` : ''}`}>
+            5h余 {agy5h.remainingPct}%
+          </span>
+        )}
+        {isAgy && agyWeek && (
+          <span class={`cbar-quota ${remLevel(agyWeek.remainingPct)}`} title={`本周剩余 ${agyWeek.remainingPct}%${agyWeek.resetsAt ? `，${resetText(agyWeek.resetsAt)}` : ''}`}>
+            周余 {agyWeek.remainingPct}%
           </span>
         )}
         <span class="cbar-more">
@@ -545,19 +557,28 @@ export function ClaudePanel(props: {
             {!props.usage.error && <span class="dim small">{Math.max(1, Math.round((Date.now() - props.usage.at) / 60000))} 分钟前查询，每半小时更新</span>}
           </div>
         )}
-        {isAgy && props.agyUsage && (
+        {isAgy && (
           <div class="cp-usages">
-            {(props.agyUsage.groups || []).map((g) =>
-              g.buckets.map((b) => (
-                <UsageRow
-                  key={`${g.name}-${b.id}`}
-                  label={`${g.name.replace(/ models?$/i, '')} · ${b.window === 'weekly' ? '本周已用' : b.window === '5h' ? '5 小时已用' : b.name}`}
-                  w={{ pct: b.pct, resetsAt: b.resetsAt }}
-                />
-              )),
+            {(props.agyUsage?.groups || []).map((g) =>
+              g.buckets.map((b) => {
+                const lvl = b.remainingPct <= 10 ? 'hi' : b.remainingPct <= 30 ? 'mid' : 'lo';
+                return (
+                  <div class="cp-usage" key={`${g.name}-${b.id}`}>
+                    <div class="cp-usage-head">
+                      <span class="dim">{`${g.name.replace(/ models?$/i, '')} · ${b.window === 'weekly' ? '本周剩余' : b.window === '5h' ? '5 小时剩余' : b.name}`}</span>
+                      <b class={`cp-usage-pct ${lvl}`}>余 {b.remainingPct}%</b>
+                    </div>
+                    <span class="cp-usage-meter">
+                      <span class={`cbar-fill ${lvl}`} style={{ width: `${Math.min(100, b.remainingPct)}%` }} />
+                    </span>
+                    {b.resetsAt && <span class="dim small">{resetText(b.resetsAt)}</span>}
+                  </div>
+                );
+              }),
             )}
-            {props.agyUsage.error && <span class="dim small">账号额度：{props.agyUsage.error}</span>}
-            {!props.agyUsage.error && <span class="dim small">{Math.max(1, Math.round((Date.now() - props.agyUsage.at) / 60000))} 分钟前查询，每半小时更新</span>}
+            {!props.agyUsage && <span class="dim small">账号额度：读取中…</span>}
+            {props.agyUsage?.error && <span class="dim small">账号额度：{props.agyUsage.error}</span>}
+            {props.agyUsage && !props.agyUsage.error && <span class="dim small">{Math.max(1, Math.round((Date.now() - props.agyUsage.at) / 60000))} 分钟前查询，每半小时更新</span>}
           </div>
         )}
         {props.canControl && (

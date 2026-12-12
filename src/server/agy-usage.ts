@@ -1,4 +1,4 @@
-import type { Host } from './host.js';
+import { shq, type Host } from './host.js';
 
 export interface AgyUsageBucket {
   id: string;
@@ -25,7 +25,8 @@ export interface AgyUsage {
 }
 
 const TTL = 30 * 60 * 1000;
-const cache = new Map<number, { at: number; p: Promise<AgyUsage> }>();
+const ERROR_TTL = 60 * 1000;
+const cache = new Map<number, { at: number; error: boolean; p: Promise<AgyUsage> }>();
 
 export function parseAgyUsage(raw: string, at = Date.now()): AgyUsage {
   const trimmed = raw.trim();
@@ -63,15 +64,28 @@ export function parseAgyUsage(raw: string, at = Date.now()): AgyUsage {
   }
 }
 
-async function fetchUsage(host: Host): Promise<AgyUsage> {
+async function fetchUsage(host: Host, target?: { socket: string; name: string }): Promise<AgyUsage> {
   const at = Date.now();
+  // Inherit proxy env vars from a running agy process (preferring this session's tmux pane) so
+  // machines where proxy is toggled per-terminal (e.g. `vpn on`) can reach the quota API over SSH.
+  const script = [
+    'export PATH="$HOME/.local/bin:$PATH"',
+    'command -v agy >/dev/null || { echo "__NO_AGY__"; exit 0; }',
+    'cp=""',
+    'if [ -n "$1" ] && [ -n "$2" ]; then',
+    '  pp=$(tmux -L "$1" display-message -p -t "=$2:" "#{pane_pid}" 2>/dev/null) || pp=""',
+    '  for p in $pp $(pgrep -P "$pp" 2>/dev/null); do [ "$(ps -o comm= -p "$p" 2>/dev/null)" = agy ] && { cp=$p; break; }; done',
+    'fi',
+    'if [ -z "$cp" ]; then cp=$(pgrep -u "$(id -u)" -x agy 2>/dev/null | head -n 1); fi',
+    'if [ -n "$cp" ] && [ -r "/proc/$cp/environ" ]; then',
+    '  while IFS= read -r kv; do',
+    '    case "$kv" in http_proxy=*|https_proxy=*|all_proxy=*|no_proxy=*|HTTP_PROXY=*|HTTPS_PROXY=*|ALL_PROXY=*|NO_PROXY=*) export "$kv" ;; esac',
+    '  done < <(tr "\\0" "\\n" < "/proc/$cp/environ")',
+    'fi',
+    'agy usage --json 2>/dev/null',
+  ].join('\n');
   try {
-    const out = await host.sh(
-      `bash -lc 'export PATH="$HOME/.local/bin:$PATH"; command -v agy >/dev/null || { echo "__NO_AGY__"; exit 0; }; agy usage --json 2>/dev/null'`,
-      [],
-      undefined,
-      30_000,
-    );
+    const out = await host.sh(`bash -lc ${shq(script)} -- "$1" "$2"`, [target?.socket ?? '', target?.name ?? ''], undefined, 45_000);
     const text = out.toString('utf8').trim();
     if (text.includes('__NO_AGY__')) return { at, error: '主机上未找到 agy 命令' };
     return parseAgyUsage(text, at);
@@ -80,10 +94,16 @@ async function fetchUsage(host: Host): Promise<AgyUsage> {
   }
 }
 
-export function agyUsage(host: Host): Promise<AgyUsage> {
+export function agyUsage(host: Host, target?: { socket: string; name: string }): Promise<AgyUsage> {
   const c = cache.get(host.row.id);
-  if (c && Date.now() - c.at < TTL) return c.p;
-  const p = fetchUsage(host);
-  cache.set(host.row.id, { at: Date.now(), p });
-  return p;
+  const ttl = c?.error ? ERROR_TTL : TTL;
+  if (c && Date.now() - c.at < ttl) return c.p;
+  const entry = { at: Date.now(), error: false, p: null as unknown as Promise<AgyUsage> };
+  entry.p = fetchUsage(host, target).then((res) => {
+    entry.error = !!res.error;
+    entry.at = Date.now();
+    return res;
+  });
+  cache.set(host.row.id, entry);
+  return entry.p;
 }
