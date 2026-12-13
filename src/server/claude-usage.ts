@@ -51,9 +51,9 @@ async function fetchUsage(host: Host): Promise<ClaudeUsage> {
   }
 }
 
-export function claudeUsage(host: Host): Promise<ClaudeUsage> {
+export function claudeUsage(host: Host, force = false): Promise<ClaudeUsage> {
   const c = cache.get(host.row.id);
-  if (c && Date.now() - c.at < TTL) return c.p;
+  if (!force && c && Date.now() - c.at < TTL) return c.p;
   const p = fetchUsage(host);
   cache.set(host.row.id, { at: Date.now(), p });
   return p;

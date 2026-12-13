@@ -506,6 +506,8 @@ export function ClaudePanel(props: {
   st: ClaudeState | null;
   usage?: ClaudeUsage | null;
   agyUsage?: AgyUsage | null;
+  refreshingUsage?: boolean;
+  onRefreshUsage?: () => void;
   canControl: boolean;
   onClose: () => void;
   run: (cmd: string) => void;
@@ -554,7 +556,14 @@ export function ClaudePanel(props: {
             {props.usage.weekSonnet && <UsageRow label="本周 Sonnet" w={props.usage.weekSonnet} />}
             {props.usage.fiveHour && <UsageRow label="5 小时额度" w={props.usage.fiveHour} />}
             {props.usage.error && <span class="dim small">套餐额度：{props.usage.error}</span>}
-            {!props.usage.error && <span class="dim small">{Math.max(1, Math.round((Date.now() - props.usage.at) / 60000))} 分钟前查询，每半小时更新</span>}
+            <div class="cp-usage-foot">
+              {!props.usage.error && <span class="dim small">{Math.max(1, Math.round((Date.now() - props.usage.at) / 60000))} 分钟前查询，每半小时更新</span>}
+              {props.onRefreshUsage && (
+                <button type="button" class="link" disabled={props.refreshingUsage} onClick={props.onRefreshUsage}>
+                  {props.refreshingUsage ? '刷新中…' : '刷新额度'}
+                </button>
+              )}
+            </div>
           </div>
         )}
         {isAgy && (
@@ -578,7 +587,14 @@ export function ClaudePanel(props: {
             )}
             {!props.agyUsage && <span class="dim small">账号额度：读取中…</span>}
             {props.agyUsage?.error && <span class="dim small">账号额度：{props.agyUsage.error}</span>}
-            {props.agyUsage && !props.agyUsage.error && <span class="dim small">{Math.max(1, Math.round((Date.now() - props.agyUsage.at) / 60000))} 分钟前查询，每半小时更新</span>}
+            <div class="cp-usage-foot">
+              {props.agyUsage && !props.agyUsage.error && <span class="dim small">{Math.max(1, Math.round((Date.now() - props.agyUsage.at) / 60000))} 分钟前查询，每半小时更新</span>}
+              {props.onRefreshUsage && (
+                <button type="button" class="link" disabled={props.refreshingUsage} onClick={props.onRefreshUsage}>
+                  {props.refreshingUsage ? '刷新中…' : '刷新额度'}
+                </button>
+              )}
+            </div>
           </div>
         )}
         {props.canControl && (
@@ -625,8 +641,9 @@ export function ClaudePanel(props: {
 /** A menu on the agent's screen (see server/screen.ts findChoices). */
 export interface Choices {
   question: string;
-  options: { n: number; label: string; selected: boolean }[];
+  options: { n: number; label: string; selected: boolean; checked?: boolean; custom?: boolean }[];
   arrow?: boolean;
+  multi?: boolean;
 }
 
 /** Restart only the claude / agy process; asks first if it is in the middle of something. */
@@ -1144,18 +1161,24 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
   // when it finishes a turn; the server looks it up at most every half hour per machine
   const [usage, setUsage] = useState<ClaudeUsage | null>(null);
   const [agyUsageData, setAgyUsageData] = useState<AgyUsage | null>(null);
-  const loadUsage = useCallback(() => {
-    if (isAgy) {
-      return api<AgyUsage | null>('GET', `/_tw/api/sessions/${id}/agy-usage`).then(
-        (u) => setAgyUsageData((old) => (u && !u.error ? u : old && !old.error ? old : u)),
-        () => {},
-      );
-    }
-    return api<ClaudeUsage | null>('GET', `/_tw/api/sessions/${id}/claude-usage`).then(
-      (u) => setUsage((old) => (u && !u.error ? u : old && !old.error ? old : u)),
-      () => {},
-    );
-  }, [id, isAgy]);
+  const [refreshingUsage, setRefreshingUsage] = useState(false);
+  const loadUsage = useCallback(
+    (force = false) => {
+      const qs = force ? '?refresh=1' : '';
+      if (force) setRefreshingUsage(true);
+      const req = isAgy
+        ? api<AgyUsage | null>('GET', `/_tw/api/sessions/${id}/agy-usage${qs}`).then(
+            (u) => setAgyUsageData((old) => (u && !u.error ? u : old && !old.error && !force ? old : u)),
+            () => {},
+          )
+        : api<ClaudeUsage | null>('GET', `/_tw/api/sessions/${id}/claude-usage${qs}`).then(
+            (u) => setUsage((old) => (u && !u.error ? u : old && !old.error && !force ? old : u)),
+            () => {},
+          );
+      return req.finally(() => force && setRefreshingUsage(false));
+    },
+    [id, isAgy],
+  );
   useEffect(() => {
     if (isClaude) setUsage(null);
     if (isAgy) setAgyUsageData(null);
@@ -1165,6 +1188,44 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
     if (hasBar && document.visibilityState === 'visible') void loadUsage();
   }, [id, idle]);
 
+  const [customChoice, setCustomChoice] = useState<{ n: number; text: string } | null>(null);
+  useEffect(() => {
+    if (state.status !== 'waiting' || !state.choices) setCustomChoice(null);
+  }, [state.status, !!state.choices]);
+  const pickChoice = async (o: Choices['options'][number]) => {
+    const ch = state.choices;
+    if (!ch) return;
+    if (o.custom && !ch.multi) {
+      setCustomChoice({ n: o.n, text: '' });
+      return;
+    }
+    if (ch.arrow || ch.multi) {
+      const cur = ch.options.find((x) => x.selected)?.n ?? 1;
+      const diff = o.n - cur;
+      const moves = Array.from({ length: Math.min(18, Math.abs(diff)) }, () => (diff > 0 ? 'Down' : 'Up'));
+      await sendKeys([...moves, ch.multi ? 'Space' : 'Enter']);
+    } else {
+      await sendKeys([String(o.n)]);
+    }
+  };
+  const submitCustomChoice = async (e: Event) => {
+    e.preventDefault();
+    const ch = state.choices;
+    if (!ch || !customChoice || !customChoice.text.trim()) return;
+    const text = customChoice.text.trim();
+    const targetN = customChoice.n;
+    setCustomChoice(null);
+    if (ch.arrow) {
+      const cur = ch.options.find((x) => x.selected)?.n ?? 1;
+      const diff = targetN - cur;
+      const moves = Array.from({ length: Math.min(18, Math.abs(diff)) }, () => (diff > 0 ? 'Down' : 'Up'));
+      await sendKeys([...moves, 'Enter']);
+    } else {
+      await sendKeys([String(targetN)]);
+    }
+    await new Promise((r) => setTimeout(r, 200));
+    await api('POST', `/_tw/api/sessions/${id}/input`, { text }).catch((err) => setError(err.message));
+  };
   const runCommand = (cmd: string) =>
     api('POST', `/_tw/api/sessions/${id}/input`, { text: cmd })
       .then(() => isInteractive(cmd, session.agent) && onOpenTerminal())
@@ -1334,6 +1395,8 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
           st={claude}
           usage={usage}
           agyUsage={agyUsageData}
+          refreshingUsage={refreshingUsage}
+          onRefreshUsage={() => void loadUsage(true)}
           canControl={session.access === 'control'}
           onClose={() => setPanel(false)}
           run={runCommand}
@@ -1379,33 +1442,49 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
             </div>
           ))}
           {live && state.status === 'waiting' && state.choices ? (
-            // a menu on screen: show it as buttons; pressing the number (or arrows+Enter for AGY) picks it
+            // a menu on screen: show it as buttons; supports numbered, arrow, multi-select, and Other custom text
             <div class="live waiting">
               <div class="live-head">
                 <span class="dot waiting" />
-                等待你选择
+                {state.choices.multi ? '等待你选择（可多选，勾选后点确认）' : '等待你选择'}
               </div>
               {state.choices.question && <div class="choice-q">{state.choices.question}</div>}
               <div class="choices">
                 {state.choices.options.map((o) => (
                   <button
                     key={o.n}
-                    class={o.selected ? 'sel' : ''}
+                    class={`${o.selected ? 'sel' : ''} ${o.checked ? 'checked' : ''}`}
                     disabled={session.access !== 'control'}
-                    onClick={() => {
-                      if (state.choices?.arrow) {
-                        const cur = state.choices.options.find((x) => x.selected)?.n ?? 1;
-                        const diff = o.n - cur;
-                        const moves = Array.from({ length: Math.min(18, Math.abs(diff)) }, () => (diff > 0 ? 'Down' : 'Up'));
-                        sendKeys([...moves, 'Enter']);
-                      } else sendKeys([String(o.n)]);
-                    }}
+                    onClick={() => void pickChoice(o)}
                   >
-                    <b>{state.choices?.arrow ? (o.selected ? '›' : o.n) : o.n}</b>
+                    <b>{o.checked !== undefined ? (o.checked ? '☑' : '☐') : state.choices?.arrow ? (o.selected ? '›' : o.n) : o.n}</b>
                     <span>{o.label}</span>
                   </button>
                 ))}
               </div>
+              {state.choices.multi && session.access === 'control' && (
+                <div class="choice-multi-foot">
+                  <button type="button" class="primary small-btn" onClick={() => sendKeys(['Enter'])}>
+                    确认提交
+                  </button>
+                </div>
+              )}
+              {customChoice && session.access === 'control' && (
+                <form class="choice-custom" onSubmit={submitCustomChoice}>
+                  <input
+                    value={customChoice.text}
+                    onInput={(e) => setCustomChoice({ ...customChoice, text: (e.target as HTMLInputElement).value })}
+                    placeholder="输入自定义回复，回车发送…"
+                    autoFocus={!coarsePointer}
+                  />
+                  <button type="submit" class="primary small-btn" disabled={!customChoice.text.trim()}>
+                    发送
+                  </button>
+                  <button type="button" class="small-btn" onClick={() => setCustomChoice(null)}>
+                    取消
+                  </button>
+                </form>
+              )}
               {state.preview && (
                 <details class="raw">
                   <summary>查看原始画面</summary>
@@ -1708,21 +1787,28 @@ export function Composer(props: {
 
   // when the first key of Ctrl+X Ctrl+S came; Ctrl+X with text selected is still cut
   const chord = useRef(0);
+  const canSendNow = props.agent === 'claude' || props.agent === 'agy';
   const onKeyDown = (e: KeyboardEvent) => {
-    if (props.agent === 'claude' && e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing) {
+    if (canSendNow && e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing) {
       const k = e.key.toLowerCase();
       const el = e.target as HTMLTextAreaElement;
-      if (k === 'x' && el.selectionStart === el.selectionEnd) {
+      if (props.agent === 'claude' && k === 'x' && el.selectionStart === el.selectionEnd) {
         e.preventDefault();
         chord.current = Date.now();
         return;
       }
-      if ((k === 's' && Date.now() - chord.current < 2000) || e.key === 'Enter') {
+      if ((props.agent === 'claude' && k === 's' && Date.now() - chord.current < 2000) || e.key === 'Enter') {
         e.preventDefault();
         chord.current = 0;
         send(true);
         return;
       }
+    }
+    if (props.agent === 'agy' && e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'm' && running && !e.isComposing) {
+      e.preventDefault();
+      if (text.trim()) send(true);
+      else key(['M-m']);
+      return;
     }
     chord.current = 0;
     if (e.key === 'Escape' && running && !e.isComposing) {
@@ -1864,7 +1950,19 @@ export function Composer(props: {
             onPaste={onPaste}
             value={text}
             class={hint ? 'has-hint' : ''}
-            placeholder={hint ? (coarse ? hint : `${hint}　（Enter 发送，Tab 补全）`) : coarse ? '输入消息' : running && props.agent === 'claude' ? '输入消息，Enter 发送（排队），Ctrl+X Ctrl+S 立即插入对话' : '输入消息，Enter 发送，Shift+Enter 换行'}
+            placeholder={
+              hint
+                ? coarse
+                  ? hint
+                  : `${hint}　（Enter 发送，Tab 补全）`
+                : coarse
+                  ? '输入消息'
+                  : running && props.agent === 'claude'
+                    ? '输入消息，Enter 发送（排队），Ctrl+X Ctrl+S 立即插入对话'
+                    : running && props.agent === 'agy'
+                      ? '输入消息，Enter 发送（排队），Ctrl+Enter / Alt+M 立即插入对话'
+                      : '输入消息，Enter 发送，Shift+Enter 换行'
+            }
             onInput={(e) => update((e.target as HTMLTextAreaElement).value)}
             onKeyDown={onKeyDown}
           />
@@ -1880,11 +1978,11 @@ export function Composer(props: {
             {!coarse && '停止'}
           </button>
         )}
-        {running && props.agent === 'claude' && (
+        {running && canSendNow && (
           <button
             class={`now ${coarse ? 'round' : ''}`}
             aria-label="立即插入"
-            title="立即插入对话，不等这一轮做完（Ctrl+X Ctrl+S）"
+            title={props.agent === 'agy' ? '立即插入对话，不等这一轮做完（Ctrl+Enter / Alt+M）' : '立即插入对话，不等这一轮做完（Ctrl+X Ctrl+S）'}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => send(true)}
             disabled={sending || uploading || !text.trim()}

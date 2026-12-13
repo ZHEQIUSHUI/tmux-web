@@ -69,7 +69,7 @@ test('choices: AskUserQuestion with descriptions and an option after a rule', as
     options: [
       { n: 1, label: '红', selected: true },
       { n: 2, label: '蓝', selected: false },
-      { n: 3, label: 'Type something.', selected: false },
+      { n: 3, label: 'Type something.', selected: false, custom: true },
       { n: 4, label: 'Chat about this', selected: false },
     ],
   });

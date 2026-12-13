@@ -289,4 +289,24 @@ test('agy: screen recognizes busy, footer modes, arrow trust prompt, and ignores
   assert.match(pa.choices?.options[1].label ?? '', /start with 'ls'$/);
   assert.match(pa.choices?.options[2].label ?? '', /Persist to settings\.json\)$/);
   perm.dispose();
+
+  // multi-select checkbox prompt + Other custom option
+  const multi = findChoices([
+    'Which optimizations should we include?',
+    '> [x] 1. Filter bar fix',
+    '  [ ] 2. Keyboard shortcuts',
+    '  [ ] 3. Other (type custom answer)',
+    '',
+    '  ↑/↓ Navigate · space Toggle · enter Confirm',
+  ]);
+  assert.deepEqual(multi, {
+    question: 'Which optimizations should we include?',
+    arrow: true,
+    multi: true,
+    options: [
+      { n: 1, label: 'Filter bar fix', selected: true, checked: true },
+      { n: 2, label: 'Keyboard shortcuts', selected: false, checked: false },
+      { n: 3, label: 'Other (type custom answer)', selected: false, checked: false, custom: true },
+    ],
+  });
 });

@@ -46,7 +46,7 @@ import { parsePreviewPath, previewCookie, proxyHttp, proxyUpgrade, readPreviewCo
 // ---------- helpers ----------
 
 const USERNAME = /^[a-z][a-z0-9_-]{1,30}$/;
-const ALLOWED_KEYS = new Set(['Enter', 'Escape', 'Tab', 'BTab', 'Up', 'Down', 'Left', 'Right', 'Space', 'BSpace', 'C-c', 'C-d', 'C-l', 'y', 'n', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+const ALLOWED_KEYS = new Set(['Enter', 'Escape', 'Tab', 'BTab', 'Up', 'Down', 'Left', 'Right', 'Space', 'BSpace', 'C-c', 'C-d', 'C-l', 'M-m', 'y', 'n', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
 
 function folderView(f: FolderRow) {
   return { id: f.id, name: f.name, note: f.note, position: f.position };
@@ -534,17 +534,17 @@ route('GET', '/_tw/api/sessions/:id/image', async (req, res, [id], url) => {
 });
 
 /** Plan limits (5-hour and weekly) of the Claude account the session's machine is logged in to. */
-route('GET', '/_tw/api/sessions/:id/claude-usage', async (req, res, [id]) => {
+route('GET', '/_tw/api/sessions/:id/claude-usage', async (req, res, [id], url) => {
   const { row, live } = sessionFor(requireUser(req), id, 'view');
   if (row.agent !== 'claude' || !live.host) return sendJson(req, res, 200, null);
-  sendJson(req, res, 200, await claudeUsage(live.host));
+  sendJson(req, res, 200, await claudeUsage(live.host, url.searchParams.get('refresh') === '1'));
 });
 
 /** Account quota usage of the AGY account on the session's host (`agy usage --json`). */
-route('GET', '/_tw/api/sessions/:id/agy-usage', async (req, res, [id]) => {
+route('GET', '/_tw/api/sessions/:id/agy-usage', async (req, res, [id], url) => {
   const { row, live } = sessionFor(requireUser(req), id, 'view');
   if (row.agent !== 'agy' || !live.host) return sendJson(req, res, 200, null);
-  sendJson(req, res, 200, await agyUsage(live.host, { socket: live.target.socket, name: live.target.name }));
+  sendJson(req, res, 200, await agyUsage(live.host, { socket: live.target.socket, name: live.target.name }, url.searchParams.get('refresh') === '1'));
 });
 
 /** Claude Code's model and context usage, from the end of its log. */
@@ -677,10 +677,15 @@ route('POST', '/_tw/api/sessions/:id/input', async (req, res, [id]) => {
   if (!live.alive) throw new HttpError(409, 'session 已停止');
   if (text) await live.clearPromptInput();
   if (text && submit) {
-    // Claude Code's Ctrl+X Ctrl+S: into the conversation right away, not queued behind the current turn
+    // Claude Code's Ctrl+X Ctrl+S: into the conversation right away, not queued behind the current turn.
+    // AGY: Enter queues the prompt, then Alt+M ("alt+m to send immediately") dispatches it immediately.
     const keys = now && live.row.agent === 'claude' ? ['C-x', 'C-s'] : ['Enter'];
     await backend.submit(live.target, text, keys);
     await live.confirmSubmitted(keys);
+    if (now && live.row.agent === 'agy') {
+      await new Promise((r) => setTimeout(r, 140));
+      await backend.keys(live.target, ['M-m']);
+    }
   } else if (text) await backend.paste(live.target, text);
   else if (submit) await backend.keys(live.target, ['Enter']);
   sendJson(req, res, 200, { ok: true });

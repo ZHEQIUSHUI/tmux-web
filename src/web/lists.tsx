@@ -428,6 +428,7 @@ export function Sidebar(props: {
   const [query, setQuery] = useState('');
   const [agentFilter, setAgentFilter] = useState<SessionInfo['agent'] | 'all'>('all');
   const agentTypes = (['claude', 'codex', 'agy', 'bash'] as SessionInfo['agent'][]).filter((a) => sessions.some((s) => s.agent === a));
+  const agentCount = (a: SessionInfo['agent']) => sessions.filter((s) => s.agent === a).length;
   const activeAgentFilter = agentFilter !== 'all' && agentTypes.includes(agentFilter) ? agentFilter : 'all';
   const q = query.trim().toLowerCase();
   const filtering = !!q || activeAgentFilter !== 'all';
@@ -549,25 +550,30 @@ export function Sidebar(props: {
         </button>
       )}
       {(sessions.length > 4 || agentTypes.length > 1) && (
-        <div class="side-filter">
+        <div class="side-filter" key="side-filter">
           {sessions.length > 4 && (
-            <label class="side-search">
+            <label class="side-search" key="side-search">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
                 <circle cx="11" cy="11" r="7" />
                 <path d="M20 20l-3.5-3.5" />
               </svg>
-              <input type="search" value={query} onInput={(e) => setQuery((e.target as HTMLInputElement).value)} placeholder="筛选会话…" />
+              <input type="search" value={query} onInput={(e) => setQuery((e.target as HTMLInputElement).value)} placeholder="筛选会话… (Ctrl+K)" />
+              {query && (
+                <button type="button" class="side-clear" aria-label="清除搜索" onClick={() => setQuery('')}>
+                  ✕
+                </button>
+              )}
             </label>
           )}
           {agentTypes.length > 1 && (
-            <div class="agent-pills" role="tablist" aria-label="按类型筛选">
-              <button type="button" class={`agent-pill ${activeAgentFilter === 'all' ? 'on' : ''}`} onClick={() => setAgentFilter('all')}>
-                全部
+            <div class="agent-pills" key="agent-pills" role="tablist" aria-label="按类型筛选">
+              <button key="all" type="button" class={`agent-pill ${activeAgentFilter === 'all' ? 'on' : ''}`} onClick={() => setAgentFilter('all')}>
+                全部 <span class="ap-n">{sessions.length}</span>
               </button>
               {agentTypes.map((a) => (
                 <button key={a} type="button" class={`agent-pill ${a} ${activeAgentFilter === a ? 'on' : ''}`} onClick={() => setAgentFilter(activeAgentFilter === a ? 'all' : a)}>
                   <span class={`ap-dot ${a}`} />
-                  {AGENT_LABEL[a]}
+                  {AGENT_LABEL[a]} <span class="ap-n">{agentCount(a)}</span>
                 </button>
               ))}
             </div>
@@ -646,6 +652,7 @@ export function MobileHome(props: {
   const [query, setQuery] = useState('');
   const [agentFilter, setAgentFilter] = useState<SessionInfo['agent'] | 'all'>('all');
   const agentTypes = (['claude', 'codex', 'agy', 'bash'] as SessionInfo['agent'][]).filter((a) => (sessions || []).some((s) => s.agent === a));
+  const agentCount = (a: SessionInfo['agent']) => (sessions || []).filter((s) => s.agent === a).length;
   const activeAgentFilter = agentFilter !== 'all' && agentTypes.includes(agentFilter) ? agentFilter : 'all';
   const q = query.trim().toLowerCase();
   const filtering = !!q || activeAgentFilter !== 'all';
@@ -754,14 +761,14 @@ export function MobileHome(props: {
           </label>
         )}
         {agentTypes.length > 1 && (
-          <div class="agent-pills m-agent-pills" role="tablist" aria-label="按类型筛选">
-            <button type="button" class={`agent-pill ${activeAgentFilter === 'all' ? 'on' : ''}`} onClick={() => setAgentFilter('all')}>
-              全部
+          <div class="agent-pills m-agent-pills" key="m-agent-pills" role="tablist" aria-label="按类型筛选">
+            <button key="all" type="button" class={`agent-pill ${activeAgentFilter === 'all' ? 'on' : ''}`} onClick={() => setAgentFilter('all')}>
+              全部 <span class="ap-n">{(sessions || []).length}</span>
             </button>
             {agentTypes.map((a) => (
               <button key={a} type="button" class={`agent-pill ${a} ${activeAgentFilter === a ? 'on' : ''}`} onClick={() => setAgentFilter(activeAgentFilter === a ? 'all' : a)}>
                 <span class={`ap-dot ${a}`} />
-                {AGENT_LABEL[a]}
+                {AGENT_LABEL[a]} <span class="ap-n">{agentCount(a)}</span>
               </button>
             ))}
           </div>

@@ -32,15 +32,33 @@ const BACKGROUND = /\d+\s+(?:shells?|monitors?|bash(?:es)?|background tasks?)(?:
 /** A menu the agent shows (permission prompt, AskUserQuestion, AGY arrow confirm...). */
 export interface Choices {
   question: string;
-  options: { n: number; label: string; selected: boolean }[];
+  options: { n: number; label: string; selected: boolean; checked?: boolean; custom?: boolean }[];
   /** true for non-numbered arrow menus (e.g. AGY trust/permission prompts): navigate with Up/Down + Enter */
   arrow?: boolean;
+  /** true for multi-select checkbox menus: Space toggles, Enter confirms */
+  multi?: boolean;
 }
 
-const OPTION = /^\s*([❯›>]\s*)?(\d{1,2})[.)]\s+(.*\S)\s*$/;
-const ARROW_HINT = /↑\/↓\s*Navigate\s*·\s*enter\s*(?:Confirm|Select)/i;
+const OPTION = /^\s*([❯›>]\s*)?(?:(\[[ xX✓✔]\]|[☐☑☒])\s+)?(\d{1,2})[.)]\s+(.*\S)\s*$/;
+const CHECKBOX = /^(\[[ xX✓✔]\]|[☐☑☒])\s+(.*)$/;
+const CUSTOM_OPT = /^(?:Other\b|Type something|其他|自定义)/i;
+const ARROW_HINT = /↑\/↓\s*Navigate(?:\s*·[^·\n]+)*\s*·\s*enter\s*(?:Confirm|Select)/i;
 const ARROW_SEL = /^\s*[❯›>]\s+(.*\S)\s*$/;
 const ARROW_ITEM = /^\s{2,}(.*\S)\s*$/;
+
+function decorateOption(opt: { n: number; label: string; selected: boolean }): Choices['options'][number] {
+  const cb = CHECKBOX.exec(opt.label);
+  const label = cb ? cb[2].trim() : opt.label;
+  const checked = cb ? !/^(\[ \]|☐)$/.test(cb[1]) : undefined;
+  const custom = CUSTOM_OPT.test(label) || undefined;
+  return {
+    n: opt.n,
+    label,
+    selected: opt.selected,
+    ...(checked !== undefined ? { checked } : {}),
+    ...(custom ? { custom } : {}),
+  };
+}
 
 /**
  * Read the menu at the bottom of the screen: the numbered options (the highlighted one carries
@@ -64,7 +82,8 @@ export function findChoices(lines: string[]): Choices | null {
       const suffix = wrapped.length ? ' ' + wrapped.join(' ') : '';
       wrapped = [];
       wrappedCount = 0;
-      options.unshift({ n: Number(m[2]), label: (m[3].trim() + suffix).trim(), selected: !!m[1] });
+      const prefix = m[2] ? `${m[2]} ` : '';
+      options.unshift({ n: Number(m[3]), label: (prefix + m[4].trim() + suffix).trim(), selected: !!m[1] });
       continue;
     }
     if (!options.length) continue; // hints below the menu
@@ -107,7 +126,14 @@ export function findChoices(lines: string[]): Choices | null {
       }
     }
     const agyNav = below.some((l) => /↑\/↓\s*Navigate/i.test(l) && !/tab Complete/i.test(l));
-    return agyNav ? { question, options: run, arrow: true } : { question, options: run };
+    const decorated = run.map(decorateOption);
+    const multi = decorated.some((o) => o.checked !== undefined) || below.some((l) => /\bspace\b.*(?:toggle|select)/i.test(l));
+    return {
+      question,
+      options: decorated,
+      ...(agyNav ? { arrow: true } : {}),
+      ...(multi ? { multi: true } : {}),
+    };
   }
 
   // Non-numbered arrow menu (e.g. AGY workspace trust / tool approval): hint at the bottom,
@@ -159,10 +185,13 @@ export function findChoices(lines: string[]): Choices | null {
     break;
   }
   if (arrowOpts.length >= 2 && arrowOpts.some((o) => o.selected)) {
+    const decorated = arrowOpts.map((o, idx) => decorateOption({ n: idx + 1, label: o.label, selected: o.selected }));
+    const multi = decorated.some((o) => o.checked !== undefined) || /\bspace\b.*(?:toggle|select)/i.test(lines[hintIdx]);
     return {
       question: q,
-      options: arrowOpts.map((o, idx) => ({ n: idx + 1, label: o.label, selected: o.selected })),
+      options: decorated,
       arrow: true,
+      ...(multi ? { multi: true } : {}),
     };
   }
   return null;

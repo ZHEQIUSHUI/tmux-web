@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, type Folder, type HostInfo, type Notice, type Me, type SessionInfo } from './api';
-import { STATUS_LABEL, liveStream, quotePath, store, useHashFilePreview, useHashFiles, useHashSession, useNarrow } from './lib';
+import { AGENT_LABEL, STATUS_LABEL, liveStream, quotePath, store, useHashFilePreview, useHashFiles, useHashSession, useNarrow } from './lib';
 import { Icon } from './ui';
 import { ChatView } from './chat';
 import { TerminalView } from './terminal-view';
@@ -30,6 +30,7 @@ export function SessionPane({ me, session, folders, narrow, onBack, onNewAt, onC
   const [tab, setTab] = useState<Tab>(initialTab);
   const [settings, setSettings] = useState(false);
   const [search, setSearch] = useState(false);
+  const paneRef = useRef<HTMLElement>(null);
   useEffect(() => {
     setTab(initialTab());
     setSearch(false);
@@ -38,6 +39,31 @@ export function SessionPane({ me, session, folders, narrow, onBack, onNewAt, onC
     setTab(t);
     store.set(tabKey, t);
   };
+  useEffect(() => {
+    if (narrow) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('.overlay')) return;
+      const target = e.target as Element | null;
+      if (target?.closest?.('.xterm')) return;
+      if (onClose && (!target || !paneRef.current?.contains(target))) return;
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        if (tab === 'chat' && session.agent !== 'bash') {
+          e.preventDefault();
+          setSearch(true);
+        }
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key >= '1' && e.key <= '4') {
+        const next = VIEWS[Number(e.key) - 1]?.[0];
+        if (next) {
+          e.preventDefault();
+          pick(next);
+        }
+      }
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [narrow, tab, session.agent, session.id, onClose]);
   // a path from the files tab: added to the chat's draft, then over to the chat to finish the message
   const insert = (text: string) => {
     const key = `tw:draft:${session.id}`;
@@ -46,7 +72,7 @@ export function SessionPane({ me, session, folders, narrow, onBack, onNewAt, onC
     pick('chat');
   };
   return (
-    <section class="pane">
+    <section class="pane" ref={paneRef}>
       <header class={`pane-head ${tab === 'term' && narrow ? 'dark' : ''}`}>
         {narrow && (
           <button class="icon-btn back" onClick={onBack} aria-label="返回">
@@ -62,7 +88,7 @@ export function SessionPane({ me, session, folders, narrow, onBack, onNewAt, onC
         </div>
         {/* left of the view buttons: showing only on the chat, it mustn't move them when it goes */}
         {tab === 'chat' && session.agent !== 'bash' && (
-          <button class={`icon-btn ${search ? 'on' : ''}`} onClick={() => setSearch((v) => !v)} aria-label="搜索聊天记录" title="搜索聊天记录">
+          <button class={`icon-btn ${search ? 'on' : ''}`} onClick={() => setSearch((v) => !v)} aria-label="搜索聊天记录" title="搜索聊天记录 (Ctrl+F)">
             <Icon.search />
           </button>
         )}
@@ -76,8 +102,8 @@ export function SessionPane({ me, session, folders, narrow, onBack, onNewAt, onC
           </div>
         ) : (
           <div class="tabs">
-            {VIEWS.map(([t, label]) => (
-              <button key={t} class={tab === t ? 'on' : ''} onClick={() => pick(t)}>
+            {VIEWS.map(([t, label], i) => (
+              <button key={t} class={tab === t ? 'on' : ''} onClick={() => pick(t)} title={`${label} (Alt+${i + 1})`}>
                 {label}
               </button>
             ))}
@@ -126,7 +152,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     setNewAt({ hostId, cwd });
     setModal('new');
   };
-  const [modal, setModal] = useState<'new' | 'admin' | 'password' | 'menu' | 'tokens' | 'stats' | null>(null);
+  const [modal, setModal] = useState<'new' | 'admin' | 'password' | 'menu' | 'tokens' | 'stats' | 'quick' | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
   // folder being edited; null = creating one; undefined = dialog closed
   const [editFolder, setEditFolder] = useState<Folder | null | undefined>(undefined);
@@ -187,6 +213,19 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     document.addEventListener('visibilitychange', on);
     return () => document.removeEventListener('visibilitychange', on);
   }, []);
+  useEffect(() => {
+    if (narrow) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        const target = e.target as Element | null;
+        if (target?.closest?.('.xterm') && !e.metaKey) return;
+        e.preventDefault();
+        setModal((m) => (m === 'quick' ? null : 'quick'));
+      }
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [narrow]);
   useEffect(() => {
     if (me.role !== 'admin' || modal) return;
     api<HostInfo[]>('GET', '/_tw/api/hosts').then((hs) => setHostBanner(hs.some((h) => h.ok === false)), () => {});
@@ -385,7 +424,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
                     <button onClick={openFiles}>文件浏览器</button>
                     <button onClick={() => setModal('stats')}>服务器资源</button>
                   </div>
-                  <p class="empty-tip dim small">提示：可将左侧任意会话拖入对话区实现最多 2×2 分屏</p>
+                  <p class="empty-tip dim small">提示：Ctrl+K 快速切会话 · Ctrl+F 搜对话 · Alt+1~4 切标签 · 拖入左侧会话分屏</p>
                 </div>
               )}
             </section>
@@ -421,6 +460,101 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
       {modal === 'password' && <PasswordModal onClose={() => setModal(null)} />}
       {modal === 'tokens' && <TokensModal onClose={() => setModal(null)} />}
       {modal === 'stats' && <StatsModal onClose={() => setModal(null)} />}
+      {modal === 'quick' && sessions && (
+        <QuickSwitch
+          sessions={sessions}
+          current={current}
+          onClose={() => setModal(null)}
+          onPick={(id) => {
+            setModal(null);
+            pick(id);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Command palette (Ctrl/Cmd+K) for jumping between sessions on desktop. */
+function QuickSwitch({ sessions, current, onPick, onClose }: { sessions: SessionInfo[]; current: number | null; onPick: (id: number) => void; onClose: () => void }) {
+  const [q, setQ] = useState('');
+  const [idx, setIdx] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
+  const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = sessions
+    .filter((s) => {
+      if (!terms.length) return true;
+      const hay = `${s.name} ${s.note || ''} ${s.cwd} ${s.host} ${s.agent} ${AGENT_LABEL[s.agent]}`.toLowerCase();
+      return terms.every((t) => hay.includes(t));
+    })
+    .sort((a, b) => {
+      const rank = (s: SessionInfo) => (s.status === 'waiting' ? 3 : s.status === 'busy' ? 2 : 1);
+      const r = rank(b) - rank(a);
+      if (r) return r;
+      return b.activityAt - a.activityAt;
+    })
+    .slice(0, 30);
+
+  useEffect(() => {
+    setIdx(0);
+  }, [q]);
+
+  useEffect(() => {
+    const el = listRef.current?.children[idx] as HTMLElement | undefined;
+    el?.scrollIntoView({ block: 'nearest' });
+  }, [idx, matches.length]);
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      onClose();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (matches.length) setIdx((i) => (i + 1) % matches.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (matches.length) setIdx((i) => (i - 1 + matches.length) % matches.length);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const hit = matches[idx];
+      if (hit) onPick(hit.id);
+    }
+  };
+
+  return (
+    <div class="overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div class="modal quick-switch" onKeyDown={onKeyDown}>
+        <div class="qs-head">
+          <Icon.search />
+          <input
+            class="qs-input"
+            value={q}
+            onInput={(e) => setQ((e.target as HTMLInputElement).value)}
+            placeholder="快速切换会话（名称、目录、备注、Agent）…"
+            autoFocus
+          />
+          <kbd class="qs-kbd">ESC</kbd>
+        </div>
+        <div class="qs-list" ref={listRef}>
+          {matches.map((s, i) => (
+            <button
+              key={s.id}
+              type="button"
+              class={`qs-item${i === idx ? ' on' : ''}${s.id === current ? ' cur' : ''}`}
+              onMouseEnter={() => setIdx(i)}
+              onClick={() => onPick(s.id)}
+            >
+              <span class={`dot ${s.status}`} />
+              <span class="qs-main">
+                <b>{s.name}</b>
+                <span class="dim small">{s.note || `${s.host}:${s.cwd}`}</span>
+              </span>
+              <span class={`tag qs-agent ${s.agent}`}>{AGENT_LABEL[s.agent]}</span>
+            </button>
+          ))}
+          {!matches.length && <div class="dim pad small">没有匹配的会话</div>}
+        </div>
+      </div>
     </div>
   );
 }
