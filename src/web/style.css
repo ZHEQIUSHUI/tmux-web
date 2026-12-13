@@ -1524,6 +1524,14 @@ a.btn {
   margin-left: auto;
 }
 @media (max-width: 760px) {
+  .cbar-main {
+    gap: 6px;
+    padding-right: 8px;
+  }
+  .cbar-main .cbar-mode {
+    flex-shrink: 0;
+    padding: 0 6px;
+  }
   .cbar-meter {
     width: 40px;
   }

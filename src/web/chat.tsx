@@ -5,7 +5,8 @@ import { markdownForUpload, parseAttachments, withoutLeadingImageBang } from './
 import { ChatAttachments } from './attachments';
 import { hydrateMermaid } from './mermaid-lazy';
 import { MAX_SESSIONS, saveChat } from './chat-store';
-import { AGENT_LABEL, coarsePointer, liveStream, norm, quotePath, store } from './lib';
+import { PENDING_MS, readPending, reconcilePending, writePending, type Pending } from './pending';
+import { AGENT_LABEL, coarsePointer, liveStream, quotePath, store } from './lib';
 import { FilesView } from './files-view';
 import { followChat } from './streams';
 import { CopyBtn, Icon, Modal } from './ui';
@@ -661,47 +662,42 @@ export async function restartAgent(session: SessionInfo, status: Status): Promis
   return true;
 }
 
-/** A message sent from this page that hasn't shown up in the agent's log yet. */
-export interface Pending {
-  key: number;
-  text: string;
-  sent: boolean;
-  at: number;
-  /** sent, but Claude went quiet without it ever reaching the log: shown with 重发 instead of dropped */
-  lost?: boolean;
-}
-
-// Messages you sent that the agent's log doesn't show yet (Claude queues them while it works),
-// kept per session outside the view so leaving and coming back keeps them.
-const PENDING_MS = 30 * 60 * 1000;
+// Messages you sent that the agent's log doesn't show yet (Claude/AGY queue them while working),
+// kept per session outside the view and persisted in localStorage so refreshing doesn't lose them.
 const pendingStore = new Map<number, Pending[]>();
 const pendingSubs = new Map<number, Set<(ps: Pending[]) => void>>();
-const freshPending = (id: number) => (pendingStore.get(id) ?? []).filter((p) => Date.now() - p.at < PENDING_MS);
+function freshPending(id: number): Pending[] {
+  const cached = pendingStore.get(id);
+  const raw = cached ?? readPending(id);
+  const list = raw.filter((p) => Date.now() - p.at < PENDING_MS);
+  if (list.length) pendingStore.set(id, list);
+  else pendingStore.delete(id);
+  if (!cached || list.length !== raw.length) writePending(id, list);
+  return list;
+}
 
 function updatePending(id: number, f: (ps: Pending[]) => Pending[]) {
-  const next = f(freshPending(id));
+  const prev = freshPending(id);
+  const next = f(prev);
+  if (next === prev) return;
   if (next.length) pendingStore.set(id, next);
   else pendingStore.delete(id);
+  writePending(id, next);
   pendingSubs.get(id)?.forEach((fn) => fn(next));
 }
 
+function clearPending(id: number) {
+  updatePending(id, (ps) => (ps.length ? [] : ps));
+}
+
 /**
- * Drop the placeholders of messages that have now shown up in the log. A message of yours that
- * matches none (Claude Code may rewrite it, e.g. an image path into "[Image #1]") takes the oldest
- * sent one: they arrive in order.
+ * Drop the placeholders of messages that have now shown up in the log. Handles both single and
+ * merged multi-message USER_INPUT entries, as well as reload/reconnect reconciliation.
  */
-function arrived(id: number, items: ChatItem[]) {
-  const texts = items.filter((i) => i.role === 'user').map((i) => norm(i.text));
-  if (!texts.length || !pendingStore.has(id)) return;
-  updatePending(id, (ps) => {
-    let left = [...ps];
-    for (const a of texts) {
-      const i = left.findIndex((p) => a === norm(p.text) || a.startsWith(norm(p.text).slice(0, 200)) || norm(p.text).startsWith(a.slice(0, 200)));
-      const j = i >= 0 ? i : left.findIndex((p) => p.sent);
-      if (j >= 0) left = left.filter((_, k) => k !== j);
-    }
-    return left;
-  });
+function arrived(id: number, items: ChatItem[], log?: string, allowFallback = true) {
+  if (!items.some((i) => i.role === 'user')) return;
+  if (!freshPending(id).length) return;
+  updatePending(id, (ps) => reconcilePending(ps, items, { log, allowFallback }));
 }
 
 function usePending(id: number): Pending[] {
@@ -998,7 +994,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
   }, [idleNow, id]);
   const resend = (p: Pending) => {
     stick.current = true;
-    updatePending(id, (ps) => ps.map((q) => (q.key === p.key ? { ...q, sent: false, lost: false, at: Date.now() } : q)));
+    updatePending(id, (ps) => ps.map((q) => (q.key === p.key ? { ...q, sent: false, lost: false, at: Date.now(), afterOffset: endRef.current, log: logRef.current } : q)));
     api('POST', `/_tw/api/sessions/${id}/input`, { text: p.text })
       .then(() => updatePending(id, (ps) => ps.map((q) => (q.key === p.key ? { ...q, sent: true } : q))))
       .catch((e) => {
@@ -1038,7 +1034,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
                   const seen = new Set(cur.map((i) => i.id));
                   return [...cur, ...fresh.filter((i) => !seen.has(i.id))];
                 });
-                arrived(id, fresh);
+                arrived(id, fresh, logRef.current, true);
               }
               setPage((pg) => (pg && pg.pending ? { ...pg, pending: false } : pg));
             },
@@ -1050,6 +1046,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
             },
             reset: () => {
               dropCache(id);
+              clearPending(id);
               logRef.current = undefined;
               held.current = null;
               setGeneration((g) => g + 1);
@@ -1063,7 +1060,8 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
         );
     };
     if (generation === 0 && cached && current) {
-      // shown from the cache already: just continue the stream from where it was
+      // shown from the cache already: reconcile any persisted pending items and continue the stream
+      arrived(id, cached.items, cached.log, false);
       begin(cached.end);
     } else if (generation === 0 && cached) {
       // shown from an older cache: fetch the tail and append what's new since
@@ -1071,7 +1069,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
         .then((p) => {
           if (cancelled) return;
           const j = joinTail(cached, p);
-          arrived(id, j.items.slice(cached.items.length));
+          arrived(id, p.items, p.log, false);
           if (j.page !== cached.page) {
             stick.current = true; // replaced, not joined: start at the bottom
             // the same conversation: the cached part joins on again once scrolling up gets there
@@ -1092,6 +1090,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
       api<Page>('GET', `/_tw/api/sessions/${id}/messages?limit=30`)
         .then((p) => {
           if (cancelled) return;
+          arrived(id, p.items, p.log, false);
           if (p.log === logRef.current && p.start <= was.end && was.items.length) {
             setItems([...was.items, ...p.items.filter((i) => offsetOf(i) >= was.end)]);
           } else {
@@ -1111,6 +1110,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
       api<Page>('GET', `/_tw/api/sessions/${id}/messages?limit=30`)
         .then((p) => {
           if (cancelled) return;
+          arrived(id, p.items, p.log, false);
           setItems(p.items);
           setPage({ start: p.start, hasMore: p.hasMore, pending: !!p.pending, gone: p.gone });
           logRef.current = p.log;
@@ -1534,9 +1534,8 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
             if (session.agent === 'bash') return () => {};
             const key = Date.now() + Math.random();
             stick.current = true;
-            // kept until it shows up in the log: Claude may hold it in its queue for a long turn
-            // (and dropped after PENDING_MS in case it never does)
-            updatePending(id, (ps) => [...ps, { key, text, sent: false, at: Date.now() }]);
+            // kept until it shows up in the log (and persisted in localStorage across reloads)
+            updatePending(id, (ps) => [...ps, { key, text, sent: false, at: Date.now(), afterOffset: endRef.current, log: logRef.current }]);
             return (ok: boolean) =>
               updatePending(id, (ps) => (ok ? ps.map((p) => (p.key === key ? { ...p, sent: true } : p)) : ps.filter((p) => p.key !== key)));
           }}

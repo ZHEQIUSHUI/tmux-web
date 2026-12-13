@@ -19,7 +19,7 @@ const sane = (s: any): s is SessionInfo =>
   !!s &&
   typeof s.id === 'number' &&
   typeof s.name === 'string' &&
-  (s.agent === 'claude' || s.agent === 'codex' || s.agent === 'bash') &&
+  (s.agent === 'claude' || s.agent === 'codex' || s.agent === 'agy' || s.agent === 'bash') &&
   typeof s.status === 'string' &&
   typeof s.activityAt === 'number';
 
