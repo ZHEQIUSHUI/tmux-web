@@ -26,6 +26,29 @@ const INSTALL_HINT: Record<string, string[]> = {
 };
 
 /**
+ * When a host enables proxy only per-terminal (e.g. `vpn on`), fresh tmux panes created over SSH
+ * have no proxy env vars and `agy` times out authenticating and drops to its login prompt.
+ * If no proxy env is already set, inherit proxy vars from another running `agy` of the same user,
+ * or from an active local `/etc/vps-proxy/vpn.sh` setup.
+ */
+const AGY_PROXY_INIT =
+  'if [ -z "${https_proxy}${HTTPS_PROXY}${all_proxy}${ALL_PROXY}" ]; then ' +
+  'for _p in $(pgrep -u "$(id -u)" -x agy 2>/dev/null); do ' +
+  '[ -r "/proc/$_p/environ" ] || continue; ' +
+  'while IFS= read -r _kv; do ' +
+  'case "$_kv" in http_proxy=*|https_proxy=*|all_proxy=*|no_proxy=*|HTTP_PROXY=*|HTTPS_PROXY=*|ALL_PROXY=*|NO_PROXY=*) export "$_kv" ;; esac; ' +
+  'done < <(tr "\\0" "\\n" < "/proc/$_p/environ"); ' +
+  '[ -n "${https_proxy}${HTTPS_PROXY}${all_proxy}${ALL_PROXY}" ] && break; ' +
+  'done; fi; ' +
+  'if [ -z "${https_proxy}${HTTPS_PROXY}${all_proxy}${ALL_PROXY}" ] && [ -r /etc/vps-proxy/vpn.sh ] && systemctl is-active -q vps-proxy 2>/dev/null; then ' +
+  '_c=$(cat ~/.config/vps-proxy/cred 2>/dev/null || cat /etc/vps-proxy/cred 2>/dev/null); ' +
+  'if [ -n "$_c" ]; then ' +
+  'export http_proxy="http://$_c@127.0.0.1:10809" https_proxy="http://$_c@127.0.0.1:10809" all_proxy="socks5h://$_c@127.0.0.1:10808"; ' +
+  'export HTTP_PROXY="$http_proxy" HTTPS_PROXY="$https_proxy" ALL_PROXY="$all_proxy"; ' +
+  'export no_proxy="localhost,127.0.0.1,::1,10.0.0.0/8,192.168.0.0/16,172.16.0.0/12,.local" NO_PROXY="localhost,127.0.0.1,::1,10.0.0.0/8,192.168.0.0/16,172.16.0.0/12,.local"; ' +
+  'fi; fi; ';
+
+/**
  * The pane's command. It runs in a login shell so the agent sees the same PATH and environment
  * as an interactive login on the host; when the agent exits, a shell stays in the pane.
  */
@@ -47,7 +70,7 @@ export function agentCommand(row: SessionRow, resume: boolean, fork = false): st
   } else if (row.agent === 'agy') {
     cmd = resume && row.agent_session_id ? `agy --conversation ${row.agent_session_id}${extra}` : `agy${extra}`;
   }
-  const pathFix = row.agent === 'agy' ? 'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH";; esac; ' : '';
+  const pathFix = row.agent === 'agy' ? `case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH";; esac; ${AGY_PROXY_INIT}` : '';
   if (cmd) cmd = `${pathFix}if command -v ${row.agent} >/dev/null; then ${cmd}; else printf '%s\\n' ${INSTALL_HINT[row.agent].map(shq).join(' ')}; fi; `;
   return `exec bash -lc ${shq(`export LANG="\${LANG:-C.UTF-8}"; ${cmd}exec bash -l`)}`;
 }
