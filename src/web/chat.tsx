@@ -962,12 +962,74 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
   const [page, setPage] = useState<ChatCache['page'] | null>(cached?.page ?? null);
   const endRef = useRef(cached?.end ?? 0);
   const [state, setState] = useState<{ status: Status; preview: string; error?: string; choices?: Choices | null; suggestion?: string }>({ status: session.status, preview: '' });
-  // the live screen grows at the bottom: keep its end in view
+  // the live screen grows at the bottom: follow it unless the user scrolls up to read;
+  // after LIVE_RESUME_MS of no interaction, glide back to the bottom automatically
+  const LIVE_RESUME_MS = 15_000;
   const livePre = useRef<HTMLPreElement>(null);
+  const liveStick = useRef(true);
+  const liveAutoUntil = useRef(0);
+  const liveResumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [livePaused, setLivePaused] = useState(false);
   // and it doesn't shrink back while it is up: a line coming and going made the chat jump
   const liveBox = useRef<HTMLDivElement>(null);
+  const clearLiveTimer = () => {
+    if (liveResumeTimer.current) {
+      clearTimeout(liveResumeTimer.current);
+      liveResumeTimer.current = null;
+    }
+  };
+  const resumeLiveScroll = (smooth = true) => {
+    clearLiveTimer();
+    liveStick.current = true;
+    setLivePaused(false);
+    const el = livePre.current;
+    if (!el) return;
+    liveAutoUntil.current = Date.now() + (smooth ? 650 : 120);
+    if (smooth) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    else el.scrollTop = el.scrollHeight;
+  };
+  const scheduleLiveResume = () => {
+    clearLiveTimer();
+    liveResumeTimer.current = setTimeout(() => {
+      liveResumeTimer.current = null;
+      resumeLiveScroll(true);
+    }, LIVE_RESUME_MS);
+  };
+  const onLiveInteract = () => {
+    liveAutoUntil.current = 0;
+    if (!liveStick.current) scheduleLiveResume();
+  };
+  const onLiveScroll = () => {
+    const el = livePre.current;
+    if (!el) return;
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (gap <= 24) {
+      clearLiveTimer();
+      liveStick.current = true;
+      setLivePaused(false);
+      return;
+    }
+    if (liveStick.current && Date.now() < liveAutoUntil.current) return;
+    liveStick.current = false;
+    setLivePaused(true);
+    scheduleLiveResume();
+  };
+  useEffect(() => {
+    return () => clearLiveTimer();
+  }, []);
+  useEffect(() => {
+    if (state.status !== 'busy' && state.status !== 'waiting') {
+      clearLiveTimer();
+      liveStick.current = true;
+      setLivePaused(false);
+    }
+  }, [state.status, session.id]);
   useLayoutEffect(() => {
-    if (livePre.current) livePre.current.scrollTop = livePre.current.scrollHeight;
+    const el = livePre.current;
+    if (el && liveStick.current) {
+      liveAutoUntil.current = Date.now() + 120;
+      el.scrollTop = el.scrollHeight;
+    }
     const box = liveBox.current;
     if (box && box.offsetHeight > parseFloat(box.style.minHeight || '0')) box.style.minHeight = `${box.offsetHeight}px`;
   }, [state.preview]);
@@ -1497,9 +1559,22 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
               <div class={`live ${state.status}`} ref={liveBox}>
                 <div class="live-head">
                   <span class={`dot ${state.status}`} />
-                  {state.status === 'waiting' ? '等待你确认（可用下方快捷键，或切到终端）' : '实时画面'}
+                  <span>{state.status === 'waiting' ? '等待你确认（可用下方快捷键，或切到终端）' : '实时画面'}</span>
+                  {livePaused && (
+                    <button type="button" class="link live-resume" onClick={() => resumeLiveScroll(true)}>
+                      回到底部 ↓
+                    </button>
+                  )}
                 </div>
-                <pre ref={livePre}>{state.preview || '思考中…'}</pre>
+                <pre
+                  ref={livePre}
+                  onScroll={onLiveScroll}
+                  onWheel={onLiveInteract}
+                  onTouchStart={onLiveInteract}
+                  onPointerDown={onLiveInteract}
+                >
+                  {state.preview || '思考中…'}
+                </pre>
               </div>
             )
           )}
