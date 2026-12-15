@@ -232,15 +232,23 @@ export function Lightbox() {
 
   /** Finish a single-finger / mouse drag or tap at (endX, endY). */
   const finishDrag = (g: Gesture, endX: number, endY: number, target: Element | null) => {
-    const a = g.track[0];
     const b = g.track[g.track.length - 1];
+    // Measure release velocity over the last ~120ms so an earlier pause doesn't distort flicks
+    let a = g.track[0];
+    if (b) {
+      for (let i = g.track.length - 1; i >= 0; i--) {
+        a = g.track[i];
+        if (b.t - a.t >= 120) break;
+      }
+    }
     const dt = Math.max(1, (b?.t ?? 0) - (a?.t ?? 0));
-    const vx = a && b ? (b.x - a.x) / dt : 0;
-    const vy = a && b ? (b.y - a.y) / dt : 0;
+    const vx = a && b && b !== a ? (b.x - a.x) / dt : 0;
+    const vy = a && b && b !== a ? (b.y - a.y) / dt : 0;
     if (g.kind === 'x') {
       const dx = endX - g.x;
-      const far = Math.abs(dx) > width() * 0.18 || Math.abs(vx) > 0.35;
-      const d = far ? (Math.abs(vx) > 0.35 ? -Math.sign(vx) : -Math.sign(dx)) : 0;
+      const distOk = Math.abs(dx) > Math.min(50, width() * 0.12);
+      const flickOk = Math.abs(dx) > 16 && Math.abs(vx) > 0.18 && Math.sign(vx) === Math.sign(dx);
+      const d = distOk || flickOk ? -Math.sign(dx) : 0;
       if (d && picsRef.current && picsRef.current.length > 1) turn(d);
       else snapBack();
       return;
@@ -327,9 +335,11 @@ export function Lightbox() {
 
     const onTouchStart = (e: TouchEvent) => {
       if (turning.current || closingRef.current) return;
+      // Claim the touch sequence on the image stage so iOS Safari / Quark never steals
+      // horizontal swipes for browser navigation or fires touchcancel mid-swipe.
+      e.preventDefault();
       const ts = e.touches;
       if (ts.length === 2) {
-        e.preventDefault();
         startPinch(ts[0], ts[1]);
       } else if (ts.length === 1) {
         const t = ts[0];
@@ -368,6 +378,19 @@ export function Lightbox() {
     const onTouchEnd = (e: TouchEvent) => {
       const ts = e.touches;
       if (e.type === 'touchcancel') {
+        const g = gesture.current;
+        if (g?.kind === 'x') {
+          gesture.current = null;
+          setDragging(false);
+          const last = g.track[g.track.length - 1];
+          const dx = (last?.x ?? g.x) - g.x;
+          if (Math.abs(dx) > Math.min(50, width() * 0.12) && picsRef.current && picsRef.current.length > 1) {
+            turn(-Math.sign(dx));
+            return;
+          }
+          snapBack();
+          return;
+        }
         cancel();
         return;
       }
@@ -470,6 +493,16 @@ export function Lightbox() {
           {name}
         </span>
         {busy && <span class="spinner lb-spin" title="正在加载原图" />}
+        {n > 1 && (
+          <>
+            <button class="lb-btn" onClick={() => turn(-1)} title="上一张 (←)" aria-label="上一张">
+              ‹
+            </button>
+            <button class="lb-btn" onClick={() => turn(1)} title="下一张 (→)" aria-label="下一张">
+              ›
+            </button>
+          </>
+        )}
         {view.s > 1 && (
           <button class="lb-btn" onClick={() => setView(FIT)} title="适合屏幕">
             {Math.round(view.s * 100)}%
