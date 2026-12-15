@@ -3695,6 +3695,7 @@ body.resizing .splitter:active {
   color: #eee;
   display: flex;
   flex-direction: column;
+  touch-action: none;
   animation: lb-in 0.15s ease-out;
 }
 @keyframes lb-in {

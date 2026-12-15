@@ -56,6 +56,7 @@ export function imageUrl(href: string, c: ImageCtx | null = ctx): string | null 
   if (m) return `${c.api}/image?off=${c.off}&n=${m[1]}`;
   if (/^data:image\/(png|jpe?g|gif|webp)[;,]/i.test(href)) return href;
   if (/^(\/_tw\/|\/p\/)/.test(href)) return href;
+  if (/^file:\/\//i.test(href)) href = href.replace(/^file:\/\//i, '');
   if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#')) return null;
   let path = href.replace(/^<|>$/g, '');
   try {

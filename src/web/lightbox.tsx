@@ -12,11 +12,24 @@ interface View {
 }
 const FIT: View = { s: 1, x: 0, y: 0 };
 const MAX = 8;
-const clamp = (s: number) => Math.min(MAX, Math.max(1, s));
+const clampScale = (s: number) => Math.min(MAX, Math.max(1, s));
 /** how long a page turn / snap back takes */
 const TURN_MS = 280;
 /** dark space between neighbouring images while they slide */
 const GAP = 24;
+
+type GestureKind = 'pan' | 'x' | 'y' | 'pinch' | 'none';
+interface Gesture {
+  start: View;
+  x: number;
+  y: number;
+  dist?: number;
+  mx?: number;
+  my?: number;
+  kind?: GestureKind;
+  maxMove: number;
+  track: { t: number; x: number; y: number }[];
+}
 
 /**
  * Images in the chat and the files tab open here, over the page: zoom (wheel, pinch, double tap),
@@ -34,14 +47,51 @@ export function Lightbox() {
   /** the strip of images: dx while swiping / turning, dy while dragging down to close */
   const [slide, setSlide] = useState({ dx: 0, dy: 0, ease: false });
   const [closing, setClosing] = useState(false);
-  const stage = useRef<HTMLDivElement>(null);
-  const viewRef = useRef(view);
-  viewRef.current = view;
-  const turning = useRef(false);
+  const [dragging, setDragging] = useState(false);
   /** the turn under way (-1 / 1), so the counter shows where it's going at once */
   const [toward, setToward] = useState(0);
 
+  const rootRef = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const picsRef = useRef(pics);
+  picsRef.current = pics;
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const slideRef = useRef(slide);
+  slideRef.current = slide;
+  const closingRef = useRef(closing);
+  closingRef.current = closing;
+  const turning = useRef(false);
+  const turnTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const ptrs = useRef(new Map<number, { x: number; y: number }>());
+  const gesture = useRef<Gesture | null>(null);
+  const lastTap = useRef<{ t: number; x: number; y: number } | null>(null);
+
+  const clearTimers = () => {
+    if (turnTimer.current) {
+      clearTimeout(turnTimer.current);
+      turnTimer.current = null;
+    }
+    if (closeTimer.current) {
+      clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  };
+
+  const resetInteraction = () => {
+    clearTimers();
+    turning.current = false;
+    ptrs.current.clear();
+    gesture.current = null;
+    lastTap.current = null;
+    setDragging(false);
+    setToward(0);
+  };
+
   const close = () => {
+    resetInteraction();
     if (history.state?.twLightbox) history.back();
     else setPics(null);
   };
@@ -55,13 +105,18 @@ export function Lightbox() {
       const root = a.closest('.chat, .fv-body') ?? document;
       // the images one can see: not those in a folded tool group (they are on the page, hidden)
       const links = [...root.querySelectorAll<HTMLAnchorElement>('a.md-img')].filter((l) => l === a || (!l.closest('details:not([open])') && l.getClientRects().length > 0));
+      resetInteraction();
       setPics(links.map((l) => ({ url: l.getAttribute('href')!, alt: l.querySelector('img')?.alt ?? '' })));
       setAt(Math.max(0, links.indexOf(a)));
+      setView(FIT);
       setSlide({ dx: 0, dy: 0, ease: false });
       setClosing(false);
       history.pushState({ ...history.state, twLightbox: true }, '');
     };
-    const onPop = () => setPics(null);
+    const onPop = () => {
+      resetInteraction();
+      setPics(null);
+    };
     document.addEventListener('click', onClick, true);
     addEventListener('popstate', onPop);
     return () => {
@@ -91,16 +146,39 @@ export function Lightbox() {
   const srcOf = (p: Pic) => (full.has(p.url) ? p.url : shown(p.url));
 
   const width = () => stage.current?.clientWidth || innerWidth;
+
+  /** Keep a zoomed image within the stage bounds so panning never flings it off-screen. */
+  const clampView = (v: View): View => {
+    const s = clampScale(v.s);
+    if (s <= 1.001) return FIT;
+    const st = stage.current;
+    const img = st?.querySelector<HTMLImageElement>('.lb-slide.cur img');
+    const sw = st?.clientWidth || innerWidth;
+    const sh = st?.clientHeight || innerHeight;
+    const iw = img?.offsetWidth || sw;
+    const ih = img?.offsetHeight || sh;
+    const maxX = Math.max(0, (iw * s - sw) / 2);
+    const maxY = Math.max(0, (ih * s - sh) / 2);
+    return {
+      s,
+      x: Math.max(-maxX, Math.min(maxX, v.x)),
+      y: Math.max(-maxY, Math.min(maxY, v.y)),
+    };
+  };
+
   /** turn to the next (1) / previous (-1) image: the strip slides over, then the index moves on */
   const turn = (d: number) => {
-    if (!pics || pics.length < 2 || turning.current) return;
+    const list = picsRef.current;
+    if (!list || list.length < 2 || turning.current) return;
     turning.current = true;
+    lastTap.current = null;
     setToward(d);
     setView(FIT);
     setSlide({ dx: -d * (width() + GAP), dy: 0, ease: true });
-    setTimeout(() => {
+    turnTimer.current = setTimeout(() => {
+      turnTimer.current = null;
       // the neighbour is now in the middle: swap it in without anything moving
-      setAt((i) => (i + d + pics.length) % pics.length);
+      setAt((i) => (i + d + list.length) % list.length);
       setSlide({ dx: 0, dy: 0, ease: false });
       setToward(0);
       turning.current = false;
@@ -118,167 +196,258 @@ export function Lightbox() {
       e.preventDefault();
       e.stopPropagation();
     };
+    const onBlur = () => cancel();
     addEventListener('keydown', onKey, true);
+    addEventListener('blur', onBlur);
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       removeEventListener('keydown', onKey, true);
+      removeEventListener('blur', onBlur);
       document.body.style.overflow = overflow;
     };
   }, [pics]);
 
   // zoom to s keeping the point (cx, cy) (relative to the stage's center) where it is
   const zoomAt = (v: View, s: number, cx: number, cy: number): View => {
-    s = clamp(s);
-    if (s === 1) return FIT;
+    s = clampScale(s);
+    if (s <= 1.001) return FIT;
     const r = s / v.s;
-    return { s, x: cx - (cx - v.x) * r, y: cy - (cy - v.y) * r };
+    return clampView({ s, x: cx - (cx - v.x) * r, y: cy - (cy - v.y) * r });
   };
-  const center = (e: { clientX: number; clientY: number }) => {
+  const center = (pt: { clientX: number; clientY: number }) => {
     const b = stage.current!.getBoundingClientRect();
-    return [e.clientX - b.left - b.width / 2, e.clientY - b.top - b.height / 2] as const;
+    return [pt.clientX - b.left - b.width / 2, pt.clientY - b.top - b.height / 2] as const;
   };
 
-  // pointers: pan (zoomed), swipe sideways / drag down (not), pinch with two, double tap to zoom
-  const ptrs = useRef(new Map<number, { x: number; y: number }>());
-  type Gesture = {
-    start: View;
-    x: number;
-    y: number;
-    dist?: number;
-    mx?: number;
-    my?: number;
-    /** decided on the first real move: 'pan' (zoomed), 'x' (swipe), 'y' (drag down) */
-    kind?: 'pan' | 'x' | 'y' | 'pinch';
-    /** recent positions, for the speed at release */
-    track: { t: number; x: number; y: number }[];
-  };
-  const gesture = useRef<Gesture | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const lastTap = useRef(0);
-
-  // drop a drag without acting on it: the right button's menu (copy image…) takes the mouse up
-  // away, so the image would otherwise keep following the pointer
+  // drop a drag without acting on it (e.g. context menu, window blur, lost capture)
   const cancel = () => {
     if (!gesture.current && !ptrs.current.size) return;
     ptrs.current.clear();
     gesture.current = null;
     setDragging(false);
-    if (slide.dx || slide.dy) snapBack();
+    if (slideRef.current.dx || slideRef.current.dy) snapBack();
+    if (viewRef.current.s < 1.05) setView(FIT);
   };
-  const onDown = (e: PointerEvent) => {
-    if (turning.current) return;
-    // only the left button drags; right / middle are for the browser's own menus
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    (e.currentTarget as Element).setPointerCapture(e.pointerId);
-    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const p = [...ptrs.current.values()];
-    if (p.length === 2) {
-      const [cx, cy] = center({ clientX: (p[0].x + p[1].x) / 2, clientY: (p[0].y + p[1].y) / 2 });
-      gesture.current = { start: viewRef.current, x: 0, y: 0, dist: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y), mx: cx, my: cy, kind: 'pinch', track: [] };
-      if (slide.dx || slide.dy) snapBack();
-    } else if (p.length === 1) {
-      gesture.current = { start: viewRef.current, x: e.clientX, y: e.clientY, track: [{ t: e.timeStamp, x: e.clientX, y: e.clientY }] };
-    }
-    setDragging(true);
-  };
-  const onMove = (e: PointerEvent) => {
-    if (!ptrs.current.has(e.pointerId)) return;
-    // the button was let go where we didn't hear it (a menu, another window)
-    if (e.pointerType === 'mouse' && !(e.buttons & 1)) return cancel();
-    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const g = gesture.current;
-    if (!g) return;
-    const p = [...ptrs.current.values()];
-    if (g.kind === 'pinch') {
-      if (p.length < 2 || !g.dist) return;
-      const d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
-      setView(zoomAt(g.start, (g.start.s * d) / g.dist, g.mx!, g.my!));
-      return;
-    }
-    const dx = e.clientX - g.x;
-    const dy = e.clientY - g.y;
-    g.track.push({ t: e.timeStamp, x: e.clientX, y: e.clientY });
-    if (g.track.length > 6) g.track.shift();
-    if (!g.kind) {
-      if (Math.hypot(dx, dy) < 8) return;
-      // the direction is fixed once the finger really moves: no diagonal drifting
-      g.kind = g.start.s > 1 ? 'pan' : Math.abs(dx) >= Math.abs(dy) ? 'x' : dy > 0 ? 'y' : 'pan';
-    }
-    if (g.kind === 'pan') {
-      if (g.start.s > 1) setView({ ...g.start, x: g.start.x + dx, y: g.start.y + dy });
-    } else if (g.kind === 'x') {
-      // past the first / last one (or a single image) it gives, but reluctantly
-      const edge = !pics || pics.length < 2;
-      setSlide({ dx: edge ? dx * 0.25 : dx, dy: 0, ease: false });
-    } else if (g.kind === 'y') {
-      setSlide({ dx: 0, dy: Math.max(0, dy), ease: false });
-    }
-  };
-  const onUp = (e: PointerEvent) => {
-    if (!ptrs.current.delete(e.pointerId)) return;
-    const g = gesture.current;
-    if (ptrs.current.size > 0) {
-      // one finger of a pinch lifted: carry on panning with the other
-      const [rest] = ptrs.current.values();
-      gesture.current = { start: viewRef.current, x: rest.x, y: rest.y, kind: viewRef.current.s > 1 ? 'pan' : 'pinch', track: [] };
-      return;
-    }
-    gesture.current = null;
-    setDragging(false);
-    if (!g) return;
-    // speed over the last moments (px/ms)
+
+  /** Finish a single-finger / mouse drag or tap at (endX, endY). */
+  const finishDrag = (g: Gesture, endX: number, endY: number, target: Element | null) => {
     const a = g.track[0];
     const b = g.track[g.track.length - 1];
     const dt = Math.max(1, (b?.t ?? 0) - (a?.t ?? 0));
     const vx = a && b ? (b.x - a.x) / dt : 0;
     const vy = a && b ? (b.y - a.y) / dt : 0;
     if (g.kind === 'x') {
-      const dx = e.clientX - g.x;
-      const far = Math.abs(dx) > width() * 0.22 || Math.abs(vx) > 0.45;
-      // a flick counts in the direction it went, even if short
-      const d = far ? (Math.abs(vx) > 0.45 ? -Math.sign(vx) : -Math.sign(dx)) : 0;
-      if (d && pics && pics.length > 1) turn(d);
+      const dx = endX - g.x;
+      const far = Math.abs(dx) > width() * 0.18 || Math.abs(vx) > 0.35;
+      const d = far ? (Math.abs(vx) > 0.35 ? -Math.sign(vx) : -Math.sign(dx)) : 0;
+      if (d && picsRef.current && picsRef.current.length > 1) turn(d);
       else snapBack();
       return;
     }
     if (g.kind === 'y') {
-      const dy = e.clientY - g.y;
-      if (dy > 140 || vy > 0.6) {
+      const dy = endY - g.y;
+      if (dy > 120 || vy > 0.55) {
         setClosing(true);
         setSlide({ dx: 0, dy: dy + 200, ease: true });
-        setTimeout(close, 180);
+        closeTimer.current = setTimeout(() => {
+          closeTimer.current = null;
+          close();
+        }, 180);
       } else snapBack();
       return;
     }
-    if (g.kind) return;
-    // a tap
-    const now = Date.now();
-    if (now - lastTap.current < 300) {
-      // double tap: zoom in there, or back to fit
-      lastTap.current = 0;
-      const [cx, cy] = center(e);
-      setView((v) => (v.s > 1 ? FIT : zoomAt(v, 2.5, cx, cy)));
+    if (g.kind === 'pan') {
+      setView(clampView(viewRef.current));
       return;
     }
-    lastTap.current = now;
+    if (g.kind === 'pinch') {
+      setView(viewRef.current.s < 1.05 ? FIT : clampView(viewRef.current));
+      return;
+    }
+    if (g.kind || g.maxMove >= 8) return;
+    // a tap / click
+    const now = Date.now();
+    const prev = lastTap.current;
+    if (prev && now - prev.t < 280 && Math.hypot(endX - prev.x, endY - prev.y) < 36) {
+      lastTap.current = null;
+      const [cx, cy] = center({ clientX: endX, clientY: endY });
+      setView((v) => (v.s > 1.05 ? FIT : zoomAt(v, 2.5, cx, cy)));
+      return;
+    }
+    const tap = { t: now, x: endX, y: endY };
+    lastTap.current = tap;
     // a tap beside the image closes (after the double-tap window, so a double tap doesn't)
-    if (!(e.target as Element).closest('img') && viewRef.current.s === 1) {
-      const t = now;
-      setTimeout(() => lastTap.current === t && close(), 300);
+    if (!target?.closest?.('img') && viewRef.current.s <= 1.01) {
+      setTimeout(() => lastTap.current === tap && close(), 280);
     }
   };
-  const onWheel = (e: WheelEvent) => {
-    e.preventDefault();
-    const [cx, cy] = center(e);
-    setView((v) => zoomAt(v, v.s * Math.exp(-e.deltaY * 0.0025), cx, cy));
+
+  /** Apply single-pointer/finger move delta for pan / swipe / drag-down. */
+  const stepDrag = (g: Gesture, x: number, y: number, timeStamp: number) => {
+    const dx = x - g.x;
+    const dy = y - g.y;
+    g.maxMove = Math.max(g.maxMove, Math.hypot(dx, dy));
+    g.track.push({ t: timeStamp, x, y });
+    if (g.track.length > 6) g.track.shift();
+    if (!g.kind) {
+      if (Math.hypot(dx, dy) < 8) return;
+      lastTap.current = null;
+      // lock direction once movement is clear: slightly favour horizontal swipe when not zoomed
+      if (g.start.s > 1.02) g.kind = 'pan';
+      else if (Math.abs(dx) >= Math.abs(dy) * 0.85) g.kind = 'x';
+      else if (dy > 0) g.kind = 'y';
+      else g.kind = 'none';
+    }
+    if (g.kind === 'pan') {
+      if (g.start.s > 1.02) setView(clampView({ ...g.start, x: g.start.x + dx, y: g.start.y + dy }));
+    } else if (g.kind === 'x') {
+      const edge = !picsRef.current || picsRef.current.length < 2;
+      setSlide({ dx: edge ? dx * 0.25 : dx, dy: 0, ease: false });
+    } else if (g.kind === 'y') {
+      setSlide({ dx: 0, dy: Math.max(0, dy), ease: false });
+    }
   };
+
+  // Touch events (phones / tablets): use OS e.touches directly so a dropped pointerup on iOS
+  // can NEVER leave a ghost finger that turns a one-finger swipe into a wild pinch-zoom.
   useEffect(() => {
     const el = stage.current;
-    if (!el) return;
+    const root = rootRef.current;
+    if (!el || !root) return;
+
+    const startPinch = (t0: Touch, t1: Touch) => {
+      lastTap.current = null;
+      const [mx, my] = center({ clientX: (t0.clientX + t1.clientX) / 2, clientY: (t0.clientY + t1.clientY) / 2 });
+      const dist = Math.max(16, Math.hypot(t0.clientX - t1.clientX, t0.clientY - t1.clientY));
+      gesture.current = { start: viewRef.current, x: mx, y: my, dist, mx, my, kind: 'pinch', maxMove: 99, track: [] };
+      if (slideRef.current.dx || slideRef.current.dy) snapBack();
+      setDragging(true);
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (turning.current || closingRef.current) return;
+      const ts = e.touches;
+      if (ts.length === 2) {
+        e.preventDefault();
+        startPinch(ts[0], ts[1]);
+      } else if (ts.length === 1) {
+        const t = ts[0];
+        gesture.current = { start: viewRef.current, x: t.clientX, y: t.clientY, maxMove: 0, track: [{ t: e.timeStamp, x: t.clientX, y: t.clientY }] };
+        setDragging(true);
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      const g = gesture.current;
+      if (!g) return;
+      e.preventDefault();
+      const ts = e.touches;
+      if (ts.length >= 2) {
+        if (g.kind !== 'pinch') {
+          startPinch(ts[0], ts[1]);
+          return;
+        }
+        const d = Math.hypot(ts[0].clientX - ts[1].clientX, ts[0].clientY - ts[1].clientY);
+        const [cx, cy] = center({ clientX: (ts[0].clientX + ts[1].clientX) / 2, clientY: (ts[0].clientY + ts[1].clientY) / 2 });
+        const s = clampScale((g.start.s * d) / g.dist!);
+        if (s <= 1.001) {
+          setView(FIT);
+        } else {
+          const r = s / g.start.s;
+          setView(clampView({ s, x: cx - (g.mx! - g.start.x) * r, y: cy - (g.my! - g.start.y) * r }));
+        }
+        return;
+      }
+      if (ts.length === 1) {
+        if (g.kind === 'pinch') return;
+        stepDrag(g, ts[0].clientX, ts[0].clientY, e.timeStamp);
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      const ts = e.touches;
+      if (e.type === 'touchcancel') {
+        cancel();
+        return;
+      }
+      if (ts.length === 1) {
+        // One finger of a 2-finger pinch lifted: keep panning only if zoomed, else lock until release
+        const rest = ts[0];
+        if (viewRef.current.s > 1.05) {
+          gesture.current = { start: clampView(viewRef.current), x: rest.clientX, y: rest.clientY, kind: 'pan', maxMove: 99, track: [] };
+        } else {
+          setView(FIT);
+          gesture.current = { start: FIT, x: rest.clientX, y: rest.clientY, kind: 'none', maxMove: 99, track: [] };
+        }
+        return;
+      }
+      if (ts.length > 1) return;
+      const g = gesture.current;
+      gesture.current = null;
+      setDragging(false);
+      if (!g) return;
+      const t = e.changedTouches[0];
+      const endX = t?.clientX ?? g.track[g.track.length - 1]?.x ?? g.x;
+      const endY = t?.clientY ?? g.track[g.track.length - 1]?.y ?? g.y;
+      finishDrag(g, endX, endY, e.target as Element | null);
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const [cx, cy] = center(e);
+      setView((v) => zoomAt(v, v.s * Math.exp(-e.deltaY * 0.0025), cx, cy));
+    };
+    // Block Safari's proprietary gesturestart/gesturechange so native page zoom never fights Lightbox
+    const blockGesture = (e: Event) => e.preventDefault();
+
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    root.addEventListener('gesturestart', blockGesture, { passive: false });
+    root.addEventListener('gesturechange', blockGesture, { passive: false });
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+      el.removeEventListener('wheel', onWheel);
+      root.removeEventListener('gesturestart', blockGesture);
+      root.removeEventListener('gesturechange', blockGesture);
+    };
   }, [!!pics]);
+
+  // Mouse / pen events (touch is handled exclusively above)
+  const onDown = (e: PointerEvent) => {
+    if (e.pointerType === 'touch' || turning.current || closingRef.current) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    try {
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    gesture.current = { start: viewRef.current, x: e.clientX, y: e.clientY, maxMove: 0, track: [{ t: e.timeStamp, x: e.clientX, y: e.clientY }] };
+    setDragging(true);
+  };
+  const onMove = (e: PointerEvent) => {
+    if (e.pointerType === 'touch' || !ptrs.current.has(e.pointerId)) return;
+    if (e.pointerType === 'mouse' && !(e.buttons & 1)) return cancel();
+    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const g = gesture.current;
+    if (!g) return;
+    stepDrag(g, e.clientX, e.clientY, e.timeStamp);
+  };
+  const onUp = (e: PointerEvent) => {
+    if (e.pointerType === 'touch' || !ptrs.current.delete(e.pointerId)) return;
+    const g = gesture.current;
+    gesture.current = null;
+    setDragging(false);
+    if (!g) return;
+    finishDrag(g, e.clientX, e.clientY, e.target as Element | null);
+  };
 
   if (!pics || !pic) return null;
   const n = pics.length;
@@ -290,8 +459,8 @@ export function Lightbox() {
   const name = pic.alt || decodeURIComponent(pic.url.split(/[/=]/).pop() || '图片');
   const ease = `${TURN_MS}ms cubic-bezier(0.22, 0.8, 0.24, 1)`;
   return (
-    <div class="lb" role="dialog" aria-label="图片" style={{ background: `rgb(14 14 14 / ${fade})`, transition: slide.ease ? `background ${ease}` : 'none' }}>
-      <div class="lb-bar" style={{ opacity: closing ? 0 : Math.max(0, 1 - slide.dy / 120), transition: slide.ease ? 'opacity 0.2s' : 'none' }} onPointerDown={(e) => e.stopPropagation()}>
+    <div ref={rootRef} class="lb" role="dialog" aria-label="图片" style={{ background: `rgb(14 14 14 / ${fade})`, transition: slide.ease ? `background ${ease}` : 'none' }}>
+      <div class="lb-bar" style={{ opacity: closing ? 0 : Math.max(0, 1 - slide.dy / 120), transition: slide.ease ? 'opacity 0.2s' : 'none' }} onPointerDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
         <span class="lb-name" title={name}>
           {n > 1 && (
             <b>
@@ -316,7 +485,16 @@ export function Lightbox() {
           ✕
         </button>
       </div>
-      <div class="lb-stage" ref={stage} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onContextMenu={cancel}>
+      <div
+        class="lb-stage"
+        ref={stage}
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={onUp}
+        onLostPointerCapture={cancel}
+        onContextMenu={cancel}
+      >
         <div
           class="lb-strip"
           style={{
@@ -326,7 +504,7 @@ export function Lightbox() {
         >
           {slides.map(({ k, i }) => (
             // keyed by image: after a turn the neighbour's element just becomes the middle one
-            <div key={i} class="lb-slide" style={{ left: `calc(${k} * (100% + ${GAP}px))` }}>
+            <div key={i} class={`lb-slide${k === 0 ? ' cur' : ''}`} style={{ left: `calc(${k} * (100% + ${GAP}px))` }}>
               <img
                 src={srcOf(pics[i])}
                 alt={pics[i].alt}
