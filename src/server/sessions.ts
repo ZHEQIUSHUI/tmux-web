@@ -330,15 +330,21 @@ export class LiveSession extends EventEmitter {
   }
 
   /**
-   * Restart only the claude / agy process in the pane (e.g. after an update), keeping the tmux
-   * session and the conversation: stop it, then resume with the same options in the shell behind it.
+   * Restart only the claude / agy process in the pane (e.g. after an update or changing launch args),
+   * keeping the tmux session and the conversation: stop it, then resume in the shell behind it.
    */
-  async restartAgent(force = false): Promise<void> {
+  async restartAgent(force = false, newArgs?: string): Promise<void> {
     if (this.row.agent !== 'claude' && this.row.agent !== 'agy') throw new Error('只有 Claude 和 AGY 会话支持');
     // restarting ends Claude's background shells and monitors: only when asked to explicitly
     if (this.background && !force) throw Object.assign(new Error(`会话有后台任务在运行（${this.background}），重启会结束它们`), { code: 'BACKGROUND' });
     const host = this.host;
     if (!host || !this.stream) throw new Error('会话未连接');
+    if (newArgs !== undefined) {
+      const cleaned = newArgs.replace(/[\r\n]/g, ' ').trim().slice(0, 500);
+      db.prepare('update sessions set args = ? where id = ?').run(cleaned, this.row.id);
+      this.row.args = cleaned;
+      hub.emit('list');
+    }
     const t = this.target;
     if (this.row.agent === 'agy') {
       const out = await host.shText(
@@ -359,17 +365,21 @@ export class LiveSession extends EventEmitter {
       const [sidLine, , ...argv] = out.split('\n').filter((l, i) => i === 0 || l !== '');
       const sid = sidLine.replace(/^SID\s*/, '').trim() || this.row.agent_session_id;
       const keep: string[] = [];
-      for (let i = 0; i < argv.length; i++) {
-        const a = argv[i];
-        if (a === '--conversation' || a === '-r' || a === '--resume' || a === '-i' || a === '--prompt-interactive') {
-          if (argv[i + 1] && !argv[i + 1].startsWith('-')) i++;
-          continue;
+      if (newArgs === undefined) {
+        for (let i = 0; i < argv.length; i++) {
+          const a = argv[i];
+          if (a === '--conversation' || a === '-r' || a === '--resume' || a === '-i' || a === '--prompt-interactive') {
+            if (argv[i + 1] && !argv[i + 1].startsWith('-')) i++;
+            continue;
+          }
+          if (a === '--continue' || a === '-c' || a.startsWith('--conversation=') || a.startsWith('--resume=')) continue;
+          keep.push(a);
         }
-        if (a === '--continue' || a === '-c' || a.startsWith('--conversation=') || a.startsWith('--resume=')) continue;
-        keep.push(a);
       }
       const pick = sid && /^[0-9a-f-]{36}$/.test(sid) ? ['--conversation', sid] : [];
-      const cmd = ['agy', ...pick, ...keep].map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : shq(a))).join(' ');
+      const baseCmd = ['agy', ...pick, ...keep].map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : shq(a))).join(' ');
+      const extra = newArgs !== undefined ? this.row.args.trim() : '';
+      const cmd = extra ? `${baseCmd} ${extra}` : baseCmd;
       if (sid && sid !== this.row.agent_session_id) {
         q.setTranscript.run(sid, null, this.row.id);
         this.row.agent_session_id = sid;
@@ -406,19 +416,23 @@ export class LiveSession extends EventEmitter {
     const sid = sidLine.replace(/^SID\s*/, '').trim() || this.row.agent_session_id;
     // keep the user's options, drop the ones that pick a conversation
     const keep: string[] = [];
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i];
-      if (a === '--resume' || a === '-r' || a === '--session-id') {
-        if (argv[i + 1] && !argv[i + 1].startsWith('-')) i++;
-        continue;
+    if (newArgs === undefined) {
+      for (let i = 0; i < argv.length; i++) {
+        const a = argv[i];
+        if (a === '--resume' || a === '-r' || a === '--session-id') {
+          if (argv[i + 1] && !argv[i + 1].startsWith('-')) i++;
+          continue;
+        }
+        if (a === '--continue' || a === '-c' || a === '--fork-session' || a.startsWith('--resume=') || a.startsWith('--session-id=')) continue;
+        keep.push(a);
       }
-      if (a === '--continue' || a === '-c' || a === '--fork-session' || a.startsWith('--resume=') || a.startsWith('--session-id=')) continue;
-      keep.push(a);
     }
     // a conversation without any message yet has no log, and --resume would fail on it
     const hasLog = sid ? !!(await claudeTranscript(host, sid).catch(() => null)) : false;
     const pick = sid ? (hasLog ? ['--resume', sid] : ['--session-id', sid]) : [];
-    const cmd = ['claude', ...pick, ...keep].map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : shq(a))).join(' ');
+    const baseCmd = ['claude', ...pick, ...keep].map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : shq(a))).join(' ');
+    const extra = newArgs !== undefined ? this.row.args.trim() : '';
+    const cmd = extra ? `${baseCmd} ${extra}` : baseCmd;
     if (sid && sid !== this.row.agent_session_id) {
       q.setTranscript.run(sid, null, this.row.id);
       this.row.agent_session_id = sid;
@@ -673,6 +687,7 @@ export function sessionView(user: UserRow) {
       groupId: row.group_id,
       share: row.share,
       adopted: !!row.adopted,
+      args: row.args,
       note: row.note,
       folderId: folderOf.get(row.id) ?? null,
       // out of 最近 until its activity moves past this
@@ -892,9 +907,15 @@ export async function createSession(
   return row;
 }
 
-export async function restartSession(id: number) {
+export async function restartSession(id: number, newArgs?: string) {
   const s = live.get(id);
   if (!s) return;
+  // Sync the active conversation ID before killing tmux so AGY/Codex/Claude always resume the same conversation.
+  await s.syncAgentSession().catch(() => {});
+  if (newArgs !== undefined) {
+    const cleaned = newArgs.replace(/[\r\n]/g, ' ').trim().slice(0, 500);
+    db.prepare('update sessions set args = ? where id = ?').run(cleaned, id);
+  }
   s.stop();
   if (s.host) await backend.kill(s.target).catch(() => {});
   s.row = q.sessionById.get(id)!;
@@ -916,13 +937,14 @@ export async function deleteSession(id: number) {
   hub.emit('list');
 }
 
-export function updateSession(id: number, patch: { name?: string; groupId?: number | null; share?: Share }) {
+export function updateSession(id: number, patch: { name?: string; groupId?: number | null; share?: Share; args?: string }) {
   const row = q.sessionById.get(id);
   if (!row) return;
   const name = patch.name ?? row.name;
   const groupId = patch.groupId === undefined ? row.group_id : patch.groupId;
   const share = patch.share ?? row.share;
-  db.prepare('update sessions set name = ?, group_id = ?, share = ? where id = ?').run(name, groupId, share, id);
+  const args = patch.args === undefined ? row.args : patch.args;
+  db.prepare('update sessions set name = ?, group_id = ?, share = ?, args = ? where id = ?').run(name, groupId, share, args, id);
   const s = live.get(id);
   if (s) s.row = q.sessionById.get(id)!;
   hub.emit('list');

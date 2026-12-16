@@ -714,16 +714,17 @@ export interface Choices {
 }
 
 /** Restart only the claude / agy process; asks first if it is in the middle of something. */
-export async function restartAgent(session: SessionInfo, status: Status): Promise<boolean> {
+export async function restartAgent(session: SessionInfo, status: Status, args?: string): Promise<boolean> {
   const busy = status === 'busy' || status === 'waiting';
   if (busy && !confirm(`${AGENT_LABEL[session.agent]} 正在执行任务，重启会中断它。确定重启？`)) return false;
+  const body = args === undefined ? {} : { args };
   try {
-    await api('POST', `/_tw/api/sessions/${session.id}/restart-agent`, {});
+    await api('POST', `/_tw/api/sessions/${session.id}/restart-agent`, body);
   } catch (e: any) {
     // background shells / monitors would end with it: ask, then insist
     if (e.status !== 409) throw e;
     if (!confirm(`${e.message}。\n\n确定仍要重启？`)) return false;
-    await api('POST', `/_tw/api/sessions/${session.id}/restart-agent`, { force: true });
+    await api('POST', `/_tw/api/sessions/${session.id}/restart-agent`, { ...body, force: true });
   }
   return true;
 }

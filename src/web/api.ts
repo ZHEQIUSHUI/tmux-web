@@ -25,6 +25,8 @@ export interface SessionInfo {
   groupId: number | null;
   share: 'none' | 'view' | 'control';
   adopted: boolean;
+  /** launch options passed to claude / codex / agy */
+  args?: string;
   note: string;
   /** your folder for it (folders are personal) */
   folderId: number | null;

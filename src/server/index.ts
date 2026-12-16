@@ -194,10 +194,13 @@ route('PATCH', '/_tw/api/sessions/:id', async (req, res, [id]) => {
   const user = requireUser(req);
   const { row } = sessionFor(user, id, 'control');
   const b = await readJson(req);
-  // anyone who can operate a session may annotate it
+  // anyone who can operate a session may annotate it or adjust its launch options
   if (typeof b.note === 'string') {
     q.setNote.run(b.note.trim().slice(0, 500), row.id);
     hub.emit('list');
+  }
+  if (typeof b.args === 'string') {
+    updateSession(row.id, { args: b.args.replace(/[\r\n]/g, ' ').trim().slice(0, 500) });
   }
   const changesMore = b.name !== undefined || b.groupId !== undefined || b.share !== undefined;
   if (!changesMore) return sendJson(req, res, 200, { ok: true });
@@ -284,12 +287,13 @@ route('DELETE', '/_tw/api/sessions/:id', async (req, res, [id]) => {
   sendJson(req, res, 200, { ok: true });
 });
 
-/** Restart just the claude process (keeps the tmux session and the conversation). */
+/** Restart just the claude/agy process (keeps the tmux session and the conversation). */
 route('POST', '/_tw/api/sessions/:id/restart-agent', async (req, res, [id]) => {
   const { live } = sessionFor(requireUser(req), id, 'control');
-  const { force } = await readJson(req);
+  const b = await readJson(req).catch(() => ({}));
+  const args = typeof b.args === 'string' ? b.args.replace(/[\r\n]/g, ' ').trim().slice(0, 500) : undefined;
   try {
-    await live.restartAgent(!!force);
+    await live.restartAgent(!!b.force, args);
   } catch (e: any) {
     // 409: background tasks are running; repeat with {"force": true} to restart anyway
     throw new HttpError(e.code === 'BACKGROUND' ? 409 : 400, e.message);
@@ -299,7 +303,9 @@ route('POST', '/_tw/api/sessions/:id/restart-agent', async (req, res, [id]) => {
 
 route('POST', '/_tw/api/sessions/:id/restart', async (req, res, [id]) => {
   const { row } = sessionFor(requireUser(req), id, 'control');
-  await restartSession(row.id);
+  const b = await readJson(req).catch(() => ({}));
+  const args = typeof b.args === 'string' ? b.args.replace(/[\r\n]/g, ' ').trim().slice(0, 500) : undefined;
+  await restartSession(row.id, args);
   sendJson(req, res, 200, { ok: true });
 });
 

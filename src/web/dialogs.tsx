@@ -371,6 +371,10 @@ export function NewSession({ me, at, onClose, onCreated }: { me: Me; at?: { host
 
 export function SessionSettings({ me, session, folders, onClose }: { me: Me; session: SessionInfo; folders: Folder[]; onClose: () => void }) {
   const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const initialArgs = (session.args ?? '').trim();
+  const [args, setArgs] = useState(initialArgs);
+  const argsChanged = args.trim() !== initialArgs;
   const groups = useGroups(me);
   const owner = session.canManage ?? (session.owner === me.username || (me.role === 'admin' && me.seeAllSessions));
   const save = async (e: Event) => {
@@ -378,7 +382,10 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
     const f = Object.fromEntries(new FormData(e.target as HTMLFormElement)) as Record<string, string>;
     try {
       const patch: Record<string, unknown> = {};
-      if (session.access === 'control') patch.note = f.note ?? '';
+      if (session.access === 'control') {
+        patch.note = f.note ?? '';
+        if (session.agent !== 'bash') patch.args = args.trim();
+      }
       if (owner) Object.assign(patch, { name: f.name, groupId: f.groupId ? Number(f.groupId) : null, share: f.groupId ? f.share : 'none' });
       if (Object.keys(patch).length) await api('PATCH', `/_tw/api/sessions/${session.id}`, patch);
       const folderId = f.folderId ? Number(f.folderId) : null;
@@ -388,27 +395,38 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
       setErr(e.message);
     }
   };
-  const restartClaude = async () => {
-    try {
-      if (await restartAgent(session, session.status)) onClose();
-    } catch (e: any) {
-      setErr(e.message);
-    }
-  };
   const restart = async () => {
+    const cleanArgs = session.agent !== 'bash' ? args.trim() : undefined;
+    const canInPlace = session.adopted && (session.agent === 'claude' || session.agent === 'agy') && session.status !== 'dead' && session.status !== 'offline';
+    if (canInPlace) {
+      setBusy(true);
+      setErr('');
+      try {
+        if (await restartAgent(session, session.status, cleanArgs)) onClose();
+      } catch (e: any) {
+        setErr(e.message);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (
       !confirm(
         session.adopted
-          ? `重启会话「${session.name}」？这会关闭你原来的 tmux 会话「${session.tmux}」，并由 tmux-web 重新创建，对话会接着继续。继续？`
-          : `重启会话「${session.name}」？正在运行的任务会被中断，对话会自动恢复。`,
+          ? `重启会话「${session.name}」？这会关闭原 tmux 会话「${session.tmux}」并按当前启动参数重新创建，对话会自动继续。`
+          : `重启会话「${session.name}」？将按当前启动参数重启（正在运行的任务会中断），对话会自动恢复。`,
       )
     )
       return;
+    setBusy(true);
+    setErr('');
     try {
-      await api('POST', `/_tw/api/sessions/${session.id}/restart`);
+      await api('POST', `/_tw/api/sessions/${session.id}/restart`, cleanArgs === undefined ? {} : { args: cleanArgs });
       onClose();
     } catch (e: any) {
       setErr(e.message);
+    } finally {
+      setBusy(false);
     }
   };
   const remove = async () => {
@@ -429,7 +447,7 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
         </p>
         {session.adopted && (
           <p class="small">
-            接管自你的 tmux 会话 <code>{session.tmux}</code>。删除只是停止接管；重启会关闭原会话，由 tmux-web 重新创建并接着原来的对话。
+            接管自你的 tmux 会话 <code>{session.tmux}</code>。删除只是停止接管；重启会保留原 tmux 窗口并按下面的启动参数接着继续对话。
           </p>
         )}
         {owner && (
@@ -444,6 +462,22 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
             <textarea name="note" rows={2} maxLength={500} defaultValue={session.note} placeholder="显示在会话名下面，比如在做什么、注意事项" />
           </label>
         )}
+        {session.access === 'control' && session.agent !== 'bash' && (
+          <>
+            <label>
+              启动参数（重启后生效）
+              <input
+                name="args"
+                value={args}
+                onInput={(e) => setArgs((e.target as HTMLInputElement).value)}
+                placeholder="点下面的常用项，或自己填写"
+                autocapitalize="off"
+                spellcheck={false}
+              />
+            </label>
+            {ARG_PRESETS[session.agent] && <ArgPresets presets={ARG_PRESETS[session.agent]!} args={args} onChange={setArgs} />}
+          </>
+        )}
         <label>
           文件夹
           <select name="folderId" defaultValue={session.folderId ? String(session.folderId) : ''}>
@@ -457,25 +491,28 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
           {!folders.length && <small>还没有文件夹，可以在会话列表上方新建</small>}
         </label>
         {owner && <ShareFields groups={groups} groupId={session.groupId} share={session.share === 'none' ? 'view' : session.share} />}
-        <button class="primary">保存</button>
-        {err && <p class="error">{err}</p>}
         <div class="row-actions">
-          {session.access === 'control' && (session.agent === 'claude' || session.agent === 'agy') && (
-            <button type="button" onClick={restartClaude} title={`只重启 ${session.agent} 进程，对话接着继续（更新版本后用）`}>
-              重启 {AGENT_LABEL[session.agent]}
-            </button>
-          )}
+          <button class="primary" disabled={busy}>
+            保存
+          </button>
           {session.access === 'control' && (
-            <button type="button" onClick={restart} title={session.adopted ? '关闭原 tmux 会话并由 tmux-web 重建，接管会话会转为网页管理' : '关闭整个 tmux 会话再重建，对话会自动恢复'}>
-              重启会话
+            <button
+              type="button"
+              class={argsChanged ? 'primary' : ''}
+              disabled={busy}
+              onClick={restart}
+              title={session.adopted ? '保留原 tmux，按当前启动参数重启并继续对话' : '按当前启动参数重启会话并自动恢复当前对话'}
+            >
+              {busy ? '重启中…' : argsChanged ? '保存并重启生效' : '重启会话'}
             </button>
           )}
           {owner && (
-            <button type="button" class="danger" onClick={remove}>
+            <button type="button" class="danger" disabled={busy} onClick={remove}>
               {session.adopted ? '停止接管' : '删除'}
             </button>
           )}
         </div>
+        {err && <p class="error">{err}</p>}
       </form>
     </Modal>
   );
