@@ -1038,6 +1038,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
   const liveAutoUntil = useRef(0);
   const liveResumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [livePaused, setLivePaused] = useState(false);
+  const [liveTall, setLiveTall] = useState(false);
   // and it doesn't shrink back while it is up: a line coming and going made the chat jump
   const liveBox = useRef<HTMLDivElement>(null);
   const clearLiveTimer = () => {
@@ -1090,6 +1091,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
       clearLiveTimer();
       liveStick.current = true;
       setLivePaused(false);
+      setLiveTall(false);
     }
   }, [state.status, session.id]);
   useLayoutEffect(() => {
@@ -1625,15 +1627,27 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
             </div>
           ) : (
             live && (
-              <div class={`live ${state.status}`} ref={liveBox}>
+              <div class={`live ${state.status}${liveTall ? ' tall' : ''}`} ref={liveBox}>
                 <div class="live-head">
                   <span class={`dot ${state.status}`} />
                   <span>{state.status === 'waiting' ? '等待你确认（可用下方快捷键，或切到终端）' : '实时画面'}</span>
-                  {livePaused && (
-                    <button type="button" class="link live-resume" onClick={() => resumeLiveScroll(true)}>
-                      回到底部 ↓
+                  <span class="live-head-actions">
+                    {livePaused && (
+                      <button type="button" class="link live-resume" onClick={() => resumeLiveScroll(true)}>
+                        回到底部 ↓
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      class="link live-resume"
+                      onClick={() => {
+                        if (liveBox.current) liveBox.current.style.minHeight = '';
+                        setLiveTall((v) => !v);
+                      }}
+                    >
+                      {liveTall ? '收起' : '展开'}
                     </button>
-                  )}
+                  </span>
                 </div>
                 <pre
                   ref={livePre}

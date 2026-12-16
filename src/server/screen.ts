@@ -265,6 +265,17 @@ export class Screen {
     return out;
   }
 
+  /** Recent scrollback lines directly above the current viewport (up to `max` lines). */
+  private scrollbackLines(max: number): string[] {
+    const buf = this.term.buffer.active;
+    const from = Math.max(0, buf.viewportY - max);
+    const out: string[] = [];
+    for (let y = from; y < buf.viewportY; y++) {
+      out.push(buf.getLine(y)?.translateToString(true) ?? '');
+    }
+    return out;
+  }
+
   /**
    * Whether Claude Code's input box holds text the user typed (or that an interrupt put back).
    * Placeholders and history suggestions are drawn dim, so only non-dim text counts.
@@ -390,15 +401,31 @@ export class Screen {
     // AGY's idle footer explicitly displays "? for shortcuts" once the turn finishes: no need to hold busy for 5s.
     const explicitIdle = status === 'idle' && /\?\s*for shortcuts/i.test(footerArea);
     const kept: string[] = [];
-    for (const raw of lines.slice(begin, end)) {
+    // Include recent scrollback above the viewport for the preview only (status/choices still use
+    // only the live screen) so long builds/logs stay scrollable instead of cutting off at 20 lines.
+    const sb = this.scrollbackLines(200).filter((l) => !NOISE.some((re) => re.test(l)));
+    const allLines = [...sb, ...lines.slice(0, end)];
+    let previewBegin = 0;
+    if (!waiting) {
+      for (let i = allLines.length - 1; i >= 0; i--) {
+        if (PROMPT_LINE.test(allLines[i]) && !OPTION.test(allLines[i].replace(/^\s*│\s?/, '').replace(/\s?│\s*$/, ''))) {
+          previewBegin = i + 1;
+          while (previewBegin < allLines.length && allLines[previewBegin].trim() && !AGENT_LINE.test(allLines[previewBegin]) && !SEPARATOR.test(allLines[previewBegin])) previewBegin++;
+          break;
+        }
+      }
+    }
+    for (const raw of allLines.slice(previewBegin)) {
       if (SEPARATOR.test(raw) || BOX_EDGE.test(raw)) {
-        kept.push('');
+        if (kept.length && kept[kept.length - 1] !== '') kept.push('');
         continue;
       }
-      kept.push(raw.replace(/^\s*│\s?/, '').replace(/\s?│\s*$/, ''));
+      const clean = raw.replace(/^\s*│\s?/, '').replace(/\s?│\s*$/, '');
+      if (!clean.trim() && kept.length && kept[kept.length - 1] === '') continue;
+      kept.push(clean.trim() ? clean : '');
     }
     while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
-    const tail = kept.slice(-20);
+    const tail = kept.slice(-150);
     while (tail.length && !tail[0].trim()) tail.shift();
     // background work Claude Code is keeping alive ("1 shell, 1 monitor"); "← 1 agent" is just a hint
     const background = BACKGROUND.exec(footer)?.[0] ?? '';

@@ -159,3 +159,26 @@ test('the live preview does not change with the blinking tool dot or the spinner
   // indented output and plain text stay as they are
   assert.equal(steadyPreview('  ⎿  1\n  some output\n* a list item'), '  ⎿  1\n  some output\n* a list item');
 });
+
+test('live preview preserves scrollback lines from the current turn up to 150 lines', async () => {
+  const s = new Screen(80, 20);
+  const out = [
+    '❯ earlier turn',
+    'earlier output',
+    '❯ current turn',
+    '',
+    ...Array.from({ length: 60 }, (_, i) => `log line ${i + 1}`),
+    SEP,
+    '❯ ',
+    SEP,
+    '  esc to interrupt',
+  ];
+  s.write(Buffer.from(out.join('\r\n')));
+  await s.flush();
+  const a = s.analyze();
+  assert.equal(a.status, 'busy');
+  assert.match(a.preview, /log line 1\b/);
+  assert.match(a.preview, /log line 60\b/);
+  assert.doesNotMatch(a.preview, /earlier output/);
+  s.dispose();
+});

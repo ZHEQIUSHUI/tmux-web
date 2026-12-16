@@ -864,8 +864,14 @@ label select {
   gap: 6px;
   align-items: center;
 }
-.live-resume {
+.live-head-actions {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.live-resume {
   font-size: 11.5px;
   padding: 0 2px;
   flex: none;
@@ -876,10 +882,13 @@ label select {
   font-size: 12.5px;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 40vh;
+  max-height: 46vh;
   overflow: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+}
+.live.tall pre {
+  max-height: 74vh;
 }
 
 .banner {
