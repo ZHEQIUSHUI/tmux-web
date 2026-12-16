@@ -642,7 +642,11 @@ function followSession(row: SessionRow, live: LiveSession, offset: number, log: 
     // the log was deleted and has been started again: the page's offsets are from the old one
     if (size && size < offset) return send('reset', 0);
     following = file;
-    stopFollow = followLog(row.agent, host, file, offset, (items, end) => send('msg', items, end));
+    stopFollow = followLog(row.agent, host, file, offset, (items, end) => {
+      const maxAt = items.reduce((m, it) => (it.at && it.at > m ? it.at : m), 0);
+      if (maxAt) live.touch(maxAt);
+      send('msg', items, end);
+    });
   };
   if (row.agent !== 'bash') void waitForLog();
   return () => {

@@ -734,61 +734,90 @@ async function agyTitle(host: Host, id: string): Promise<string> {
 }
 
 const ACTIVITY_EVERY_MS = 10_000;
+const HOST_RETRY_MS = 30_000;
+let pollingActivity = false;
 
 /**
  * Every few seconds, one command per host stats the agents' logs: their modification time is
  * when the session last did something (a reply, a tool call, your message).
  */
 async function pollActivity() {
-  const byHost = new Map<number, LiveSession[]>();
-  for (const s of live.values()) {
-    if (s.row.agent === 'bash' || !s.host) continue;
-    if (!s.row.transcript_path) await s.transcriptPath().catch(() => null);
-    if (!s.row.transcript_path) continue;
-    byHost.set(s.row.host_id, [...(byHost.get(s.row.host_id) ?? []), s]);
-  }
-  for (const [hostId, list] of byHost) {
-    const host = getHost(hostId);
-    if (!host?.status.ok) continue;
-    try {
-      // the size tells whether the log grew (its mtime also moves when Claude Code merely
-      // touches the file); when it did, the last record's own timestamp is the activity time
-      const out = await host.shText(`for f; do stat -c %s -- "$f" 2>/dev/null || stat -f %z -- "$f" 2>/dev/null || echo 0; done`, list.map((s) => s.row.transcript_path!));
-      const sizes = out.trim().split('\n').map(Number);
-      for (let i = 0; i < list.length; i++) {
-        const sess = list[i];
-        if (!sizes[i] || sizes[i] === sess.logSize) continue;
-        sess.logSize = sizes[i];
-        const ts = (
-          await host
-            .shText(`tail -c 65536 -- "$1" | grep -o '"\\(timestamp\\|created_at\\)":"[^"]*"' | tail -n 1`, [sess.row.transcript_path!])
-            .catch(() => '')
-        ).trim();
-        const at = Date.parse(ts.replace(/^"(?:timestamp|created_at)":"|"$/g, ''));
-        if (at) sess.touch(at);
-      }
-      // titles change rarely: re-read only for sessions whose log moved since
-      for (const sess of list) {
-        if (sess.row.agent === 'bash' || sess.titleAt >= sess.activityAt) continue;
-        sess.titleAt = sess.activityAt;
-        const title =
-          sess.row.agent === 'claude'
-            ? await claudeTitle(host, sess.row.transcript_path!).catch(() => sess.title)
-            : sess.row.agent === 'agy'
-              ? sess.row.agent_session_id
-                ? await agyTitle(host, sess.row.agent_session_id).catch(() => sess.title)
-                : sess.title
-              : sess.row.agent_session_id
-                ? await codexTitle(host, sess.row.agent_session_id).catch(() => sess.title)
-                : sess.title;
-        if (title !== sess.title) {
-          sess.title = title;
-          hub.emit('list');
-        }
-      }
-    } catch {
-      /* host hiccup: next round */
+  if (pollingActivity) return;
+  pollingActivity = true;
+  try {
+    const byHost = new Map<number, LiveSession[]>();
+    for (const s of live.values()) {
+      if (s.row.agent === 'bash' || !s.host) continue;
+      if (!s.row.transcript_path) await s.transcriptPath().catch(() => null);
+      if (!s.row.transcript_path) continue;
+      byHost.set(s.row.host_id, [...(byHost.get(s.row.host_id) ?? []), s]);
     }
+    for (const [hostId, list] of byHost) {
+      const host = getHost(hostId);
+      if (!host) continue;
+      // Don't give up permanently after a transient SSH 255: probe again periodically so
+      // activity timestamps and the "最近" folder self-heal automatically.
+      if (!host.status.ok) {
+        if (Date.now() - host.status.checkedAt < HOST_RETRY_MS) continue;
+        const st = await host.check().catch(() => host.status);
+        if (!st.ok) continue;
+      }
+      try {
+        // the size tells whether the log grew (its mtime also moves when Claude Code merely
+        // touches the file); when it did, the last record's own timestamp is the activity time
+        const out = await host.shText(
+          `for f; do stat -c '%s %Y' -- "$f" 2>/dev/null || stat -f '%z %m' -- "$f" 2>/dev/null || echo '0 0'; done`,
+          list.map((s) => s.row.transcript_path!),
+        );
+        const stats = out
+          .trim()
+          .split('\n')
+          .map((l) => {
+            const [s = '0', m = '0'] = l.trim().split(/\s+/);
+            return { size: Number(s) || 0, mtimeMs: (Number(m) || 0) * 1000 };
+          });
+        for (let i = 0; i < list.length; i++) {
+          const sess = list[i];
+          const st = stats[i];
+          if (!st?.size || st.size === sess.logSize) continue;
+          const prevSize = sess.logSize;
+          sess.logSize = st.size;
+          // Scan up to 256KB (AGY/Claude lines with large tool outputs can exceed 64KB);
+          // if the newest line still exceeds 256KB without a timestamp, fall back to file mtime.
+          const ts = (
+            await host
+              .shText(`tail -c 262144 -- "$1" | grep -o '"\\(timestamp\\|created_at\\)":"[^"]*"' | tail -n 1`, [sess.row.transcript_path!])
+              .catch(() => '')
+          ).trim();
+          const at = Date.parse(ts.replace(/^"(?:timestamp|created_at)":"|"$/g, ''));
+          if (at) sess.touch(at);
+          else if ((prevSize > 0 || !sess.activityAt) && st.mtimeMs) sess.touch(st.mtimeMs);
+        }
+        // titles change rarely: re-read only for sessions whose log moved since
+        for (const sess of list) {
+          if (sess.row.agent === 'bash' || sess.titleAt >= sess.activityAt) continue;
+          sess.titleAt = sess.activityAt;
+          const title =
+            sess.row.agent === 'claude'
+              ? await claudeTitle(host, sess.row.transcript_path!).catch(() => sess.title)
+              : sess.row.agent === 'agy'
+                ? sess.row.agent_session_id
+                  ? await agyTitle(host, sess.row.agent_session_id).catch(() => sess.title)
+                  : sess.title
+                : sess.row.agent_session_id
+                  ? await codexTitle(host, sess.row.agent_session_id).catch(() => sess.title)
+                  : sess.title;
+          if (title !== sess.title) {
+            sess.title = title;
+            hub.emit('list');
+          }
+        }
+      } catch {
+        /* host hiccup: next round */
+      }
+    }
+  } finally {
+    pollingActivity = false;
   }
 }
 setInterval(() => pollActivity().catch(() => {}), ACTIVITY_EVERY_MS).unref();

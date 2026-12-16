@@ -129,7 +129,12 @@ export class Host {
           });
           child.on('close', (code) => {
             clearTimeout(timer);
-            if (code === 0) return resolve(Buffer.concat(out));
+            if (code === 0) {
+              // Any successful SSH command proves the host is reachable again (e.g. after a brief
+              // ControlMaster hiccup marked it down); heal status so background pollers resume.
+              if (!this.status.ok && this.status.tmux) this.status = { ...this.status, ok: true, checkedAt: Date.now(), error: undefined };
+              return resolve(Buffer.concat(out));
+            }
             const msg = Buffer.concat(err).toString().trim() || `exit ${code}`;
             const e = new Error(msg) as Error & { code?: number; ssh?: boolean };
             e.code = code ?? -1;
