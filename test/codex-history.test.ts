@@ -116,3 +116,57 @@ test('a long Codex conversation goes on in a new part: same thread, the newest p
     [[thread, 2000000]],
   );
 });
+
+test('codex: parses model, effort, permission/sandbox policy and context usage from rollout and args', async () => {
+  const { codexArgsState, parseCodexState } = await import('../src/server/transcript.js');
+
+  const fromArgs = codexArgsState('--yolo -c model_provider=zai -m gpt-5.3-codex');
+  assert.equal(fromArgs.model, 'gpt-5.3-codex');
+  assert.equal(fromArgs.provider, 'zai');
+  assert.equal(fromArgs.permissionMode, 'bypassPermissions');
+
+  const log = [
+    JSON.stringify({ type: 'session_meta', payload: { id: 'x', model_provider: 'axera' } }),
+    JSON.stringify({
+      type: 'turn_context',
+      payload: {
+        model: 'deepseek-flash',
+        effort: 'high',
+        approval_policy: 'never',
+        sandbox_policy: { type: 'danger-full-access' },
+        collaboration_mode: { mode: 'default' },
+      },
+    }),
+    JSON.stringify({
+      type: 'event_msg',
+      payload: {
+        type: 'token_count',
+        info: {
+          last_token_usage: { input_tokens: 48200, output_tokens: 300, total_tokens: 48500 },
+          model_context_window: 258400,
+        },
+      },
+    }),
+  ].join('\n');
+
+  const st = parseCodexState(log);
+  assert.equal(st.model, 'deepseek-flash');
+  assert.equal(st.effort, 'high');
+  assert.equal(st.provider, 'axera');
+  assert.equal(st.permissionMode, 'bypassPermissions');
+  assert.equal(st.approvalPolicy, 'never');
+  assert.equal(st.sandboxPolicy, 'danger-full-access');
+  assert.equal(st.contextTokens, 48200);
+  assert.equal(st.contextWindow, 258400);
+
+  const planLog = JSON.stringify({
+    type: 'turn_context',
+    payload: {
+      model: 'gpt-5.3-codex',
+      approval_policy: 'on-request',
+      sandbox_policy: { type: 'workspace-write' },
+      collaboration_mode: { mode: 'plan' },
+    },
+  });
+  assert.equal(parseCodexState(planLog).permissionMode, 'plan');
+});

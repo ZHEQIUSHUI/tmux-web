@@ -654,6 +654,109 @@ export async function agyState(host: Host, file: string): Promise<ClaudeState> {
   return st;
 }
 
+// ---------- Codex state (model, permission/sandbox policy, context usage) ----------
+
+/** Map Codex approval + sandbox + collaboration mode to a normalized permission mode key. */
+export function codexPermissionMode(approval = '', sandbox = '', collab = ''): string {
+  const a = approval.toLowerCase();
+  const s = sandbox.toLowerCase();
+  const c = collab.toLowerCase();
+  if (c === 'plan') return 'plan';
+  if (s === 'danger-full-access' && a === 'never') return 'bypassPermissions';
+  if (s === 'danger-full-access') return 'fullAccess';
+  if (s === 'workspace-write' && a === 'never') return 'auto';
+  if (s === 'workspace-write') return 'workspaceWrite';
+  if (s === 'read-only') return 'readOnly';
+  if (a === 'never') return 'auto';
+  if (a === 'on-request') return 'onRequest';
+  if (a === 'on-failure') return 'onFailure';
+  if (a === 'untrusted') return 'untrusted';
+  return '';
+}
+
+/** Fallback model & permission state parsed from Codex launch arguments before turn_context arrives. */
+export function codexArgsState(args = ''): ClaudeState {
+  const st: ClaudeState = { model: '', contextTokens: 0, contextWindow: 0, permissionMode: '' };
+  if (!args.trim()) return st;
+  let approval = '';
+  let sandbox = '';
+  if (/(?:^|\s)(?:--yolo|--dangerously-bypass-approvals-and-sandbox)(?:\s|$)/.test(args)) {
+    approval = 'never';
+    sandbox = 'danger-full-access';
+  } else if (/(?:^|\s)--full-auto(?:\s|$)/.test(args)) {
+    approval = 'on-request';
+    sandbox = 'workspace-write';
+  }
+  const sMatch = /(?:^|\s)(?:-s|--sandbox)(?:=|\s+)([^\s'"]+)/.exec(args);
+  if (sMatch) sandbox = sMatch[1];
+  const aMatch = /(?:^|\s)(?:-a|--ask-for-approval)(?:=|\s+)([^\s'"]+)/.exec(args);
+  if (aMatch) approval = aMatch[1];
+  const mMatch = /(?:^|\s)(?:-m|--model)(?:=|\s+)([^\s'"]+)/.exec(args) ?? /(?:^|\s)-c\s+model=(?:"([^"]+)"|'([^']+)'|([^\s]+))/.exec(args);
+  if (mMatch) st.model = mMatch[1] || mMatch[2] || mMatch[3] || '';
+  const eMatch = /(?:^|\s)-c\s+model_reasoning_effort=(?:"([^"]+)"|'([^']+)'|([^\s]+))/.exec(args);
+  if (eMatch) st.effort = eMatch[1] || eMatch[2] || eMatch[3] || '';
+  const pMatch = /(?:^|\s)-c\s+model_provider=(?:"([^"]+)"|'([^']+)'|([^\s]+))/.exec(args);
+  if (pMatch) st.provider = pMatch[1] || pMatch[2] || pMatch[3] || '';
+  st.permissionMode = codexPermissionMode(approval, sandbox);
+  if (approval) st.approvalPolicy = approval;
+  if (sandbox) st.sandboxPolicy = sandbox;
+  return st;
+}
+
+/** Parse Codex model, effort, permission/sandbox policy and context usage from rollout JSONL text. */
+export function parseCodexState(text: string, args = '', skipFirstLine = false): ClaudeState {
+  const base = codexArgsState(args);
+  const st: ClaudeState = { ...base };
+  const lines = text.split('\n').slice(skipFirstLine ? 1 : 0);
+  let approval = st.approvalPolicy ?? '';
+  let sandbox = st.sandboxPolicy ?? '';
+  let collab = '';
+  for (const line of lines) {
+    if (!line) continue;
+    if (!line.includes('"turn_context"') && !line.includes('"token_count"') && !line.includes('"session_meta"')) continue;
+    try {
+      const o = JSON.parse(line);
+      const p = o?.payload;
+      if (!p || typeof p !== 'object') continue;
+      if (o.type === 'session_meta') {
+        if (typeof p.model_provider === 'string' && p.model_provider) st.provider = p.model_provider;
+      } else if (o.type === 'turn_context') {
+        const model = (typeof p.model === 'string' && p.model) || (typeof p.collaboration_mode?.settings?.model === 'string' && p.collaboration_mode.settings.model) || '';
+        if (model) st.model = model;
+        const effort =
+          (typeof p.effort === 'string' && p.effort) ||
+          (typeof p.collaboration_mode?.settings?.reasoning_effort === 'string' && p.collaboration_mode.settings.reasoning_effort) ||
+          '';
+        if (effort) st.effort = effort;
+        if (typeof p.approval_policy === 'string' && p.approval_policy) approval = p.approval_policy;
+        else if (p.approval_policy && typeof p.approval_policy === 'object') approval = Object.keys(p.approval_policy)[0] || approval;
+        if (typeof p.sandbox_policy === 'string' && p.sandbox_policy) sandbox = p.sandbox_policy;
+        else if (typeof p.sandbox_policy?.type === 'string' && p.sandbox_policy.type) sandbox = p.sandbox_policy.type;
+        if (typeof p.collaboration_mode?.mode === 'string') collab = p.collaboration_mode.mode;
+      } else if (o.type === 'event_msg' && p.type === 'token_count' && p.info) {
+        const u = p.info.last_token_usage ?? p.info.total_token_usage;
+        const used = Number(u?.input_tokens) || Number(u?.total_tokens) || 0;
+        if (used > 0) st.contextTokens = used;
+        const win = Number(p.info.model_context_window) || 0;
+        if (win > 0) st.contextWindow = win;
+      }
+    } catch {
+      /* partial */
+    }
+  }
+  const mode = codexPermissionMode(approval, sandbox, collab);
+  if (mode) st.permissionMode = mode;
+  if (approval) st.approvalPolicy = approval;
+  if (sandbox) st.sandboxPolicy = sandbox;
+  return st;
+}
+
+/** Read the end of a Codex rollout log for the latest model, permission policy and context usage. */
+export async function codexState(host: Host, file: string, args = ''): Promise<ClaudeState> {
+  const { data, size } = await host.readTail(file, 1024 * 1024);
+  return parseCodexState(data.toString('utf8'), args, data.length < size);
+}
+
 // ---------- Claude Code state (model, context usage) ----------
 
 export interface ClaudeState {
@@ -663,6 +766,14 @@ export interface ClaudeState {
   /** best guess of the window: 1M when the session evidently uses it, else 200k */
   contextWindow: number;
   permissionMode: string;
+  /** Codex reasoning effort (e.g. low/medium/high) */
+  effort?: string;
+  /** Codex approval_policy (e.g. never/on-request/untrusted) */
+  approvalPolicy?: string;
+  /** Codex sandbox_policy (e.g. danger-full-access/workspace-write/read-only) */
+  sandboxPolicy?: string;
+  /** Codex model_provider (e.g. openai/axera/zai) */
+  provider?: string;
 }
 
 /**

@@ -35,7 +35,7 @@ import {
 } from './sessions.js';
 import { agyUsage } from './agy-usage.js';
 import { claudeUsage } from './claude-usage.js';
-import { agyState, claudeState, followLog, readFull, readImage, readPage, searchLog, transcriptLogKey } from './transcript.js';
+import { agyState, claudeState, codexArgsState, codexState, followLog, readFull, readImage, readPage, searchLog, transcriptLogKey } from './transcript.js';
 import { changes, diff, fileSize, imageFile, insideCwd, listDir, readPart, search, streamFile, streamPart } from './files.js';
 import { shrink, thumbWidth } from './thumb.js';
 import { hostStats } from './stats.js';
@@ -573,6 +573,21 @@ route('GET', '/_tw/api/sessions/:id/agy-state', async (req, res, [id]) => {
   if (!file || !live.host) return sendJson(req, res, 200, ids);
   try {
     sendJson(req, res, 200, { ...(await agyState(live.host, file)), ...ids });
+  } catch (e: any) {
+    throw new HttpError(502, e.message);
+  }
+});
+
+/** Codex's model, permission/sandbox policy and context usage, from the end of its rollout log. */
+route('GET', '/_tw/api/sessions/:id/codex-state', async (req, res, [id]) => {
+  const { row, live } = sessionFor(requireUser(req), id, 'view');
+  if (row.agent !== 'codex') return sendJson(req, res, 200, null);
+  await live.syncAgentSession();
+  const ids = { mode: live.mode, sessionId: row.agent_session_id || '', name: '', tmux: { socket: live.target.socket, name: live.target.name } };
+  const file = await live.transcriptPath().catch(() => null);
+  if (!file || !live.host) return sendJson(req, res, 200, { ...codexArgsState(row.args), ...ids });
+  try {
+    sendJson(req, res, 200, { ...(await codexState(live.host, file, row.args)), ...ids });
   } catch (e: any) {
     throw new HttpError(502, e.message);
   }

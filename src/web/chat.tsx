@@ -259,7 +259,18 @@ export const AGY_SLASH: [string, string, boolean][] = [
   ['/help', '命令与快捷键帮助', true],
 ];
 
-const slashList = (agent?: SessionInfo['agent']) => (agent === 'agy' ? AGY_SLASH : SLASH);
+const CODEX_SLASH: [string, string, boolean][] = [
+  ['/model', '切换模型与推理强度', true],
+  ['/permissions', '查看或切换权限/沙箱模式', true],
+  ['/status', '查看会话状态与配置', true],
+  ['/compact', '压缩上下文，释放空间', false],
+  ['/new', '开始一个新的 Codex 对话', false],
+  ['/diff', '查看当前工作区变更', true],
+  ['/review', '审查当前代码改动', false],
+  ['/mcp', 'MCP 服务器管理', true],
+];
+
+const slashList = (agent?: SessionInfo['agent']) => (agent === 'agy' ? AGY_SLASH : agent === 'codex' ? CODEX_SLASH : SLASH);
 
 /** A slash command without arguments that opens a menu in the TUI: best handled in the terminal. */
 export function isInteractive(text: string, agent?: SessionInfo['agent']): boolean {
@@ -280,6 +291,14 @@ export interface ClaudeState {
   sessionId?: string;
   /** where it runs: tmux -L <socket> … -t <name> */
   tmux?: { socket: string; name: string };
+  /** Codex reasoning effort */
+  effort?: string;
+  /** Codex approval_policy */
+  approvalPolicy?: string;
+  /** Codex sandbox_policy */
+  sandboxPolicy?: string;
+  /** Codex model_provider */
+  provider?: string;
 }
 
 /** Plan limits, see server/claude-usage.ts */
@@ -331,19 +350,26 @@ export const MODE_LABEL: Record<string, string> = {
   acceptEdits: '自动接受编辑',
   plan: '计划模式',
   default: '每次确认',
+  fullAccess: '完全访问',
+  workspaceWrite: '工作区可写',
+  readOnly: '只读沙箱',
+  onRequest: '按需确认',
+  onFailure: '失败确认',
+  untrusted: '非信任确认',
 };
 
 const EFFORT_LABEL: Record<string, string> = { none: 'None', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max' };
 
-/** claude-opus-5-5 → Opus 5.5, gemini-4-neon-high → Gemini 4 Neon (High) */
-export function modelName(id?: string): string {
+/** claude-opus-5-5 → Opus 5.5, gemini-4-neon-high → Gemini 4 Neon (High), deepseek-flash + high → deepseek-flash (High) */
+export function modelName(id?: string, extraEffort?: string): string {
   if (!id) return '';
   if (/^gemini-pro-orchestrator(?:-(.+))?$/i.test(id)) {
     const suffix = id.replace(/^gemini-pro-orchestrator-?/i, '');
     return suffix ? `Orchestrator (${suffix[0].toUpperCase() + suffix.slice(1)})` : 'Orchestrator';
   }
   const effortMatch = /-(none|low|medium|high|xhigh|max)$/i.exec(id);
-  const effort = effortMatch ? EFFORT_LABEL[effortMatch[1].toLowerCase()] : '';
+  const effortKey = (effortMatch?.[1] || extraEffort || '').toLowerCase();
+  const effort = EFFORT_LABEL[effortKey] || extraEffort || '';
   const base = effortMatch ? id.slice(0, -effortMatch[0].length) : id;
   if (/^gemini-/i.test(base)) {
     const label = base
@@ -352,11 +378,14 @@ export function modelName(id?: string): string {
       .join(' ');
     return effort ? `${label} (${effort})` : label;
   }
-  const parts = base.replace(/^claude-/, '').replace(/-\d{8}$/, '').split('-');
-  const name = parts.filter((p) => !/^\d+$/.test(p)).map((p) => p[0].toUpperCase() + p.slice(1));
-  const ver = parts.filter((p) => /^\d+$/.test(p)).join('.');
-  const label = [...name, ver].filter(Boolean).join(' ');
-  return effort ? `${label} (${effort})` : label;
+  if (/^claude-/i.test(base)) {
+    const parts = base.replace(/^claude-/, '').replace(/-\d{8}$/, '').split('-');
+    const name = parts.filter((p) => !/^\d+$/.test(p)).map((p) => p[0].toUpperCase() + p.slice(1));
+    const ver = parts.filter((p) => /^\d+$/.test(p)).join('.');
+    const label = [...name, ver].filter(Boolean).join(' ');
+    return effort ? `${label} (${effort})` : label;
+  }
+  return effort ? `${base} (${effort})` : base;
 }
 
 export const fmtTokens = (n: number) => (n >= 1e6 ? `${+(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
@@ -375,7 +404,7 @@ export function ClaudeBar({
   onOpen,
   onRestart,
 }: {
-  agent?: 'claude' | 'agy';
+  agent?: 'claude' | 'codex' | 'agy';
   st: ClaudeState | null;
   usage?: ClaudeUsage | null;
   agyUsage?: AgyUsage | null;
@@ -385,6 +414,7 @@ export function ClaudeBar({
   onRestart?: () => void;
 }) {
   const isAgy = agent === 'agy';
+  const isCodex = agent === 'codex';
   const agyGroup = isAgy
     ? (() => {
         const gs = agyUsage?.groups || [];
@@ -395,16 +425,16 @@ export function ClaudeBar({
   const agyWeek = agyGroup?.buckets.find((b) => b.window === 'weekly') ?? agyGroup?.buckets[0];
   const agy5h = agyGroup?.buckets.find((b) => b.window === '5h');
   const remLevel = (rem: number) => (rem <= 10 ? 'hi' : rem <= 30 ? 'mid' : 'lo');
-  const week = isAgy ? undefined : usage?.week;
+  const week = agent === 'claude' ? usage?.week : undefined;
   // always rendered (fixed height) so the chat below doesn't jump when the data arrives
   st ||= {};
   const mode = st.mode || st.permissionMode || '';
   const pct = st.contextTokens && st.contextWindow ? Math.min(100, (st.contextTokens / st.contextWindow) * 100) : null;
   const level = pct === null ? '' : pct >= 80 ? 'hi' : pct >= 50 ? 'mid' : 'lo';
-  const label = isAgy ? 'AGY' : 'Claude';
+  const label = isAgy ? 'AGY' : isCodex ? 'Codex' : 'Claude';
   return (
     <div class="cbar">
-      {(update || restart) && onRestart && (
+      {!isCodex && (update || restart) && onRestart && (
         <button
           class={`cbar-update ${restart}`}
           onClick={onRestart}
@@ -435,9 +465,16 @@ export function ClaudeBar({
       )}
       <button class="cbar-main" onClick={onOpen} title={`${label} 状态与设置`}>
         <span class={`cbar-dot ${agent}`} />
-        <span class="cbar-model">{modelName(st.model) || label}</span>
-        {!st.model && !isAgy && <span class="cbar-loading">读取状态…</span>}
-        {mode && <span class={`cbar-mode ${mode}`}>{MODE_LABEL[mode] ?? mode}</span>}
+        <span class="cbar-model">{modelName(st.model, st.effort) || label}</span>
+        {!st.model && !isAgy && !isCodex && <span class="cbar-loading">读取状态…</span>}
+        {mode && (
+          <span
+            class={`cbar-mode ${mode}`}
+            title={isCodex && (st.approvalPolicy || st.sandboxPolicy) ? [st.approvalPolicy, st.sandboxPolicy].filter(Boolean).join(' · ') : undefined}
+          >
+            {MODE_LABEL[mode] ?? mode}
+          </span>
+        )}
         {pct !== null && (
           <span class="cbar-ctx" title={`上下文已用 ${fmtTokens(st.contextTokens!)} / ${fmtTokens(st.contextWindow!)}`}>
             <span class="cbar-meter">
@@ -517,8 +554,11 @@ export function ClaudePanel(props: {
 }) {
   const { st } = props;
   const isAgy = props.session.agent === 'agy';
-  const label = isAgy ? 'AGY' : 'Claude';
+  const isCodex = props.session.agent === 'codex';
+  const isClaude = props.session.agent === 'claude';
+  const label = isAgy ? 'AGY' : isCodex ? 'Codex' : 'Claude';
   const mode = st?.mode || st?.permissionMode || '';
+  const codexPermDetail = isCodex && (st?.approvalPolicy || st?.sandboxPolicy) ? `（${[st.approvalPolicy, st.sandboxPolicy].filter(Boolean).join(' · ')}）` : '';
   const pct = st?.contextTokens && st?.contextWindow ? Math.round((st.contextTokens / st.contextWindow) * 100) : null;
   const act = (cmd: string, confirmText?: string) => () => {
     if (confirmText && !confirm(confirmText)) return;
@@ -526,31 +566,45 @@ export function ClaudePanel(props: {
     props.onClose();
   };
   return (
-    <Modal title={isAgy ? 'AGY (Antigravity CLI)' : 'Claude'} onClose={props.onClose}>
+    <Modal title={isAgy ? 'AGY (Antigravity CLI)' : isCodex ? 'Codex' : 'Claude'} onClose={props.onClose}>
       <div class="cpanel">
-        {!isAgy && <IdRow label="会话名称" value={st?.name || ''} title="Claude Code 给这个会话起的名字，其他 Claude 会话用它发消息过来" />}
-        <IdRow label="会话 ID" value={st?.sessionId || ''} title={isAgy ? 'AGY 对话 ID，agy --conversation 用' : 'Claude Code 的会话 ID，claude --resume 用'} />
+        {isClaude && <IdRow label="会话名称" value={st?.name || ''} title="Claude Code 给这个会话起的名字，其他 Claude 会话用它发消息过来" />}
+        <IdRow
+          label="会话 ID"
+          value={st?.sessionId || ''}
+          title={isAgy ? 'AGY 对话 ID，agy --conversation 用' : isCodex ? 'Codex 会话 ID，codex resume 用' : 'Claude Code 的会话 ID，claude --resume 用'}
+        />
         <IdRow label="tmux" value={tmuxTarget(st?.tmux)} title="在主机上用 tmux 操作这个会话，比如 send-keys" />
         <div class="cp-row">
           <span class="dim">模型</span>
-          <b>{modelName(st?.model) || '—'}</b>
+          <b>{modelName(st?.model, st?.effort) || '—'}</b>
           {props.canControl && <button onClick={act('/model')}>切换…</button>}
         </div>
+        {isCodex && st?.provider && (
+          <div class="cp-row">
+            <span class="dim">接口来源</span>
+            <b>{st.provider}</b>
+            <span />
+          </div>
+        )}
         <div class="cp-row">
           <span class="dim">权限模式</span>
-          <b>{MODE_LABEL[mode] ?? (mode || '—')}</b>
-          {props.canControl && (
-            <button onClick={() => props.sendKeys(['BTab'])} title="Shift+Tab">
-              切换下一个
-            </button>
-          )}
+          <b>{(MODE_LABEL[mode] ?? (mode || '—')) + codexPermDetail}</b>
+          {props.canControl &&
+            (isCodex ? (
+              <button onClick={act('/permissions')}>切换…</button>
+            ) : (
+              <button onClick={() => props.sendKeys(['BTab'])} title="Shift+Tab">
+                切换下一个
+              </button>
+            ))}
         </div>
         <div class="cp-row">
           <span class="dim">上下文</span>
           <b>{st?.contextTokens ? `${fmtTokens(st.contextTokens)} / ${fmtTokens(st.contextWindow!)}${pct !== null ? `（${pct}%）` : ''}` : '—'}</b>
-          {!isAgy && props.canControl && <button onClick={act('/context')}>明细…</button>}
+          {isClaude && props.canControl && <button onClick={act('/context')}>明细…</button>}
         </div>
-        {!isAgy && props.usage && (
+        {isClaude && props.usage && (
           <div class="cp-usages">
             {props.usage.week && <UsageRow label="本周额度" w={props.usage.week} />}
             {props.usage.weekOpus && <UsageRow label="本周 Opus" w={props.usage.weekOpus} />}
@@ -611,6 +665,16 @@ export function ClaudePanel(props: {
                 <button onClick={act('/agents')}>子 agent /agents</button>
                 <button onClick={act('/help')}>帮助 /help</button>
               </>
+            ) : isCodex ? (
+              <>
+                <button onClick={act('/status')}>状态 /status</button>
+                <button onClick={act('/permissions')}>权限 /permissions</button>
+                <button onClick={act('/diff')}>代码变更 /diff</button>
+                <button onClick={act('/review')}>代码审查 /review</button>
+                <button onClick={act('/compact', '压缩上下文？Codex 会把之前的对话总结成摘要，释放空间。')}>压缩上下文 /compact</button>
+                <button onClick={act('/new', '开始一个新的 Codex 对话？之前的对话仍可在历史会话里找回。')}>新建对话 /new</button>
+                <button onClick={act('/mcp')}>MCP /mcp</button>
+              </>
             ) : (
               <>
                 <button onClick={act('/rewind')}>撤回 /rewind</button>
@@ -622,15 +686,17 @@ export function ClaudePanel(props: {
                 <button onClick={act('/config')}>设置 /config</button>
               </>
             )}
-            <button
-              class="wide"
-              onClick={() => {
-                props.onClose();
-                props.onRestart();
-              }}
-            >
-              重启 {label}（更新版本后用，对话会接着继续）
-            </button>
+            {!isCodex && (
+              <button
+                class="wide"
+                onClick={() => {
+                  props.onClose();
+                  props.onRestart();
+                }}
+              >
+                重启 {label}（更新版本后用，对话会接着继续）
+              </button>
+            )}
           </div>
         )}
         <p class="dim small">带「…」的会打开 {label} 自己的菜单，自动切到终端操作。也可以在输入框里直接输入任何 / 命令。</p>
@@ -955,8 +1021,10 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
   const [panel, setPanel] = useState(false);
   const [update, setUpdate] = useState(false);
   const isClaude = session.agent === 'claude';
+  const isCodex = session.agent === 'codex';
   const isAgy = session.agent === 'agy';
-  const hasBar = isClaude || isAgy;
+  const hasBar = isClaude || isCodex || isAgy;
+  const hasUsage = isClaude || isAgy;
   // shown right away when you press send; removed once the agent's log has the message
   const pending = usePending(session.id);
   const [page, setPage] = useState<ChatCache['page'] | null>(cached?.page ?? null);
@@ -1209,7 +1277,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
     if (!hasBar) return;
     const delay = firstState.current ? 0 : 800;
     firstState.current = false;
-    const endpoint = isAgy ? 'agy-state' : 'claude-state';
+    const endpoint = isAgy ? 'agy-state' : isCodex ? 'codex-state' : 'claude-state';
     const t = setTimeout(() => {
       api<ClaudeState | null>('GET', `/_tw/api/sessions/${id}/${endpoint}`).then(
         (st) => st && setClaude((c) => ({ ...st, mode: st.mode || c?.mode })),
@@ -1226,6 +1294,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const loadUsage = useCallback(
     (force = false) => {
+      if (!hasUsage) return Promise.resolve();
       const qs = force ? '?refresh=1' : '';
       if (force) setRefreshingUsage(true);
       const req = isAgy
@@ -1239,7 +1308,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
           );
       return req.finally(() => force && setRefreshingUsage(false));
     },
-    [id, isAgy],
+    [id, isAgy, hasUsage],
   );
   useEffect(() => {
     if (isClaude) setUsage(null);
@@ -1247,7 +1316,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
   }, [id]);
   const idle = state.status === 'idle';
   useEffect(() => {
-    if (hasBar && document.visibilityState === 'visible') void loadUsage();
+    if (hasUsage && document.visibilityState === 'visible') void loadUsage();
   }, [id, idle]);
 
   const [customChoice, setCustomChoice] = useState<{ n: number; text: string } | null>(null);
@@ -1441,14 +1510,14 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
     <div class="chat">
       {hasBar && (
         <ClaudeBar
-          agent={isAgy ? 'agy' : 'claude'}
+          agent={isAgy ? 'agy' : isCodex ? 'codex' : 'claude'}
           st={claude}
           usage={usage}
           agyUsage={agyUsageData}
           update={update}
           restart={restart}
           onOpen={() => setPanel(true)}
-          onRestart={session.access === 'control' ? restartClaude : undefined}
+          onRestart={session.access === 'control' && !isCodex ? restartClaude : undefined}
         />
       )}
       {panel && (

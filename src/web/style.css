@@ -3844,14 +3844,23 @@ button,
 .cbar-dot.claude {
   background: #d97757;
 }
+.cbar-dot.codex {
+  background: #2f6fde;
+}
 .cbar-dot.agy {
   background: linear-gradient(135deg, #6366f1, #06b6d4);
 }
-.cbar-mode.auto {
+.cbar-mode.auto,
+.cbar-mode.workspaceWrite {
   color: var(--idle);
   border-color: color-mix(in srgb, var(--idle) 40%, transparent);
 }
-.cbar-mode.acceptEdits {
+.cbar-mode.fullAccess {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+}
+.cbar-mode.acceptEdits,
+.cbar-mode.readOnly {
   color: #8b5cf6;
   border-color: color-mix(in srgb, #8b5cf6 40%, transparent);
 }
