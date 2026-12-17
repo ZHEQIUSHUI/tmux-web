@@ -6,6 +6,7 @@ import { ChatAttachments } from './attachments';
 import { hydrateMermaid } from './mermaid-lazy';
 import { MAX_SESSIONS, saveChat } from './chat-store';
 import { PENDING_MS, readPending, reconcilePending, writePending, type Pending } from './pending';
+import { newClientMsgId, sendQueue, type SendPhase } from './send-queue';
 import { AGENT_LABEL, coarsePointer, liveStream, quotePath, store } from './lib';
 import { FilesView } from './files-view';
 import { followChat } from './streams';
@@ -757,6 +758,19 @@ function clearPending(id: number) {
   updatePending(id, (ps) => (ps.length ? [] : ps));
 }
 
+function applySendPhase(sessionId: number, key: number, phase: SendPhase, error?: string) {
+  updatePending(sessionId, (ps) =>
+    ps.map((p) => {
+      if (p.key !== key) return p;
+      if (phase === 'queued') return { ...p, queued: true, retrying: false, sent: false, lost: false, error: undefined };
+      if (phase === 'sending') return { ...p, queued: false, retrying: false, sent: false, lost: false, error: undefined };
+      if (phase === 'retrying') return { ...p, queued: false, retrying: true, sent: false, lost: false, error };
+      if (phase === 'sent') return { ...p, queued: false, retrying: false, sent: true, lost: false, error: undefined, at: Date.now() };
+      return { ...p, queued: false, retrying: false, sent: false, lost: true, error };
+    }),
+  );
+}
+
 /**
  * Drop the placeholders of messages that have now shown up in the log. Handles both single and
  * merged multi-message USER_INPUT entries, as well as reload/reconnect reconciliation.
@@ -1127,15 +1141,29 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
   }, [idleNow, id]);
   const resend = (p: Pending) => {
     stick.current = true;
-    updatePending(id, (ps) => ps.map((q) => (q.key === p.key ? { ...q, sent: false, lost: false, at: Date.now(), afterOffset: endRef.current, log: logRef.current } : q)));
-    api('POST', `/_tw/api/sessions/${id}/input`, { text: p.text })
-      .then(() => updatePending(id, (ps) => ps.map((q) => (q.key === p.key ? { ...q, sent: true } : q))))
-      .catch((e) => {
-        setError(e.message);
-        updatePending(id, (ps) => ps.map((q) => (q.key === p.key ? { ...q, lost: true } : q)));
-      });
+    // Reuse clientMsgId only if earlier attempt never got HTTP 200 (safe server dedup);
+    // if earlier attempt succeeded (agent interrupted/dropped it), use a fresh ID to resend.
+    const clientMsgId = !p.sent && p.clientMsgId ? p.clientMsgId : newClientMsgId();
+    updatePending(id, (ps) =>
+      ps.map((q) =>
+        q.key === p.key
+          ? { ...q, clientMsgId, sent: false, lost: false, queued: false, retrying: false, error: undefined, at: Date.now(), afterOffset: endRef.current, log: logRef.current }
+          : q,
+      ),
+    );
+    sendQueue.enqueue({
+      sessionId: id,
+      key: p.key,
+      clientMsgId,
+      text: p.text,
+      now: p.now,
+      onPhase: (phase, err) => applySendPhase(id, p.key, phase, err),
+    });
   };
-  const forget = (p: Pending) => updatePending(id, (ps) => ps.filter((q) => q.key !== p.key));
+  const forget = (p: Pending) => {
+    sendQueue.cancel(id, p.key);
+    updatePending(id, (ps) => ps.filter((q) => q.key !== p.key));
+  };
   // bumped when the agent switches to another conversation (/clear): start over
   const [generation, setGeneration] = useState(0);
   // too far behind: the latest page is shown, and what was shown before is held here until
@@ -1189,7 +1217,10 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
               setGeneration((g) => g + 1);
             },
           },
-          setOnline,
+          (up) => {
+            setOnline(up);
+            if (up) sendQueue.poke(id);
+          },
         );
     };
     if (generation === 0 && cached && current) {
@@ -1361,9 +1392,23 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
     await api('POST', `/_tw/api/sessions/${id}/input`, { text }).catch((err) => setError(err.message));
   };
   const runCommand = (cmd: string) =>
-    api('POST', `/_tw/api/sessions/${id}/input`, { text: cmd })
-      .then(() => isInteractive(cmd, session.agent) && onOpenTerminal())
-      .catch((e) => setError(e.message));
+    new Promise<void>((resolve) => {
+      sendQueue.enqueue({
+        sessionId: id,
+        key: Date.now() + Math.random(),
+        clientMsgId: newClientMsgId(),
+        text: cmd,
+        onPhase: (phase, err) => {
+          if (phase === 'sent') {
+            if (isInteractive(cmd, session.agent)) onOpenTerminal();
+            resolve();
+          } else if (phase === 'failed') {
+            setError(err || '发送失败');
+            resolve();
+          }
+        },
+      });
+    });
   const sendKeys = (keys: string[]) => api('POST', `/_tw/api/sessions/${id}/keys`, { keys }).catch((e) => setError(e.message));
   // restart feedback: "重启中…" at once, "✓ 已重启" when Claude is back (or after a while), "重启失败"
   const [restart, setRestart] = useState<Restart>('');
@@ -1560,14 +1605,25 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
           {!page && !error && <div class="empty">加载中…</div>}
           {blocks.map((b) => (b.kind === 'tools' ? <ToolGroup key={b.items[0].id} sid={id} items={b.items} onExpand={expand} /> : <Message key={b.it.id} sid={id} it={b.it} hit={b.it.id === hit} onExpand={expand} onRewind={canRewind ? rewind : undefined} />))}
           {pending.map((p) => (
-            <div key={p.key} class={`msg user pending${p.lost ? ' lost' : ''}`}>
+            <div key={p.key} class={`msg user pending${p.lost ? ' lost' : p.retrying ? ' retrying' : ''}`}>
               <div class="bubble">
                 <ChatContent sid={id} text={p.text} />
                 {p.lost ? (
                   <span class="pending-tag lost">
-                    {AGENT_LABEL[session.agent]} 好像没收到这条
+                    {p.error ? `发送失败：${p.error}` : `${AGENT_LABEL[session.agent]} 好像没收到这条`}
                     <button onClick={() => resend(p)}>重发</button>
                     <button onClick={() => forget(p)}>不要了</button>
+                  </span>
+                ) : p.retrying ? (
+                  <span class="pending-tag retrying">
+                    网络异常，正在重试…
+                    <button onClick={() => sendQueue.poke(id)}>立即重试</button>
+                    <button onClick={() => forget(p)}>取消</button>
+                  </span>
+                ) : p.queued ? (
+                  <span class="pending-tag queued">
+                    等待上一条发出…
+                    <button onClick={() => forget(p)}>取消</button>
                   </span>
                 ) : (
                   <span class="pending-tag">{p.sent ? '已发送' : '发送中…'}</span>
@@ -1688,15 +1744,18 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
           slash={hasBar}
           agent={session.agent}
           onInteractive={onOpenTerminal}
-          onPending={(text) => {
+          onQueuePending={(text, now) => {
             // a shell has no chat log to confirm the message: don't show a placeholder
-            if (session.agent === 'bash') return () => {};
+            if (session.agent === 'bash') return null;
             const key = Date.now() + Math.random();
+            const clientMsgId = newClientMsgId();
             stick.current = true;
             // kept until it shows up in the log (and persisted in localStorage across reloads)
-            updatePending(id, (ps) => [...ps, { key, text, sent: false, at: Date.now(), afterOffset: endRef.current, log: logRef.current }]);
-            return (ok: boolean) =>
-              updatePending(id, (ps) => (ok ? ps.map((p) => (p.key === key ? { ...p, sent: true } : p)) : ps.filter((p) => p.key !== key)));
+            updatePending(id, (ps) => [
+              ...ps,
+              { key, clientMsgId, text, ...(now ? { now: true } : {}), sent: false, at: Date.now(), afterOffset: endRef.current, log: logRef.current },
+            ]);
+            return { key, clientMsgId };
           }}
         />
       ) : (
@@ -1716,14 +1775,13 @@ export function Composer(props: {
   slash?: boolean;
   agent?: SessionInfo['agent'];
   onInteractive?: () => void;
-  onPending: (text: string) => (ok: boolean) => void;
+  onQueuePending: (text: string, now: boolean) => { key: number; clientMsgId: string } | null;
   /** Claude Code's suggested next message: shown in the empty box, sent as is with 发送 / Enter */
   suggestion?: string;
 }) {
-  const { sessionId, status, onPending } = props;
+  const { sessionId, status, onQueuePending } = props;
   const draftKey = `tw:draft:${sessionId}`;
   const [text, setText] = useState(() => store.get(draftKey) || '');
-  const [sending, setSending] = useState(false);
   const [err, setErr] = useState('');
   const ta = useRef<HTMLTextAreaElement>(null);
   const coarse = coarsePointer;
@@ -1893,38 +1951,44 @@ export function Composer(props: {
     upload(pasted);
   };
 
-  // optimistic: clear the box and show the message at once, the request runs behind it
-  // now: Claude Code's "send now" (Ctrl+X Ctrl+S), into the conversation instead of queued
-  const send = async (now = false) => {
+  // optimistic: clear the box and enqueue into the per-session strict FIFO sendQueue so rapid
+  // sends or flaky networks never reorder or concatenate messages.
+  // now: Claude Code's "send now" (Ctrl+X Ctrl+S) / AGY's Alt+M, into the conversation right away
+  const send = (now = false) => {
     const raw = text.trim() ? text : hint;
     // Codex and Claude switch to shell mode when a message starts with "!" (old image drafts)
     const msg = props.agent === 'bash' ? raw : withoutLeadingImageBang(raw);
-    if (!msg.trim() || sending || uploading) return;
-    setSending(true);
+    if (!msg.trim() || uploading) return;
     setErr('');
     update('');
     // slash commands don't show up as chat messages: no placeholder bubble for them
     // /commands and !shell lines never show up as a message of yours in the log
     // (a path like /mnt/data/... is a message, not a command)
     const isCommand = /^\s*(!|\/[\w:-]+(\s|$))/.test(msg);
-    const done = isCommand ? () => {} : onPending(msg);
-    try {
-      await api('POST', `/_tw/api/sessions/${sessionId}/input`, now ? { text: msg, now } : { text: msg });
-      done(true);
-      // menus like /model or /usage are operated in the TUI itself
-      if (props.slash && isInteractive(msg, props.agent)) props.onInteractive?.();
-    } catch (e: any) {
-      done(false);
-      setErr(e.message);
-      // give the text back unless something new was typed meanwhile
-      setText((cur) => {
-        const restored = cur ? cur : msg;
-        store.set(draftKey, restored || null);
-        return restored;
-      });
-    } finally {
-      setSending(false);
-    }
+    const pendingMeta = isCommand ? null : onQueuePending(msg, now);
+    const key = pendingMeta?.key ?? Date.now() + Math.random();
+    const clientMsgId = pendingMeta?.clientMsgId ?? newClientMsgId();
+    const slashInteractive = !!(props.slash && isInteractive(msg, props.agent));
+    sendQueue.enqueue({
+      sessionId,
+      key,
+      clientMsgId,
+      text: msg,
+      now,
+      onPhase: (phase, error) => {
+        if (pendingMeta) {
+          applySendPhase(sessionId, key, phase, error);
+        } else if (phase === 'failed') {
+          setErr(error || '发送失败');
+          setText((cur) => {
+            const restored = cur ? cur : msg;
+            store.set(draftKey, restored || null);
+            return restored;
+          });
+        }
+        if (phase === 'sent' && slashInteractive) props.onInteractive?.();
+      },
+    });
   };
 
   const key = (keys: string[]) => api('POST', `/_tw/api/sessions/${sessionId}/keys`, { keys }).catch((e) => setErr(e.message));
@@ -2143,13 +2207,13 @@ export function Composer(props: {
             title={props.agent === 'agy' ? '立即插入对话，不等这一轮做完（Ctrl+Enter / Alt+M）' : '立即插入对话，不等这一轮做完（Ctrl+X Ctrl+S）'}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => send(true)}
-            disabled={sending || uploading || !text.trim()}
+            disabled={uploading || !text.trim()}
           >
             {coarse ? <Icon.zap /> : '立即插入'}
           </button>
         )}
-        <button class={`primary send ${coarse ? 'round' : ''}`} aria-label="发送" onMouseDown={(e) => e.preventDefault()} onClick={() => send()} disabled={sending || uploading || (!text.trim() && !hint)}>
-          {sending ? '…' : coarse ? <Icon.send /> : '发送'}
+        <button class={`primary send ${coarse ? 'round' : ''}`} aria-label="发送" onMouseDown={(e) => e.preventDefault()} onClick={() => send()} disabled={uploading || (!text.trim() && !hint)}>
+          {coarse ? <Icon.send /> : '发送'}
         </button>
       </div>
     </div>

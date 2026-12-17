@@ -64,3 +64,30 @@ test('pending: parsePending persists across refresh, drops expired entries, and 
   ]);
   assert.deepEqual(parsePending('not-json', now), []);
 });
+
+test('pending: clears messages concatenated without a newline (even out of order) without false positives', () => {
+  const ps: Pending[] = [
+    { key: 1, text: '对了我看ggml好几个代码文件都巨大无比 要设计一下进行解耦', sent: true, at: 1000, afterOffset: 500, log: 'a.jsonl' },
+    { key: 2, text: '好好设计一下吧', sent: true, at: 2000, afterOffset: 500, log: 'a.jsonl' },
+  ];
+  const mergedNoNl = userItem('600:0', '好好设计一下吧对了我看ggml好几个代码文件都巨大无比 要设计一下进行解耦', { at: 3000 });
+  assert.deepEqual(reconcilePending(ps, [mergedNoNl], { log: 'a.jsonl', allowFallback: true }), []);
+
+  // Must NOT falsely clear an unrelated message that only contains a short pending substring
+  const psShort: Pending[] = [
+    { key: 1, text: '好', sent: true, at: 1000, afterOffset: 500, log: 'a.jsonl' },
+    { key: 2, text: '设计', sent: true, at: 2000, afterOffset: 500, log: 'a.jsonl' },
+  ];
+  const unrelated = userItem('600:0', '好吧我们重新设计一下整个架构方案', { at: 3000 });
+  assert.equal(reconcilePending(psShort, [unrelated], { log: 'a.jsonl', allowFallback: false }).length, 2);
+});
+
+test('pending: parsePending marks queued/retrying entries as lost and preserves clientMsgId', () => {
+  const now = 100_000_000;
+  const raw = JSON.stringify([
+    { key: 1, text: 'waiting behind #0', sent: false, queued: true, clientMsgId: 'm-1', at: now - 2_000 },
+  ]);
+  assert.deepEqual(parsePending(raw, now), [
+    { key: 1, text: 'waiting behind #0', sent: false, lost: true, clientMsgId: 'm-1', error: '页面刷新前尚未发出', at: now - 2_000 },
+  ]);
+});

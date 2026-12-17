@@ -7,11 +7,21 @@ export interface Pending {
   text: string;
   sent: boolean;
   at: number;
+  /** Stable idempotency ID sent as clientMsgId so network retries never double-paste. */
+  clientMsgId?: string;
+  /** Whether the user requested immediate insertion (send-now). */
+  now?: boolean;
+  /** Waiting in the client FIFO queue behind an earlier unsent message. */
+  queued?: boolean;
+  /** Transient network failure: automatically retrying in order. */
+  retrying?: boolean;
+  /** Last send error message (shown on retrying/failed bubbles). */
+  error?: string;
   /** Transcript byte offset when sent; log items before this offset cannot match this message. */
   afterOffset?: number;
   /** Transcript file identity when sent, so afterOffset is only compared within the same log. */
   log?: string;
-  /** Sent, but the agent went quiet without it ever reaching the log: shown with 重发 instead of dropped. */
+  /** Sent but never reached the log (or failed to send): shown with 重发 instead of dropped. */
   lost?: boolean;
 }
 
@@ -42,16 +52,20 @@ export function parsePending(raw: string | null, now = Date.now()): Pending[] {
     for (const p of arr) {
       if (!p || typeof p.key !== 'number' || typeof p.text !== 'string' || typeof p.at !== 'number') continue;
       if (now - p.at >= PENDING_MS) continue;
+      const neverSent = Boolean(p.queued || p.retrying || (!p.sent && p.lost));
       out.push({
         key: p.key,
         text: p.text,
-        // After a reload, an in-flight POST either finished on the server or was aborted; mark as
-        // sent so the idle-timeout detector can offer 重发 instead of sticking on "发送中…".
-        sent: true,
+        // Queued/retrying messages had not been accepted by the server before reload: surface 重发 right away.
+        // An in-flight POST may have reached the server: mark sent so reconciliation / idle-timeout handles it.
+        sent: neverSent ? false : true,
         at: p.at,
+        ...(typeof p.clientMsgId === 'string' ? { clientMsgId: p.clientMsgId } : {}),
+        ...(p.now ? { now: true } : {}),
         ...(typeof p.afterOffset === 'number' ? { afterOffset: p.afterOffset } : {}),
         ...(typeof p.log === 'string' ? { log: p.log } : {}),
-        ...(p.lost ? { lost: true } : {}),
+        ...(p.lost || neverSent ? { lost: true } : {}),
+        ...(typeof p.error === 'string' ? { error: p.error } : neverSent ? { error: '页面刷新前尚未发出' } : {}),
       });
     }
     return out;
@@ -158,6 +172,29 @@ export function reconcilePending(
       if (/\[Image #\d+\]/.test(it.text) && HAS_IMAGE_REF.test(p.text)) {
         matched.add(idx);
         continue;
+      }
+    }
+
+    if (!matched.size) {
+      // 5. Fallback for messages concatenated without a newline (or out-of-order merge in TUI):
+      // only matches when a subset of eligible pending items cleanly accounts for 100% of normA.
+      const cands = left
+        .map((p, idx) => ({ idx, normP: norm(p.text) }))
+        .filter((c) => c.normP.length >= 2 && eligible(left[c.idx], it, opts.log))
+        .sort((a, b) => b.normP.length - a.normP.length);
+      if (cands.length >= 2) {
+        let rem = normA;
+        const picked: number[] = [];
+        for (const c of cands) {
+          const at = rem.indexOf(c.normP);
+          if (at !== -1) {
+            rem = `${rem.slice(0, at)} ${rem.slice(at + c.normP.length)}`;
+            picked.push(c.idx);
+          }
+        }
+        if (picked.length >= 2 && !rem.trim()) {
+          for (const idx of picked) matched.add(idx);
+        }
       }
     }
 

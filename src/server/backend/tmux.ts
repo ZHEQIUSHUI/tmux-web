@@ -141,6 +141,9 @@ class ControlStream extends EventEmitter implements PaneStream {
   }
 }
 
+let bufSeq = 0;
+const nextBuf = () => `tw-in-${process.pid}-${Date.now()}-${++bufSeq}`;
+
 export class TmuxBackend implements SessionBackend {
   async has(t: PaneTarget) {
     try {
@@ -175,12 +178,12 @@ export class TmuxBackend implements SessionBackend {
   }
 
   async paste(t: PaneTarget, text: string) {
-    const buf = `tw-in-${process.pid}-${Date.now()}`;
+    const buf = nextBuf();
     await run(t, ['load-buffer', '-b', buf, '-', ';', 'paste-buffer', '-p', '-d', '-b', buf, '-t', target(t)], text);
   }
 
   async submit(t: PaneTarget, text: string, keys = ['Enter']) {
-    const buf = `tw-in-${process.pid}-${Date.now()}`;
+    const buf = nextBuf();
     // one tmux invocation: paste, give the TUI a moment to take the paste in (run-shell blocks
     // tmux's command queue, so the pause happens inside tmux), then Enter (or the given keys)
     // prettier-ignore

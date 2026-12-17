@@ -125,6 +125,10 @@ export class LiveSession extends EventEmitter {
   private retries = 0;
   private starting: Promise<void> | null = null;
   private stopped = false;
+  /** Per-session FIFO chain so concurrent /input calls never interleave paste-buffer and Enter. */
+  private inputTail: Promise<void> = Promise.resolve();
+  /** Recently submitted clientMsgIds (clientMsgId -> timestamp) to deduplicate network retries. */
+  private seenClientIds = new Map<string, number>();
 
   constructor(public row: SessionRow) {
     super();
@@ -457,6 +461,44 @@ export class LiveSession extends EventEmitter {
 
   get alive() {
     return !!this.stream;
+  }
+
+  /**
+   * Run one input operation strictly sequentially for this session so two overlapping requests
+   * (e.g. mobile network retries or multiple tabs) can never interleave paste-buffer and Enter.
+   * Optional clientMsgId deduplicates retries whose earlier attempt already reached tmux.
+   */
+  serializeInput(clientMsgId: string | undefined, fn: (markSent: () => void) => Promise<void>): Promise<{ dedup: boolean }> {
+    const id = clientMsgId?.trim() || '';
+    const TTL = 10 * 60_000;
+    const run = async (): Promise<{ dedup: boolean }> => {
+      const now = Date.now();
+      if (this.seenClientIds.size > 200) {
+        for (const [k, t] of this.seenClientIds) {
+          if (now - t > TTL) this.seenClientIds.delete(k);
+        }
+      }
+      if (id) {
+        const prev = this.seenClientIds.get(id);
+        if (prev && now - prev < TTL) return { dedup: true };
+      }
+      let marked = false;
+      const markSent = () => {
+        if (id && !marked) {
+          marked = true;
+          this.seenClientIds.set(id, Date.now());
+        }
+      };
+      await fn(markSent);
+      markSent();
+      return { dedup: false };
+    };
+    const next = this.inputTail.then(run, run);
+    this.inputTail = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
   }
 
   /**

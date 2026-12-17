@@ -118,17 +118,39 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T = any>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await fetch(url, {
-    method,
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    credentials: 'same-origin',
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (res.status === 401 && url !== '/_tw/api/login') window.dispatchEvent(new Event('tw:logout'));
-    throw new ApiError(res.status, data.error || `HTTP ${res.status}`);
+export async function api<T = any>(
+  method: string,
+  url: string,
+  body?: unknown,
+  opts?: { signal?: AbortSignal; timeoutMs?: number },
+): Promise<T> {
+  let ctrl: AbortController | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let signal = opts?.signal;
+  if (opts?.timeoutMs && opts.timeoutMs > 0) {
+    ctrl = new AbortController();
+    if (signal) {
+      if (signal.aborted) ctrl.abort(signal.reason);
+      else signal.addEventListener('abort', () => ctrl!.abort(signal!.reason), { once: true });
+    }
+    signal = ctrl.signal;
+    timer = setTimeout(() => ctrl!.abort(new DOMException('请求超时', 'TimeoutError')), opts.timeoutMs);
   }
-  return data as T;
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: 'same-origin',
+      signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 401 && url !== '/_tw/api/login') window.dispatchEvent(new Event('tw:logout'));
+      throw new ApiError(res.status, data.error || `HTTP ${res.status}`);
+    }
+    return data as T;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }

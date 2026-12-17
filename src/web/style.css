@@ -692,15 +692,28 @@ label select {
   opacity: 1;
   outline: 1px dashed color-mix(in srgb, var(--danger) 60%, transparent);
 }
-.pending-tag.lost {
-  color: var(--danger);
+.msg.pending.retrying .bubble {
+  opacity: 0.85;
+  outline: 1px dashed color-mix(in srgb, var(--warn, #d97706) 55%, transparent);
+}
+.pending-tag.lost,
+.pending-tag.retrying,
+.pending-tag.queued {
   display: flex;
   justify-content: flex-end;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
-.pending-tag.lost button {
+.pending-tag.lost {
+  color: var(--danger);
+}
+.pending-tag.retrying {
+  color: var(--warn, #d97706);
+}
+.pending-tag.lost button,
+.pending-tag.retrying button,
+.pending-tag.queued button {
   font-size: 12px;
   padding: 2px 10px;
 }

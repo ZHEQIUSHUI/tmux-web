@@ -286,7 +286,7 @@ export class Screen {
     // necessarily the bottom of the screen in a short session)
     let last = this.term.rows - 1;
     while (last > 0 && !buf.getLine(buf.viewportY + last)?.translateToString(true).trim()) last--;
-    for (let y = last; y >= Math.max(0, last - 15); y--) {
+    for (let y = last; y >= Math.max(0, last - 25); y--) {
       const line = buf.getLine(buf.viewportY + y);
       const text = line?.translateToString(true) ?? '';
       // Empty AGY box trims down to ">" with no trailing space: match both "> text" and bare ">",
@@ -331,7 +331,7 @@ export class Screen {
     const buf = this.term.buffer.active;
     let last = this.term.rows - 1;
     while (last > 0 && !buf.getLine(buf.viewportY + last)?.translateToString(true).trim()) last--;
-    for (let y = last; y >= Math.max(0, last - 15); y--) {
+    for (let y = last; y >= Math.max(0, last - 25); y--) {
       const line = buf.getLine(buf.viewportY + y);
       if (!line || !/^[❯>](\s|$)/.test(line.translateToString(true))) continue;
       const above = buf.getLine(buf.viewportY + y - 1)?.translateToString(true) ?? '';

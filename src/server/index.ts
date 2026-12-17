@@ -697,23 +697,33 @@ route('GET', '/_tw/api/streams', (req, res, _p, url) => {
 
 route('POST', '/_tw/api/sessions/:id/input', async (req, res, [id]) => {
   const { live } = sessionFor(requireUser(req), id, 'control');
-  const { text, submit = true, now = false } = await readJson(req);
+  const { text, submit = true, now = false, clientMsgId } = await readJson(req);
   if (typeof text !== 'string') throw new HttpError(400, 'text required');
+  if (clientMsgId !== undefined && (typeof clientMsgId !== 'string' || clientMsgId.length > 128)) throw new HttpError(400, 'invalid clientMsgId');
   if (!live.alive) throw new HttpError(409, 'session 已停止');
-  if (text) await live.clearPromptInput();
-  if (text && submit) {
-    // Claude Code's Ctrl+X Ctrl+S: into the conversation right away, not queued behind the current turn.
-    // AGY: Enter queues the prompt, then Alt+M ("alt+m to send immediately") dispatches it immediately.
-    const keys = now && live.row.agent === 'claude' ? ['C-x', 'C-s'] : ['Enter'];
-    await backend.submit(live.target, text, keys);
-    await live.confirmSubmitted(keys);
-    if (now && live.row.agent === 'agy') {
-      await new Promise((r) => setTimeout(r, 140));
-      await backend.keys(live.target, ['M-m']);
+  const { dedup } = await live.serializeInput(clientMsgId, async (markSent) => {
+    if (!live.alive) throw new HttpError(409, 'session 已停止');
+    if (text) await live.clearPromptInput();
+    if (text && submit) {
+      // Claude Code's Ctrl+X Ctrl+S: into the conversation right away, not queued behind the current turn.
+      // AGY: Enter queues the prompt, then Alt+M ("alt+m to send immediately") dispatches it immediately.
+      const keys = now && live.row.agent === 'claude' ? ['C-x', 'C-s'] : ['Enter'];
+      await backend.submit(live.target, text, keys);
+      markSent();
+      await live.confirmSubmitted(keys);
+      if (now && live.row.agent === 'agy') {
+        await new Promise((r) => setTimeout(r, 140));
+        await backend.keys(live.target, ['M-m']);
+      }
+    } else if (text) {
+      await backend.paste(live.target, text);
+      markSent();
+    } else if (submit) {
+      await backend.keys(live.target, ['Enter']);
+      markSent();
     }
-  } else if (text) await backend.paste(live.target, text);
-  else if (submit) await backend.keys(live.target, ['Enter']);
-  sendJson(req, res, 200, { ok: true });
+  });
+  sendJson(req, res, 200, dedup ? { ok: true, dedup: true } : { ok: true });
 });
 
 /**
