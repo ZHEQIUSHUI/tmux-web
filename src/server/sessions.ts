@@ -1371,6 +1371,17 @@ export async function deleteSession(id: number, opts?: { removeWorktree?: boolea
   hub.emit('list');
 }
 
+export function updateSessionAutoContinue(id: number, patch: unknown): AutoContinueConfig | null {
+  const row = q.sessionById.get(id);
+  if (!row || row.agent === 'bash') return null;
+  const s = live.get(id);
+  if (s) return s.setAutoContinue(patch);
+  const next = normalizeAutoContinue(patch, parseAutoContinue(row.auto_continue));
+  q.setAutoContinue.run(JSON.stringify(next), id);
+  hub.emit('list');
+  return next;
+}
+
 export function updateSession(id: number, patch: { name?: string; groupId?: number | null; share?: Share; args?: string }) {
   const row = q.sessionById.get(id);
   if (!row) return;

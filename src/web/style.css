@@ -4658,26 +4658,6 @@ button,
   gap: 6px;
   flex-wrap: wrap;
 }
-.ac-inline-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.ac-inline-row input:not(.ac-num) {
-  flex: 1;
-  min-width: 0;
-}
-.ac-num {
-  width: 64px !important;
-  flex: none !important;
-  text-align: center;
-}
-.ac-sub-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
 .ac-banner {
   display: flex;
   align-items: center;

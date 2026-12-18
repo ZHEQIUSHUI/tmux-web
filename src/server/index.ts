@@ -31,6 +31,7 @@ import {
   sessionView,
   suggestDirs,
   updateSession,
+  updateSessionAutoContinue,
   type Access,
   type LiveSession,
 } from './sessions.js';
@@ -209,8 +210,7 @@ route('PATCH', '/_tw/api/sessions/:id', async (req, res, [id]) => {
     updateSession(row.id, { args: b.args.replace(/[\r\n]/g, ' ').trim().slice(0, 500) });
   }
   if (b.autoContinue && typeof b.autoContinue === 'object' && row.agent !== 'bash') {
-    const live = getLive(row.id);
-    if (live) live.setAutoContinue(b.autoContinue);
+    updateSessionAutoContinue(row.id, b.autoContinue);
   }
   const changesMore = b.name !== undefined || b.groupId !== undefined || b.share !== undefined;
   if (!changesMore) return sendJson(req, res, 200, { ok: true });

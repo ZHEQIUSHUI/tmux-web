@@ -576,31 +576,7 @@ export function ClaudePanel(props: {
   const mode = st?.mode || st?.permissionMode || '';
   const codexPermDetail = isCodex && (st?.approvalPolicy || st?.sandboxPolicy) ? `（${[st.approvalPolicy, st.sandboxPolicy].filter(Boolean).join(' · ')}）` : '';
   const pct = st?.contextTokens && st?.contextWindow ? Math.round((st.contextTokens / st.contextWindow) * 100) : null;
-  const initAc = props.autoContinue ?? props.session.autoContinue ?? { enabled: false, intervalMin: 30, prompt: '继续', maxRetries: 16 };
-  const [acEnabled, setAcEnabled] = useState(initAc.enabled);
-  const [acInterval, setAcInterval] = useState(String(initAc.intervalMin));
-  const [acPrompt, setAcPrompt] = useState(initAc.prompt);
-  const [acMax, setAcMax] = useState(String(initAc.maxRetries));
-  const [acSaving, setAcSaving] = useState(false);
-  const [acSaved, setAcSaved] = useState(false);
-  const saveAc = async (enabledVal = acEnabled) => {
-    setAcSaving(true);
-    setAcSaved(false);
-    try {
-      await api('PATCH', `/_tw/api/sessions/${props.session.id}`, {
-        autoContinue: {
-          enabled: enabledVal,
-          intervalMin: Math.max(1, Math.min(240, Number(acInterval) || 30)),
-          prompt: acPrompt.trim() || '继续',
-          maxRetries: Math.max(0, Math.min(200, Number(acMax) >= 0 && acMax.trim() !== '' ? Number(acMax) : 16)),
-        },
-      });
-      setAcSaved(true);
-      setTimeout(() => setAcSaved(false), 1600);
-    } finally {
-      setAcSaving(false);
-    }
-  };
+  const ac = props.autoContinue ?? props.session.autoContinue;
   const act = (cmd: string, confirmText?: string) => () => {
     if (confirmText && !confirm(confirmText)) return;
     props.run(cmd);
@@ -645,6 +621,13 @@ export function ClaudePanel(props: {
           <b>{st?.contextTokens ? `${fmtTokens(st.contextTokens)} / ${fmtTokens(st.contextWindow!)}${pct !== null ? `（${pct}%）` : ''}` : '—'}</b>
           {isClaude && props.canControl && <button onClick={act('/context')}>明细…</button>}
         </div>
+        {ac?.enabled && (
+          <div class="cp-row" title="可在右上角「会话设置」里修改或关闭">
+            <span class="dim">错误守护</span>
+            <b>每 {ac.intervalMin} 分钟发「{ac.prompt.slice(0, 16)}」</b>
+            <span class="dim small">会话设置</span>
+          </div>
+        )}
         {isClaude && props.usage && (
           <div class="cp-usages">
             {props.usage.week && <UsageRow label="本周额度" w={props.usage.week} />}
@@ -691,47 +674,6 @@ export function ClaudePanel(props: {
                 </button>
               )}
             </div>
-          </div>
-        )}
-        {props.canControl && (
-          <div class="wt-box ac-box">
-            <label class="wt-check">
-              <input
-                type="checkbox"
-                checked={acEnabled}
-                disabled={acSaving}
-                onChange={(e) => {
-                  const next = (e.target as HTMLInputElement).checked;
-                  setAcEnabled(next);
-                  void saveAc(next);
-                }}
-              />
-              <span>API 错误自动继续（仅报错停住时定时发送）</span>
-            </label>
-            {acEnabled && (
-              <>
-                <div class="ac-chips">
-                  {[5, 15, 30, 60].map((m) => (
-                    <button type="button" key={m} class={`chip${Number(acInterval) === m ? ' on' : ''}`} onClick={() => setAcInterval(String(m))}>
-                      {m} 分
-                    </button>
-                  ))}
-                </div>
-                <div class="ac-inline-row">
-                  <input type="number" min={1} max={240} class="ac-num" value={acInterval} onInput={(e) => setAcInterval((e.target as HTMLInputElement).value)} title="间隔分钟数" />
-                  <span class="dim small">分后发</span>
-                  <input value={acPrompt} onInput={(e) => setAcPrompt((e.target as HTMLInputElement).value)} placeholder="继续" maxLength={500} />
-                  <button type="button" class="primary small-btn" disabled={acSaving} onClick={() => void saveAc(true)}>
-                    {acSaved ? '已保存' : '保存'}
-                  </button>
-                </div>
-                <div class="ac-sub-row dim small">
-                  <span>上限：</span>
-                  <input type="number" min={0} max={200} class="ac-num" value={acMax} onInput={(e) => setAcMax((e.target as HTMLInputElement).value)} title="最多连续重试次数，0 为不限" />
-                  <span>次（0 不限）· 恢复运行或正常结束不会触发</span>
-                </div>
-              </>
-            )}
           </div>
         )}
         {props.canControl && (

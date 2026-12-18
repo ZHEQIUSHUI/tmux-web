@@ -414,6 +414,7 @@ export function NewSession({ me, at, onClose, onCreated }: { me: Me; at?: { host
 export function SessionSettings({ me, session, folders, onClose }: { me: Me; session: SessionInfo; folders: Folder[]; onClose: () => void }) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
   const initialArgs = (session.args ?? '').trim();
   const [args, setArgs] = useState(initialArgs);
   const argsChanged = args.trim() !== initialArgs;
@@ -435,7 +436,22 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
   const owner = session.canManage ?? (session.owner === me.username || (me.role === 'admin' && me.seeAllSessions));
   const save = async (e: Event) => {
     e.preventDefault();
+    if (busy) return;
     const f = Object.fromEntries(new FormData(e.target as HTMLFormElement)) as Record<string, string>;
+    setErr('');
+    if (session.access === 'control' && session.agent !== 'bash' && acEnabled) {
+      const iv = Number(acInterval.trim());
+      if (!acInterval.trim() || !Number.isFinite(iv) || iv < 1 || iv > 240) {
+        setErr('重试间隔请填写 1 到 240 之间的数字（分钟）');
+        return;
+      }
+      const mr = acMax.trim() === '' ? 16 : Number(acMax.trim());
+      if (!Number.isFinite(mr) || mr < 0 || mr > 200) {
+        setErr('最多连续重试次数请填写 0 到 200 之间的数字（0 表示不限）');
+        return;
+      }
+    }
+    setBusy(true);
     try {
       const patch: Record<string, unknown> = {};
       if (session.access === 'control') {
@@ -444,9 +460,9 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
           patch.args = args.trim();
           patch.autoContinue = {
             enabled: acEnabled,
-            intervalMin: Math.max(1, Math.min(240, Number(acInterval) || 30)),
+            intervalMin: Math.max(1, Math.min(240, Math.round(Number(acInterval) || 30))),
             prompt: acPrompt.trim() || '继续',
-            maxRetries: Math.max(0, Math.min(200, Number(acMax) >= 0 && acMax.trim() !== '' ? Number(acMax) : 16)),
+            maxRetries: Math.max(0, Math.min(200, acMax.trim() !== '' && Number.isFinite(Number(acMax)) ? Math.round(Number(acMax)) : 16)),
           };
         }
       }
@@ -454,9 +470,12 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
       if (Object.keys(patch).length) await api('PATCH', `/_tw/api/sessions/${session.id}`, patch);
       const folderId = f.folderId ? Number(f.folderId) : null;
       if (folderId !== session.folderId) await api('PUT', `/_tw/api/sessions/${session.id}/folder`, { folderId });
-      onClose();
+      setSaved(true);
+      setTimeout(onClose, 320);
     } catch (e: any) {
-      setErr(e.message);
+      setErr(e?.message || '保存失败');
+    } finally {
+      setBusy(false);
     }
   };
   const restart = async () => {
@@ -513,7 +532,7 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
   };
   return (
     <Modal title="会话设置" onClose={onClose}>
-      <form onSubmit={save} class="form">
+      <form onSubmit={save} class="form" noValidate>
         <p class="dim small">
           {AGENT_LABEL[session.agent]} · {session.host}:{session.cwd} · 创建者 {session.owner}
           {wtInfo && <span class="tag wt-tag">Worktree · {wtInfo.branch || 'detached'}</span>}
@@ -567,11 +586,11 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
                   <div class="row2">
                     <label>
                       间隔（分钟，1–240）
-                      <input type="number" min={1} max={240} value={acInterval} onInput={(e) => setAcInterval((e.target as HTMLInputElement).value)} />
+                      <input type="text" inputMode="numeric" value={acInterval} onInput={(e) => setAcInterval((e.target as HTMLInputElement).value)} placeholder="30" />
                     </label>
                     <label>
                       最多连续重试（0 = 不限）
-                      <input type="number" min={0} max={200} value={acMax} onInput={(e) => setAcMax((e.target as HTMLInputElement).value)} />
+                      <input type="text" inputMode="numeric" value={acMax} onInput={(e) => setAcMax((e.target as HTMLInputElement).value)} placeholder="16" />
                     </label>
                   </div>
                   <label>
@@ -605,9 +624,10 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
             </span>
           </label>
         )}
+        {err && <p class="error">{err}</p>}
         <div class="row-actions">
-          <button class="primary" disabled={busy}>
-            保存
+          <button type="submit" class="primary" disabled={busy || saved}>
+            {saved ? '✓ 已保存' : busy ? '保存中…' : '保存'}
           </button>
           {session.access === 'control' && (
             <button
@@ -626,7 +646,6 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
             </button>
           )}
         </div>
-        {err && <p class="error">{err}</p>}
       </form>
     </Modal>
   );
