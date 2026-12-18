@@ -97,6 +97,57 @@ async function readyHost(id: number): Promise<Host> {
 /** How long a busy agent's screen may stay still before a missing busy marker counts as idle. */
 const STILL_BUSY_MS = 5000;
 
+export interface AutoContinueConfig {
+  enabled: boolean;
+  /** Minutes to wait after an API error before sending the prompt (1..240, default 30). */
+  intervalMin: number;
+  /** Prompt sent on API error recovery (default '继续'). */
+  prompt: string;
+  /** Maximum consecutive auto-retries before pausing (0 = unlimited, default 16). */
+  maxRetries: number;
+}
+
+export interface AutoContinueState extends AutoContinueConfig {
+  /** Detected API error line currently halting the session, or '' if healthy. */
+  apiError: string;
+  /** Epoch ms when the next auto-continue prompt will fire, or null if not armed. */
+  nextAt: number | null;
+  /** Consecutive auto-continue sends since the last clean turn or manual input. */
+  attempts: number;
+  /** Epoch ms of the most recent auto-continue send, or null. */
+  lastSentAt: number | null;
+  /** True when maxRetries was reached and automatic retries paused. */
+  paused: boolean;
+}
+
+export const DEFAULT_AUTO_CONTINUE: AutoContinueConfig = {
+  enabled: false,
+  intervalMin: 30,
+  prompt: '继续',
+  maxRetries: 16,
+};
+
+export function normalizeAutoContinue(raw: unknown, base: AutoContinueConfig = DEFAULT_AUTO_CONTINUE): AutoContinueConfig {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const enabled = typeof obj.enabled === 'boolean' ? obj.enabled : base.enabled;
+  const rawInt = Number(obj.intervalMin);
+  const intervalMin = Number.isFinite(rawInt) ? Math.min(240, Math.max(1, Math.round(rawInt))) : base.intervalMin;
+  const rawPrompt = typeof obj.prompt === 'string' ? obj.prompt.replace(/\r\n?/g, '\n').trim().slice(0, 500) : base.prompt;
+  const prompt = rawPrompt || DEFAULT_AUTO_CONTINUE.prompt;
+  const rawMax = Number(obj.maxRetries);
+  const maxRetries = Number.isFinite(rawMax) ? Math.min(200, Math.max(0, Math.round(rawMax))) : base.maxRetries;
+  return { enabled, intervalMin, prompt, maxRetries };
+}
+
+export function parseAutoContinue(raw?: string | null): AutoContinueConfig {
+  if (!raw) return { ...DEFAULT_AUTO_CONTINUE };
+  try {
+    return normalizeAutoContinue(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_AUTO_CONTINUE };
+  }
+}
+
 /** Runtime state of one session: control-mode stream, mirrored screen, derived status. */
 export class LiveSession extends EventEmitter {
   status: AgentStatus = 'starting';
@@ -134,6 +185,15 @@ export class LiveSession extends EventEmitter {
   private inputTail: Promise<void> = Promise.resolve();
   /** Recently submitted clientMsgIds (clientMsgId -> timestamp) to deduplicate network retries. */
   private seenClientIds = new Map<string, number>();
+  /** Detected API error line at the bottom of an idle turn ('' when healthy). */
+  apiError = '';
+  private acTimer: NodeJS.Timeout | null = null;
+  private acRecheckTimer: NodeJS.Timeout | null = null;
+  private acNextAt: number | null = null;
+  private acAttempts = 0;
+  private acLastSentAt: number | null = null;
+  private acPaused = false;
+  private acDismissedError = '';
 
   constructor(public row: SessionRow) {
     super();
@@ -281,20 +341,31 @@ export class LiveSession extends EventEmitter {
       if (!this.screen) return;
       await this.screen.flush();
       if (!this.screen) return;
-      const { status, preview, mode, update, background, choices, suggestion: suggested, explicitIdle } = this.screen.analyze();
+      const { status, preview, mode, update, background, choices, suggestion: suggested, explicitIdle, apiError } = this.screen.analyze();
       // a turn that is still held busy (holdBusy) has no suggestion yet; explicit idle (e.g. AGY's "? for shortcuts") drops busy right away
       const st = explicitIdle ? 'idle' : this.holdBusy(status);
       const suggestion = st === 'idle' ? suggested : '';
       const choicesKey = JSON.stringify(choices);
-      if (mode !== this.mode || update !== this.update || background !== this.background || choicesKey !== JSON.stringify(this.choices) || suggestion !== this.suggestion) {
+      const metaChanged = mode !== this.mode || update !== this.update || background !== this.background || choicesKey !== JSON.stringify(this.choices) || suggestion !== this.suggestion;
+      if (metaChanged) {
         this.suggestion = suggestion;
         this.mode = mode;
         this.update = update;
         this.background = background;
         this.choices = choices;
+      }
+      const prevStatus = this.status;
+      const prevPreview = this.preview;
+      this.status = st;
+      this.preview = preview;
+      const acChanged = this.handleAutoContinue(st, st === 'idle' ? apiError : '');
+      if (st !== prevStatus) {
+        this.emit('status', st);
+        hub.emit('status', this.row.id, st);
+      }
+      if (metaChanged || st !== prevStatus || preview !== prevPreview || acChanged) {
         this.emit('state', this.stateView());
       }
-      this.setStatus(st, preview);
     }, 250);
   }
 
@@ -319,6 +390,7 @@ export class LiveSession extends EventEmitter {
     const previewChanged = preview !== this.preview;
     this.status = status;
     this.preview = preview;
+    if (status !== 'idle') this.handleAutoContinue(status, '');
     if (changed) {
       this.emit('status', status);
       hub.emit('status', this.row.id, status);
@@ -334,8 +406,211 @@ export class LiveSession extends EventEmitter {
     if (notable) hub.emit('activity', this.row.id, at);
   }
 
+  autoContinueState(): AutoContinueState {
+    const cfg = parseAutoContinue(this.row.auto_continue);
+    return {
+      ...cfg,
+      apiError: this.apiError,
+      nextAt: this.acNextAt,
+      attempts: this.acAttempts,
+      lastSentAt: this.acLastSentAt,
+      paused: this.acPaused,
+    };
+  }
+
+  private clearAcTimers() {
+    if (this.acTimer) {
+      clearTimeout(this.acTimer);
+      this.acTimer = null;
+    }
+    if (this.acRecheckTimer) {
+      clearTimeout(this.acRecheckTimer);
+      this.acRecheckTimer = null;
+    }
+  }
+
+  /**
+   * Update API-error auto-continue watchdog whenever screen status / detected API error changes.
+   * Strict invariants:
+   * - Never arms unless status === 'idle' AND an explicit API error sits at the bottom of the turn.
+   * - Immediately cancels any armed countdown if the agent auto-reconnects (becomes 'busy'/'waiting').
+   * - Resets attempts to 0 once a turn finishes cleanly without an API error.
+   */
+  handleAutoContinue(status: AgentStatus, detectedError: string): boolean {
+    if (this.row.agent === 'bash') return false;
+    const before = `${this.apiError}|${this.acNextAt}|${this.acAttempts}|${this.acPaused}`;
+    if (status !== 'idle') {
+      this.apiError = '';
+      this.acDismissedError = '';
+      this.clearAcTimers();
+      this.acNextAt = null;
+      return `${this.apiError}|${this.acNextAt}|${this.acAttempts}|${this.acPaused}` !== before;
+    }
+    if (!detectedError) {
+      // Clean idle completion (or healthy standby): reset everything and never auto-send.
+      this.apiError = '';
+      this.acDismissedError = '';
+      this.acAttempts = 0;
+      this.acPaused = false;
+      this.clearAcTimers();
+      this.acNextAt = null;
+      return `${this.apiError}|${this.acNextAt}|${this.acAttempts}|${this.acPaused}` !== before;
+    }
+    this.apiError = detectedError;
+    this.armAutoContinue();
+    return `${this.apiError}|${this.acNextAt}|${this.acAttempts}|${this.acPaused}` !== before;
+  }
+
+  private armAutoContinue() {
+    const cfg = parseAutoContinue(this.row.auto_continue);
+    if (!cfg.enabled || this.row.agent === 'bash' || !this.alive || this.status !== 'idle' || !this.apiError) {
+      if (this.acTimer) {
+        clearTimeout(this.acTimer);
+        this.acTimer = null;
+      }
+      this.acNextAt = null;
+      return;
+    }
+    if (this.acDismissedError && this.acDismissedError === this.apiError) {
+      if (this.acTimer) {
+        clearTimeout(this.acTimer);
+        this.acTimer = null;
+      }
+      this.acNextAt = null;
+      return;
+    }
+    if (cfg.maxRetries > 0 && this.acAttempts >= cfg.maxRetries) {
+      this.acPaused = true;
+      if (this.acTimer) {
+        clearTimeout(this.acTimer);
+        this.acTimer = null;
+      }
+      this.acNextAt = null;
+      return;
+    }
+    this.acPaused = false;
+    if (this.acTimer) return;
+    const delayMs = cfg.intervalMin * 60_000;
+    this.acNextAt = Date.now() + delayMs;
+    this.acTimer = setTimeout(() => void this.fireAutoContinue(false), delayMs).unref();
+  }
+
+  /** Re-verify screen state at fire time, then send the configured recovery prompt. */
+  async fireAutoContinue(manualNow = false): Promise<boolean> {
+    if (this.acTimer) {
+      clearTimeout(this.acTimer);
+      this.acTimer = null;
+    }
+    this.acNextAt = null;
+    const cfg = parseAutoContinue(this.row.auto_continue);
+    if ((!manualNow && !cfg.enabled) || !this.alive || !this.screen || this.row.agent === 'bash') {
+      this.emit('state', this.stateView());
+      return false;
+    }
+    await this.screen.flush();
+    if (!this.screen) return false;
+    const snap = this.screen.analyze();
+    // Final safety gate: abort if the agent resumed working, is waiting on a menu, or recovered cleanly.
+    if (snap.status !== 'idle' || !snap.apiError) {
+      this.handleAutoContinue(snap.status, snap.apiError);
+      this.emit('state', this.stateView());
+      return false;
+    }
+    // Never stomp on text the user is currently typing into the TUI input box.
+    if (!manualNow && this.screen.hasPromptInput()) {
+      this.armAutoContinue();
+      this.emit('state', this.stateView());
+      return false;
+    }
+    try {
+      await this.serializeInput(undefined, async () => {
+        if (!this.alive) return;
+        await this.clearPromptInput();
+        await backend.submit(this.target, cfg.prompt, ['Enter']);
+        await this.confirmSubmitted(['Enter']);
+      });
+    } catch (e: any) {
+      console.warn(`session ${this.row.id}: auto-continue send failed: ${e?.message || e}`);
+      if (!manualNow) this.armAutoContinue();
+      this.emit('state', this.stateView());
+      return false;
+    }
+    this.acAttempts++;
+    this.acLastSentAt = Date.now();
+    this.acDismissedError = '';
+    hub.emit('autoContinue', this.row.id, {
+      prompt: cfg.prompt,
+      attempt: this.acAttempts,
+      maxRetries: cfg.maxRetries,
+      apiError: snap.apiError,
+    });
+    this.emit('state', this.stateView());
+    // If the agent fails instantly without staying busy long enough to flip status, re-check after 15s
+    // and schedule the next interval if the API error is still sitting on screen.
+    if (this.acRecheckTimer) clearTimeout(this.acRecheckTimer);
+    this.acRecheckTimer = setTimeout(async () => {
+      this.acRecheckTimer = null;
+      if (!this.screen || !this.alive) return;
+      await this.screen.flush();
+      if (!this.screen) return;
+      const after = this.screen.analyze();
+      if (this.handleAutoContinue(after.status, after.status === 'idle' ? after.apiError : '')) {
+        this.emit('state', this.stateView());
+      }
+    }, 15_000).unref();
+    return true;
+  }
+
+  /** Cancel any pending auto-continue timer and reset consecutive retry state on manual user input. */
+  onUserInput() {
+    const changed = this.acNextAt !== null || this.acAttempts > 0 || this.acPaused || !!this.acDismissedError;
+    this.clearAcTimers();
+    this.acNextAt = null;
+    this.acAttempts = 0;
+    this.acPaused = false;
+    this.acDismissedError = '';
+    if (changed) this.emit('state', this.stateView());
+  }
+
+  /** Dismiss the currently armed auto-continue countdown for this specific error occurrence. */
+  cancelAutoContinuePending() {
+    this.clearAcTimers();
+    this.acNextAt = null;
+    this.acDismissedError = this.apiError;
+    this.emit('state', this.stateView());
+  }
+
+  /** Persist and immediately apply updated auto-continue settings (no session restart needed). */
+  setAutoContinue(patch: unknown): AutoContinueConfig {
+    const prev = parseAutoContinue(this.row.auto_continue);
+    const next = normalizeAutoContinue(patch, prev);
+    const json = JSON.stringify(next);
+    q.setAutoContinue.run(json, this.row.id);
+    this.row.auto_continue = json;
+    this.clearAcTimers();
+    this.acNextAt = null;
+    this.acPaused = false;
+    this.acDismissedError = '';
+    if (next.enabled && this.status === 'idle' && this.apiError) {
+      this.armAutoContinue();
+    }
+    this.emit('state', this.stateView());
+    hub.emit('list');
+    return next;
+  }
+
   stateView() {
-    return { status: this.status, preview: this.preview, error: this.error, mode: this.mode, update: this.update, background: this.background, choices: this.choices, suggestion: this.suggestion };
+    return {
+      status: this.status,
+      preview: this.preview,
+      error: this.error,
+      mode: this.mode,
+      update: this.update,
+      background: this.background,
+      choices: this.choices,
+      suggestion: this.suggestion,
+      autoContinue: this.row.agent === 'bash' ? undefined : this.autoContinueState(),
+    };
   }
 
   /**
@@ -674,6 +949,8 @@ export class LiveSession extends EventEmitter {
 
   stop() {
     this.stopped = true;
+    this.clearAcTimers();
+    this.acNextAt = null;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.stream?.close();
@@ -735,6 +1012,7 @@ export function sessionView(user: UserRow) {
       share: row.share,
       adopted: !!row.adopted,
       args: row.args,
+      autoContinue: row.agent === 'bash' ? undefined : parseAutoContinue(row.auto_continue),
       note: row.note,
       folderId: folderOf.get(row.id) ?? null,
       // out of 最近 until its activity moves past this

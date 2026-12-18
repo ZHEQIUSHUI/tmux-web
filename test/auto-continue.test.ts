@@ -1,0 +1,101 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { detectApiError } from '../src/server/screen.js';
+import { LiveSession, normalizeAutoContinue, parseAutoContinue } from '../src/server/sessions.js';
+import type { SessionRow } from '../src/server/db.js';
+
+test('auto-continue: detectApiError catches real AGY/Claude/Codex API failures and rejects normal completions', () => {
+  // Real API / provider / transport errors
+  assert.ok(detectApiError(['● Ran 1 command', '✗ API error: 503 UNAVAILABLE']));
+  assert.ok(detectApiError(['API Error: 529 {"type":"overloaded_error","message":"Overloaded"}']));
+  assert.ok(detectApiError(['■ stream disconnected before completion']));
+  assert.ok(detectApiError(['Error: fetch failed (ECONNRESET)', '  Please try again later.']));
+  assert.ok(detectApiError(['✗ Rate limit exceeded (HTTP 429)']));
+
+  // Normal completed turns — MUST NEVER trigger!
+  assert.equal(detectApiError(['所有测试已经通过，服务重启完成。']), '');
+  assert.equal(detectApiError(['Done! Everything built cleanly with 0 errors.']), '');
+  // Assistant discussing API errors in Chinese or Markdown backticks — MUST NEVER trigger!
+  assert.equal(detectApiError(['检测到 API error 时会自动重试，比如 `API Error: 503`。']), '');
+  assert.equal(detectApiError(['- Handle `RESOURCE_EXHAUSTED` and `503` gracefully']), '');
+  // Agent hit a transient error earlier, auto-reconnected, and finished answering below — MUST NEVER trigger!
+  assert.equal(detectApiError(['✗ API error: 503 UNAVAILABLE', '已自动重连并完成全部代码修改。']), '');
+  assert.equal(detectApiError(['API Error: 529 Overloaded', '● Explored 3 files', '修复完成了。']), '');
+});
+
+test('auto-continue: normalizeAutoContinue clamps ranges and defaults blank prompt', () => {
+  assert.deepEqual(parseAutoContinue(''), { enabled: false, intervalMin: 30, prompt: '继续', maxRetries: 16 });
+  assert.deepEqual(normalizeAutoContinue({ enabled: true, intervalMin: 0, prompt: '   ', maxRetries: 999 }), {
+    enabled: true,
+    intervalMin: 1,
+    prompt: '继续',
+    maxRetries: 200,
+  });
+  assert.deepEqual(normalizeAutoContinue({ enabled: true, intervalMin: 45, prompt: '请继续刚才未完成的训练任务', maxRetries: 0 }), {
+    enabled: true,
+    intervalMin: 45,
+    prompt: '请继续刚才未完成的训练任务',
+    maxRetries: 0,
+  });
+});
+
+test('auto-continue: watchdog only arms on API error, cancels on auto-reconnect/user input, and respects dismiss', () => {
+  const row = {
+    id: 999,
+    host_id: 1,
+    owner_id: 1,
+    group_id: null,
+    share: 'none',
+    name: 'agy-night',
+    agent: 'agy',
+    cwd: '/tmp',
+    args: '',
+    agent_session_id: null,
+    transcript_path: null,
+    tmux_name: null,
+    tmux_socket: null,
+    adopted: 0,
+    note: '',
+    auto_continue: JSON.stringify({ enabled: true, intervalMin: 30, prompt: '继续', maxRetries: 16 }),
+    created_at: 0,
+  } as SessionRow;
+
+  const live = new LiveSession(row);
+  // Pretend stream is alive so armAutoContinue can arm timers
+  (live as any).stream = { close() {} };
+  try {
+    // 1. Healthy idle turn -> never arms
+    live.status = 'idle';
+    live.handleAutoContinue('idle', '');
+    assert.equal(live.autoContinueState().nextAt, null);
+
+    // 2. Idle with real API error -> arms ~30 min ahead
+    live.handleAutoContinue('idle', '✗ API error: 503 UNAVAILABLE');
+    const armed = live.autoContinueState();
+    assert.ok(armed.nextAt && armed.nextAt > Date.now() + 25 * 60_000);
+
+    // 3. Agent auto-reconnects and becomes busy -> immediately cancels countdown
+    live.status = 'busy';
+    live.handleAutoContinue('busy', '');
+    assert.equal(live.autoContinueState().nextAt, null);
+    assert.equal(live.autoContinueState().apiError, '');
+
+    // 4. Re-arms on another API error, then user cancels this occurrence -> stays unarmed for same error
+    live.status = 'idle';
+    live.handleAutoContinue('idle', 'API Error: 529 Overloaded');
+    assert.ok(live.autoContinueState().nextAt !== null);
+    live.cancelAutoContinuePending();
+    assert.equal(live.autoContinueState().nextAt, null);
+    live.handleAutoContinue('idle', 'API Error: 529 Overloaded');
+    assert.equal(live.autoContinueState().nextAt, null);
+
+    // 5. Manual user input clears dismissed state & cancels any timer
+    live.onUserInput();
+    live.handleAutoContinue('idle', 'API Error: 529 Overloaded');
+    assert.ok(live.autoContinueState().nextAt !== null);
+    live.onUserInput();
+    assert.equal(live.autoContinueState().nextAt, null);
+  } finally {
+    live.stop();
+  }
+});

@@ -208,6 +208,10 @@ route('PATCH', '/_tw/api/sessions/:id', async (req, res, [id]) => {
   if (typeof b.args === 'string') {
     updateSession(row.id, { args: b.args.replace(/[\r\n]/g, ' ').trim().slice(0, 500) });
   }
+  if (b.autoContinue && typeof b.autoContinue === 'object' && row.agent !== 'bash') {
+    const live = getLive(row.id);
+    if (live) live.setAutoContinue(b.autoContinue);
+  }
   const changesMore = b.name !== undefined || b.groupId !== undefined || b.share !== undefined;
   if (!changesMore) return sendJson(req, res, 200, { ok: true });
   if (!canManageSession(user, row)) throw new HttpError(403, '只有创建者可以修改');
@@ -708,12 +712,28 @@ route('GET', '/_tw/api/streams', (req, res, _p, url) => {
   }
 });
 
+route('POST', '/_tw/api/sessions/:id/auto-continue/action', async (req, res, [id]) => {
+  const { row, live } = sessionFor(requireUser(req), id, 'control');
+  if (row.agent === 'bash') throw new HttpError(400, 'Shell 会话不支持自动继续');
+  const { action } = await readJson(req);
+  if (action === 'cancel') {
+    live.cancelAutoContinuePending();
+    return sendJson(req, res, 200, { ok: true, autoContinue: live.autoContinueState() });
+  }
+  if (action === 'send-now') {
+    const sent = await live.fireAutoContinue(true);
+    return sendJson(req, res, 200, { ok: sent, autoContinue: live.autoContinueState() });
+  }
+  throw new HttpError(400, 'invalid action');
+});
+
 route('POST', '/_tw/api/sessions/:id/input', async (req, res, [id]) => {
   const { live } = sessionFor(requireUser(req), id, 'control');
   const { text, submit = true, now = false, clientMsgId } = await readJson(req);
   if (typeof text !== 'string') throw new HttpError(400, 'text required');
   if (clientMsgId !== undefined && (typeof clientMsgId !== 'string' || clientMsgId.length > 128)) throw new HttpError(400, 'invalid clientMsgId');
   if (!live.alive) throw new HttpError(409, 'session 已停止');
+  live.onUserInput();
   const { dedup } = await live.serializeInput(clientMsgId, async (markSent) => {
     if (!live.alive) throw new HttpError(409, 'session 已停止');
     if (text) await live.clearPromptInput();
@@ -783,6 +803,7 @@ route('POST', '/_tw/api/sessions/:id/keys', async (req, res, [id]) => {
   const { live } = sessionFor(requireUser(req), id, 'control');
   const { keys } = await readJson(req);
   if (!Array.isArray(keys) || !keys.length || keys.length > 20 || !keys.every((k) => ALLOWED_KEYS.has(k))) throw new HttpError(400, 'invalid keys');
+  live.onUserInput();
   await backend.keys(live.target, keys);
   sendJson(req, res, 200, { ok: true });
 });

@@ -204,6 +204,53 @@ const PROMPT_LINE = /^\s*[│|]?\s*[❯›>](\s|$)/;
 const AGENT_LINE = /^\s*(?:[○●✻✶✳✢·✽*⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷└▸]|Working\s*\()/;
 const NOISE = [/tmux detected · scroll with/];
 
+// Strict API / provider / transport error patterns printed by AGY, Claude Code, and Codex when a
+// turn aborts on a backend failure. Intentionally narrow so normal assistant replies discussing
+// errors never false-positive.
+const API_ERR_GLYPH =
+  /^\s*[✗✕✖✘■⚠!]\s*(?:(?:API|Model|Provider|Stream|Network|Connection|Request|Server|Gateway)\s+(?:error|failed|disconnected|timeout|timed out|unavailable|overloaded|reset|closed)|Error\s*[:(]|Rate\s*limit|Quota|Overloaded|Service\s+unavailable|HTTP\s*(?:429|5\d\d)\b|Failed\s+to\s+(?:fetch|connect|stream|send|call|generate)|Unable\s+to\s+reach)/i;
+const API_ERR_EXPLICIT =
+  /^\s*(?:[✗✕✖✘■⚠!•·-]\s*)?(?:API\s+Error|APIError|APIConnectionError|APIStatusError|InternalServerError|RateLimitError|OverloadedError|FetchError)\s*[:(\s]/i;
+const API_ERR_PREFIX_NET =
+  /^\s*(?:[✗✕✖✘■⚠!]\s*)?(?:Error|Failed|Request failed|Stream disconnected|Connection error|Network error|Rate limit(?:\s+reached|\s+exceeded)?|Service unavailable)\s*[:(\-].*(?:API|500|502|503|504|529|429|overloaded|rate[\s_-]?limit|quota|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|UNAVAILABLE|INTERNAL|timeout|timed out|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|UND_ERR_|socket hang up|fetch failed|connection reset|stream disconnected|stream closed|unexpected EOF|bad gateway|gateway timeout|service unavailable|network|TLS|SSL|proxy|server error|provider|model)/i;
+const API_ERR_STANDALONE =
+  /^\s*(?:[✗✕✖✘■⚠!]\s*)?(?:stream disconnected|connection reset by peer|socket hang up|fetch failed|request timed out|rate limit(?:ed| reached| exceeded)|overloaded(?:_error)?|service unavailable|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|HTTP\s*(?:429|500|502|503|504|529)\b)/i;
+// Lines that are clearly tool summaries, markdown prose/code, or Chinese explanation rather than TUI error banners.
+const NON_API_ERR_LINE = /^\s*(?:[○●└▸#>`]|```|\d+\.\s|-\s+\S|[\u4e00-\u9fff])/;
+
+/**
+ * Detect whether the tail of an idle agent turn ended on a real API / provider / transport error
+ * (as opposed to a normal completed reply or a bash tool error). Returns the matched error line
+ * (trimmed, max 180 chars) or '' if healthy.
+ */
+export function detectApiError(turnNonEmpty: string[]): string {
+  // Look only at the last 5 non-empty lines of the current turn (right above the input box).
+  const tail = turnNonEmpty.slice(-5);
+  if (!tail.length) return '';
+  // Check from the bottom up; if normal assistant prose appeared below an earlier error
+  // (e.g. the agent auto-reconnected and finished answering), return '' immediately.
+  let proseAfter = 0;
+  let wrapAfter = 0;
+  for (let i = tail.length - 1; i >= 0; i--) {
+    const clean = tail[i].replace(/^\s*│\s?/, '').replace(/\s?│\s*$/, '').trim();
+    if (!clean) continue;
+    // Skip short hint footers like "(ctrl+o to expand)" or "Press Enter to retry"
+    if (/^\(?(?:ctrl\+|esc |press |tip:|retrying\b)/i.test(clean)) continue;
+    if (NON_API_ERR_LINE.test(clean) || /`[^`]*`/.test(clean)) {
+      proseAfter++;
+      return '';
+    }
+    if (API_ERR_GLYPH.test(clean) || API_ERR_EXPLICIT.test(clean) || API_ERR_PREFIX_NET.test(clean) || API_ERR_STANDALONE.test(clean)) {
+      if (proseAfter > 0) return '';
+      return clean.slice(0, 180);
+    }
+    // Allow up to 2 short wrapped continuation lines right below a multiline API error message
+    wrapAfter++;
+    if (wrapAfter > 2) return '';
+  }
+  return '';
+}
+
 /**
  * Server-side terminal emulator mirroring a pane. Gives us the exact current screen without
  * asking tmux, which feeds both the live preview of the chat view and the web terminal snapshot.
@@ -359,7 +406,7 @@ export class Screen {
   }
 
   /** Classify the agent's state and pull out the text it is producing right now. */
-  analyze(): { status: AgentStatus; preview: string; mode: string; update: boolean; background: string; choices: Choices | null; suggestion: string; explicitIdle?: boolean } {
+  analyze(): { status: AgentStatus; preview: string; mode: string; update: boolean; background: string; choices: Choices | null; suggestion: string; explicitIdle?: boolean; apiError: string } {
     const lines = this.lines().filter((l) => !NOISE.some((re) => re.test(l)));
     while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
     // Claude Code's footer shows the live permission mode ("⏵⏵ auto mode on", "⏸ plan mode on", ...)
@@ -429,7 +476,8 @@ export class Screen {
     while (tail.length && !tail[0].trim()) tail.shift();
     // background work Claude Code is keeping alive ("1 shell, 1 monitor"); "← 1 agent" is just a hint
     const background = BACKGROUND.exec(footer)?.[0] ?? '';
-    return { status, preview: steadyPreview(tail.join('\n')), mode, update, background, choices: waiting ? choices : null, suggestion: status === 'idle' ? this.promptSuggestion() : '', explicitIdle };
+    const apiError = status === 'idle' ? detectApiError(turnNonEmpty) : '';
+    return { status, preview: steadyPreview(tail.join('\n')), mode, update, background, choices: waiting ? choices : null, suggestion: status === 'idle' ? this.promptSuggestion() : '', explicitIdle, apiError };
   }
 
   dispose() {

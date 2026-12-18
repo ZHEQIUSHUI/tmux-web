@@ -417,6 +417,11 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
   const initialArgs = (session.args ?? '').trim();
   const [args, setArgs] = useState(initialArgs);
   const argsChanged = args.trim() !== initialArgs;
+  const initAc = session.autoContinue ?? { enabled: false, intervalMin: 30, prompt: '继续', maxRetries: 16 };
+  const [acEnabled, setAcEnabled] = useState(initAc.enabled);
+  const [acInterval, setAcInterval] = useState(String(initAc.intervalMin));
+  const [acPrompt, setAcPrompt] = useState(initAc.prompt);
+  const [acMax, setAcMax] = useState(String(initAc.maxRetries));
   const [wtInfo, setWtInfo] = useState<{ isWorktree: boolean; branch?: string; dirty?: boolean } | null>(null);
   const [removeWt, setRemoveWt] = useState(false);
   useEffect(() => {
@@ -435,7 +440,15 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
       const patch: Record<string, unknown> = {};
       if (session.access === 'control') {
         patch.note = f.note ?? '';
-        if (session.agent !== 'bash') patch.args = args.trim();
+        if (session.agent !== 'bash') {
+          patch.args = args.trim();
+          patch.autoContinue = {
+            enabled: acEnabled,
+            intervalMin: Math.max(1, Math.min(240, Number(acInterval) || 30)),
+            prompt: acPrompt.trim() || '继续',
+            maxRetries: Math.max(0, Math.min(200, Number(acMax) >= 0 && acMax.trim() !== '' ? Number(acMax) : 16)),
+          };
+        }
       }
       if (owner) Object.assign(patch, { name: f.name, groupId: f.groupId ? Number(f.groupId) : null, share: f.groupId ? f.share : 'none' });
       if (Object.keys(patch).length) await api('PATCH', `/_tw/api/sessions/${session.id}`, patch);
@@ -536,6 +549,39 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
               />
             </label>
             {ARG_PRESETS[session.agent] && <ArgPresets presets={ARG_PRESETS[session.agent]!} args={args} onChange={setArgs} />}
+            <div class="wt-box ac-box">
+              <label class="wt-check">
+                <input type="checkbox" checked={acEnabled} onChange={(e) => setAcEnabled((e.target as HTMLInputElement).checked)} />
+                <span>API 错误自动继续（仅在 API 报错停住时触发，即时生效）</span>
+              </label>
+              {acEnabled && (
+                <>
+                  <div class="ac-chips">
+                    <span class="dim small">快捷间隔：</span>
+                    {[5, 15, 30, 60].map((m) => (
+                      <button type="button" key={m} class={`chip${Number(acInterval) === m ? ' on' : ''}`} onClick={() => setAcInterval(String(m))}>
+                        {m} 分钟
+                      </button>
+                    ))}
+                  </div>
+                  <div class="row2">
+                    <label>
+                      间隔（分钟，1–240）
+                      <input type="number" min={1} max={240} value={acInterval} onInput={(e) => setAcInterval((e.target as HTMLInputElement).value)} />
+                    </label>
+                    <label>
+                      最多连续重试（0 = 不限）
+                      <input type="number" min={0} max={200} value={acMax} onInput={(e) => setAcMax((e.target as HTMLInputElement).value)} />
+                    </label>
+                  </div>
+                  <label>
+                    自动发送的提示词
+                    <input value={acPrompt} onInput={(e) => setAcPrompt((e.target as HTMLInputElement).value)} placeholder="默认：继续" maxLength={500} />
+                  </label>
+                  <span class="dim small">若中途自动重连恢复运行，或任务正常结束无 API 错误，均不会发送。</span>
+                </>
+              )}
+            </div>
           </>
         )}
         <label>

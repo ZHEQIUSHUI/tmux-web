@@ -15,7 +15,7 @@ export interface Notice {
   at: number;
   sessionId: number;
   session: string;
-  kind: 'waiting' | 'done' | 'offline' | 'ended';
+  kind: 'waiting' | 'done' | 'offline' | 'ended' | 'auto';
   title: string;
   text: string;
 }
@@ -83,6 +83,16 @@ hub.on('status', (id: number, status: AgentStatus) => {
   } else if (status === 'dead' && prev !== 'dead' && prev !== 'offline') {
     push({ sessionId: id, kind: 'ended', title: '会话已结束', text: '' });
   }
+});
+
+hub.on('autoContinue', (id: number, info: { prompt: string; attempt: number; maxRetries: number; apiError: string }) => {
+  const count = info.maxRetries > 0 ? `第 ${info.attempt}/${info.maxRetries} 次` : `第 ${info.attempt} 次`;
+  push({
+    sessionId: id,
+    kind: 'auto',
+    title: 'API 错误自动重试',
+    text: `已自动发送「${info.prompt.slice(0, 40)}」（${count}）· 触发原因：${info.apiError.slice(0, 90)}`,
+  });
 });
 
 /** Notices after `after` that this user may see (sessions they can open). */

@@ -4634,6 +4634,84 @@ button,
   min-width: 160px;
 }
 
+/* ---------- API-Error Auto-Continue Watchdog ---------- */
+.cbar-ac {
+  flex: none;
+  font-size: 11px;
+  font-family: var(--mono);
+  padding: 1px 6px;
+  border-radius: 99px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.cbar-ac.armed {
+  color: var(--warn, #d97706);
+  background: color-mix(in srgb, var(--warn, #d97706) 16%, transparent);
+  font-weight: 600;
+}
+.ac-box {
+  gap: 8px;
+}
+.ac-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ac-inline-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ac-inline-row input:not(.ac-num) {
+  flex: 1;
+  min-width: 0;
+}
+.ac-num {
+  width: 64px !important;
+  flex: none !important;
+  text-align: center;
+}
+.ac-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ac-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  text-align: left;
+  background: color-mix(in srgb, var(--warn, #d97706) 12%, var(--panel));
+  border-top: 1px solid color-mix(in srgb, var(--warn, #d97706) 40%, var(--line));
+  color: var(--text);
+}
+.ac-banner-text {
+  flex: 1;
+  min-width: 180px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.ac-banner-err {
+  display: block;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.ac-banner-ops {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   button,
   .session-item,

@@ -176,7 +176,7 @@ export function useUnread(sessions: SessionInfo[] | null, onScreen: number[]): S
 
 export const alertsEnabled = () => store.get('tw:alerts') !== 'off';
 
-export const NOTICE_ICON: Record<Notice['kind'], string> = { waiting: '⚠', done: '✓', offline: '⚡', ended: '■' };
+export const NOTICE_ICON: Record<Notice['kind'], string> = { waiting: '⚠', done: '✓', offline: '⚡', ended: '■', auto: '↻' };
 
 export function Toasts({ list, onOpen, onClose }: { list: { key: number; n: Notice }[]; onOpen: (n: Notice) => void; onClose: (key: number) => void }) {
   if (!list.length) return null;

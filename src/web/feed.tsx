@@ -44,6 +44,7 @@ const KIND_LABEL: Record<Notice['kind'], string> = {
   waiting: '待确认',
   offline: '离线',
   ended: '已结束',
+  auto: '自动重试',
 };
 
 /**
@@ -240,7 +241,7 @@ export function FeedModal({
                 <button key={n.id} type="button" class={`feed-card notice clickable kind-${n.kind}`} onClick={() => onPick(n.sessionId)}>
                   <div class="feed-card-head">
                     <span class="feed-title-text">
-                      <span class={`dot ${n.kind === 'done' ? 'idle' : n.kind === 'waiting' ? 'waiting' : 'offline'}`} />
+                      <span class={`dot ${n.kind === 'done' ? 'idle' : n.kind === 'waiting' ? 'waiting' : n.kind === 'auto' ? 'busy' : 'offline'}`} />
                       <b>{n.session}</b>
                       <span class={`tag kind-${n.kind}`}>{KIND_LABEL[n.kind]}</span>
                     </span>

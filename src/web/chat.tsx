@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { api, type ChatItem, type Page, type SessionInfo, type Status } from './api';
+import { api, type AutoContinueConfig, type AutoContinueState, type ChatItem, type Page, type SessionInfo, type Status } from './api';
 import { downloadUrl, mediaKind, renderMarkdown, shown, splitImages } from './markdown';
 import { markdownForUpload, parseAttachments, withoutLeadingImageBang } from './attachment';
 import { ChatAttachments } from './attachments';
@@ -400,6 +400,7 @@ export function ClaudeBar({
   st,
   usage,
   agyUsage,
+  autoContinue,
   update,
   restart = '',
   onOpen,
@@ -409,6 +410,7 @@ export function ClaudeBar({
   st: ClaudeState | null;
   usage?: ClaudeUsage | null;
   agyUsage?: AgyUsage | null;
+  autoContinue?: AutoContinueState | AutoContinueConfig | null;
   update: boolean;
   restart?: Restart;
   onOpen: () => void;
@@ -503,6 +505,18 @@ export function ClaudeBar({
             周余 {agyWeek.remainingPct}%
           </span>
         )}
+        {autoContinue?.enabled && (
+          <span
+            class={`cbar-ac${'nextAt' in autoContinue && autoContinue.nextAt ? ' armed' : ''}`}
+            title={
+              'nextAt' in autoContinue && autoContinue.nextAt
+                ? `检测到 API 错误，预计 ${Math.max(1, Math.ceil((autoContinue.nextAt - Date.now()) / 60000))} 分钟后自动发送「${autoContinue.prompt}」`
+                : `API 错误自动继续已开启（每 ${autoContinue.intervalMin} 分钟发送「${autoContinue.prompt}」）`
+            }
+          >
+            ↻ {autoContinue.intervalMin}m
+          </span>
+        )}
         <span class="cbar-more">
           <Icon.more />
         </span>
@@ -545,6 +559,7 @@ export function ClaudePanel(props: {
   st: ClaudeState | null;
   usage?: ClaudeUsage | null;
   agyUsage?: AgyUsage | null;
+  autoContinue?: AutoContinueState | null;
   refreshingUsage?: boolean;
   onRefreshUsage?: () => void;
   canControl: boolean;
@@ -561,6 +576,31 @@ export function ClaudePanel(props: {
   const mode = st?.mode || st?.permissionMode || '';
   const codexPermDetail = isCodex && (st?.approvalPolicy || st?.sandboxPolicy) ? `（${[st.approvalPolicy, st.sandboxPolicy].filter(Boolean).join(' · ')}）` : '';
   const pct = st?.contextTokens && st?.contextWindow ? Math.round((st.contextTokens / st.contextWindow) * 100) : null;
+  const initAc = props.autoContinue ?? props.session.autoContinue ?? { enabled: false, intervalMin: 30, prompt: '继续', maxRetries: 16 };
+  const [acEnabled, setAcEnabled] = useState(initAc.enabled);
+  const [acInterval, setAcInterval] = useState(String(initAc.intervalMin));
+  const [acPrompt, setAcPrompt] = useState(initAc.prompt);
+  const [acMax, setAcMax] = useState(String(initAc.maxRetries));
+  const [acSaving, setAcSaving] = useState(false);
+  const [acSaved, setAcSaved] = useState(false);
+  const saveAc = async (enabledVal = acEnabled) => {
+    setAcSaving(true);
+    setAcSaved(false);
+    try {
+      await api('PATCH', `/_tw/api/sessions/${props.session.id}`, {
+        autoContinue: {
+          enabled: enabledVal,
+          intervalMin: Math.max(1, Math.min(240, Number(acInterval) || 30)),
+          prompt: acPrompt.trim() || '继续',
+          maxRetries: Math.max(0, Math.min(200, Number(acMax) >= 0 && acMax.trim() !== '' ? Number(acMax) : 16)),
+        },
+      });
+      setAcSaved(true);
+      setTimeout(() => setAcSaved(false), 1600);
+    } finally {
+      setAcSaving(false);
+    }
+  };
   const act = (cmd: string, confirmText?: string) => () => {
     if (confirmText && !confirm(confirmText)) return;
     props.run(cmd);
@@ -651,6 +691,47 @@ export function ClaudePanel(props: {
                 </button>
               )}
             </div>
+          </div>
+        )}
+        {props.canControl && (
+          <div class="wt-box ac-box">
+            <label class="wt-check">
+              <input
+                type="checkbox"
+                checked={acEnabled}
+                disabled={acSaving}
+                onChange={(e) => {
+                  const next = (e.target as HTMLInputElement).checked;
+                  setAcEnabled(next);
+                  void saveAc(next);
+                }}
+              />
+              <span>API 错误自动继续（仅报错停住时定时发送）</span>
+            </label>
+            {acEnabled && (
+              <>
+                <div class="ac-chips">
+                  {[5, 15, 30, 60].map((m) => (
+                    <button type="button" key={m} class={`chip${Number(acInterval) === m ? ' on' : ''}`} onClick={() => setAcInterval(String(m))}>
+                      {m} 分
+                    </button>
+                  ))}
+                </div>
+                <div class="ac-inline-row">
+                  <input type="number" min={1} max={240} class="ac-num" value={acInterval} onInput={(e) => setAcInterval((e.target as HTMLInputElement).value)} title="间隔分钟数" />
+                  <span class="dim small">分后发</span>
+                  <input value={acPrompt} onInput={(e) => setAcPrompt((e.target as HTMLInputElement).value)} placeholder="继续" maxLength={500} />
+                  <button type="button" class="primary small-btn" disabled={acSaving} onClick={() => void saveAc(true)}>
+                    {acSaved ? '已保存' : '保存'}
+                  </button>
+                </div>
+                <div class="ac-sub-row dim small">
+                  <span>上限：</span>
+                  <input type="number" min={0} max={200} class="ac-num" value={acMax} onInput={(e) => setAcMax((e.target as HTMLInputElement).value)} title="最多连续重试次数，0 为不限" />
+                  <span>次（0 不限）· 恢复运行或正常结束不会触发</span>
+                </div>
+              </>
+            )}
           </div>
         )}
         {props.canControl && (
@@ -883,8 +964,16 @@ export function prefetchAll(list: SessionInfo[]): () => void {
   };
 }
 
-const sameState = (a: { status: Status; preview: string; error?: string; choices?: Choices | null; suggestion?: string }, b: typeof a) =>
-  a.status === b.status && a.preview === b.preview && a.error === b.error && a.suggestion === b.suggestion && JSON.stringify(a.choices ?? null) === JSON.stringify(b.choices ?? null);
+const sameState = (
+  a: { status: Status; preview: string; error?: string; choices?: Choices | null; suggestion?: string; autoContinue?: AutoContinueState },
+  b: typeof a,
+) =>
+  a.status === b.status &&
+  a.preview === b.preview &&
+  a.error === b.error &&
+  a.suggestion === b.suggestion &&
+  JSON.stringify(a.choices ?? null) === JSON.stringify(b.choices ?? null) &&
+  JSON.stringify(a.autoContinue ?? null) === JSON.stringify(b.autoContinue ?? null);
 
 interface SearchHit {
   id: string;
@@ -1044,7 +1133,18 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
   const pending = usePending(session.id);
   const [page, setPage] = useState<ChatCache['page'] | null>(cached?.page ?? null);
   const endRef = useRef(cached?.end ?? 0);
-  const [state, setState] = useState<{ status: Status; preview: string; error?: string; choices?: Choices | null; suggestion?: string }>({ status: session.status, preview: '' });
+  const [state, setState] = useState<{ status: Status; preview: string; error?: string; choices?: Choices | null; suggestion?: string; autoContinue?: AutoContinueState }>({
+    status: session.status,
+    preview: '',
+  });
+  // refresh countdown display while an API-error auto-continue timer is armed
+  const [, setAcTick] = useState(0);
+  const acArmed = !!state.autoContinue?.nextAt;
+  useEffect(() => {
+    if (!acArmed) return;
+    const t = setInterval(() => setAcTick((x) => x + 1), 15_000);
+    return () => clearInterval(t);
+  }, [acArmed]);
   // the live screen grows at the bottom: follow it unless the user scrolls up to read;
   // after LIVE_RESUME_MS of no interaction, glide back to the bottom automatically
   const LIVE_RESUME_MS = 15_000;
@@ -1199,7 +1299,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
               }
               setPage((pg) => (pg && pg.pending ? { ...pg, pending: false } : pg));
             },
-            state: (st: { status: Status; preview: string; error?: string; mode?: string; update?: boolean; choices?: Choices | null; suggestion?: string }) => {
+            state: (st: { status: Status; preview: string; error?: string; mode?: string; update?: boolean; choices?: Choices | null; suggestion?: string; autoContinue?: AutoContinueState }) => {
               // only what really changed: a redraw of the whole chat otherwise
               setState((cur) => (sameState(cur, st) ? cur : st));
               setUpdate(!!st.update);
@@ -1562,6 +1662,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
           st={claude}
           usage={usage}
           agyUsage={agyUsageData}
+          autoContinue={state.autoContinue ?? session.autoContinue}
           update={update}
           restart={restart}
           onOpen={() => setPanel(true)}
@@ -1574,6 +1675,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
           st={claude}
           usage={usage}
           agyUsage={agyUsageData}
+          autoContinue={state.autoContinue}
           refreshingUsage={refreshingUsage}
           onRefreshUsage={() => void loadUsage(true)}
           canControl={session.access === 'control'}
@@ -1736,6 +1838,43 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
       )}
       {!online && <div class="banner">连接中断，正在重连…</div>}
       {online && state.status === 'offline' && <div class="banner error">主机离线{state.error ? `：${state.error}` : ''}，恢复后会自动重连</div>}
+      {state.autoContinue && (state.autoContinue.nextAt || state.autoContinue.paused) && (
+        <div class="banner ac-banner">
+          <div class="ac-banner-text">
+            {state.autoContinue.nextAt ? (
+              <>
+                <b>检测到 API 错误</b> · 约 {Math.max(1, Math.ceil((state.autoContinue.nextAt - Date.now()) / 60000))} 分钟后自动发送「{state.autoContinue.prompt.slice(0, 24)}」
+                {state.autoContinue.maxRetries > 0 ? `（第 ${state.autoContinue.attempts + 1}/${state.autoContinue.maxRetries} 次）` : ''}
+              </>
+            ) : (
+              <>
+                <b>检测到 API 错误</b> · 已达连续自动重试上限（{state.autoContinue.maxRetries} 次）
+              </>
+            )}
+            {state.autoContinue.apiError && <span class="ac-banner-err">{state.autoContinue.apiError}</span>}
+          </div>
+          {session.access === 'control' && (
+            <div class="ac-banner-ops">
+              <button
+                type="button"
+                class="primary small-btn"
+                onClick={() => api('POST', `/_tw/api/sessions/${id}/auto-continue/action`, { action: 'send-now' }).catch((e) => setError(e.message))}
+              >
+                立即发送
+              </button>
+              {state.autoContinue.nextAt && (
+                <button
+                  type="button"
+                  class="ghost small"
+                  onClick={() => api('POST', `/_tw/api/sessions/${id}/auto-continue/action`, { action: 'cancel' }).catch((e) => setError(e.message))}
+                >
+                  取消本次
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       {session.access === 'control' ? (
         <Composer
           sessionId={id}

@@ -14,6 +14,21 @@ export interface Me {
   prefs?: { recentMin?: number; recentOff?: boolean };
 }
 
+export interface AutoContinueConfig {
+  enabled: boolean;
+  intervalMin: number;
+  prompt: string;
+  maxRetries: number;
+}
+
+export interface AutoContinueState extends AutoContinueConfig {
+  apiError: string;
+  nextAt: number | null;
+  attempts: number;
+  lastSentAt: number | null;
+  paused: boolean;
+}
+
 export interface SessionInfo {
   id: number;
   name: string;
@@ -27,6 +42,8 @@ export interface SessionInfo {
   adopted: boolean;
   /** launch options passed to claude / codex / agy */
   args?: string;
+  /** API-error overnight auto-continue settings */
+  autoContinue?: AutoContinueConfig;
   note: string;
   /** your folder for it (folders are personal) */
   folderId: number | null;
@@ -50,7 +67,7 @@ export interface Notice {
   at: number;
   sessionId: number;
   session: string;
-  kind: 'waiting' | 'done' | 'offline' | 'ended';
+  kind: 'waiting' | 'done' | 'offline' | 'ended' | 'auto';
   title: string;
   text: string;
 }

@@ -67,6 +67,8 @@ export interface SessionRow {
   adopted: number;
   /** free-form note shown under the name */
   note: string;
+  /** JSON-encoded AutoContinueConfig (API-error overnight watchdog) */
+  auto_continue: string;
   created_at: number;
 }
 
@@ -173,6 +175,7 @@ for (const [col, ddl] of [
   ['tmux_name', 'alter table sessions add column tmux_name text'],
   ['adopted', 'alter table sessions add column adopted integer not null default 0'],
   ['note', "alter table sessions add column note text not null default ''"],
+  ['auto_continue', "alter table sessions add column auto_continue text not null default ''"],
 ]) {
   addColumn('sessions', col, ddl);
 }
@@ -217,6 +220,7 @@ export const q = {
      values (?, ?, null, 'none', ?, ?, ?, '', ?, ?, ?, 1, ?)`,
   ),
   setNote: db.prepare('update sessions set note = ? where id = ?'),
+  setAutoContinue: db.prepare('update sessions set auto_continue = ? where id = ?'),
 
   foldersOf: db.prepare<[number], FolderRow>('select * from folders where owner_id = ? order by position, id'),
   folderById: db.prepare<[number], FolderRow>('select * from folders where id = ?'),
