@@ -48,6 +48,11 @@ const AGY_PROXY_INIT =
   'export no_proxy="localhost,127.0.0.1,::1,10.0.0.0/8,192.168.0.0/16,172.16.0.0/12,.local" NO_PROXY="localhost,127.0.0.1,::1,10.0.0.0/8,192.168.0.0/16,172.16.0.0/12,.local"; ' +
   'fi; fi; ';
 
+/** Prevent mid-task self-updates and headless Linux keyring hangs in AGY sessions. */
+const AGY_STABILITY_ENV =
+  'export AGY_CLI_DISABLE_AUTO_UPDATE=1; ' +
+  'if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then export AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1; fi; ';
+
 /**
  * The pane's command. It runs in a login shell so the agent sees the same PATH and environment
  * as an interactive login on the host; when the agent exits, a shell stays in the pane.
@@ -70,7 +75,7 @@ export function agentCommand(row: SessionRow, resume: boolean, fork = false): st
   } else if (row.agent === 'agy') {
     cmd = resume && row.agent_session_id ? `agy --conversation ${row.agent_session_id}${extra}` : `agy${extra}`;
   }
-  const pathFix = row.agent === 'agy' ? `case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH";; esac; ${AGY_PROXY_INIT}` : '';
+  const pathFix = row.agent === 'agy' ? `case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH";; esac; ${AGY_STABILITY_ENV}${AGY_PROXY_INIT}` : '';
   if (cmd) cmd = `${pathFix}if command -v ${row.agent} >/dev/null; then ${cmd}; else printf '%s\\n' ${INSTALL_HINT[row.agent].map(shq).join(' ')}; fi; `;
   return `exec bash -lc ${shq(`export LANG="\${LANG:-C.UTF-8}"; ${cmd}exec bash -l`)}`;
 }
@@ -907,9 +912,103 @@ export async function resolveSessionCwd(host: Host, cwd?: string): Promise<strin
   return prepareCwd(host, normalizeSessionCwd(cwd));
 }
 
+export interface WorktreeInfo {
+  isWorktree: boolean;
+  branch?: string;
+  mainRoot?: string;
+  dirty?: boolean;
+}
+
+/** Validate a git branch/ref name for worktree creation. */
+export function validateGitRef(ref: string, label = '分支名'): string {
+  const s = ref.trim();
+  if (!s || s.length > 100) throw new Error(`${label}长度无效`);
+  if (!/^[a-zA-Z0-9._/@^~-]+$/.test(s) || s.startsWith('-') || s.startsWith('/') || s.endsWith('/') || s.includes('..') || s.includes('//') || s.endsWith('.lock') || s.includes('@{')) {
+    throw new Error(`${label}格式无效：${s}`);
+  }
+  return s;
+}
+
+/**
+ * Create an isolated sibling git worktree for a repository directory on the host.
+ * Returns the new worktree path and the repository basename for default session naming.
+ */
+export async function createGitWorktree(host: Host, repoDir: string, rawBranch: string, rawBase?: string): Promise<{ path: string; repoName: string; branch: string }> {
+  const branch = validateGitRef(rawBranch, '分支名');
+  if (/[~^:@]/.test(branch)) throw new Error(`分支名不能包含 ~ ^ : @：${branch}`);
+  const base = rawBase?.trim() ? validateGitRef(rawBase, '基准分支') : '';
+  const slug = branch.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'wt';
+  const script = [
+    'p=$1; branch=$2; slug=$3; base=$4',
+    'case $p in "~") p=$HOME;; "~/"*) p="$HOME/${p#~/}";; esac',
+    'cd "$HOME" && cd -- "$p" 2>/dev/null || { echo "ERR:工作目录不存在：$1"; exit 0; }',
+    'top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "ERR:目录不是 Git 仓库，无法创建 Worktree"; exit 0; }',
+    'repo=$(basename "$top"); parent=$(dirname "$top")',
+    'wt="$parent/$repo-wt-$slug"',
+    'if [ -e "$wt" ]; then echo "ERR:Worktree 目录已存在：$wt（请换一个分支名）"; exit 0; fi',
+    'if git -C "$top" show-ref --verify --quiet "refs/heads/$branch"; then',
+    '  out=$(git -C "$top" worktree add -- "$wt" "$branch" 2>&1) || { echo "ERR:$out"; exit 0; }',
+    'else',
+    '  if [ -n "$base" ]; then',
+    '    out=$(git -C "$top" worktree add -b "$branch" -- "$wt" "$base" 2>&1) || { echo "ERR:$out"; exit 0; }',
+    '  else',
+    '    out=$(git -C "$top" worktree add -b "$branch" -- "$wt" 2>&1) || { echo "ERR:$out"; exit 0; }',
+    '  fi',
+    'fi',
+    'printf "OK\\t%s\\t%s\\n" "$wt" "$repo"',
+  ].join('\n');
+  const out = (await host.shText(script, [repoDir, branch, slug, base])).trim();
+  if (out.startsWith('ERR:')) throw new Error(out.slice(4).trim());
+  const [tag, wtPath, repoName] = out.split('\t');
+  if (tag !== 'OK' || !wtPath) throw new Error(`创建 Worktree 失败：${out || '未知错误'}`);
+  return { path: wtPath, repoName: repoName || 'repo', branch };
+}
+
+/** Check whether a session directory is a linked git worktree (never matches the main repo). */
+export async function inspectGitWorktree(host: Host, dir: string): Promise<WorktreeInfo> {
+  const script = [
+    'd=$1',
+    '[ -f "$d/.git" ] || { echo "NO"; exit 0; }',
+    'gd=$(git -C "$d" rev-parse --git-dir 2>/dev/null) || { echo "NO"; exit 0; }',
+    'gcd=$(git -C "$d" rev-parse --git-common-dir 2>/dev/null) || { echo "NO"; exit 0; }',
+    'gd=$(cd "$d" && cd "$gd" && pwd -P); gcd=$(cd "$d" && cd "$gcd" && pwd -P)',
+    '[ "$gd" != "$gcd" ] || { echo "NO"; exit 0; }',
+    'br=$(git -C "$d" symbolic-ref --short HEAD 2>/dev/null || git -C "$d" rev-parse --short HEAD 2>/dev/null || true)',
+    'dirty=$(git -C "$d" status --porcelain 2>/dev/null | head -n 1)',
+    'printf "YES\\t%s\\t%s\\t%s\\n" "$br" "$(dirname "$gcd")" "$([ -n "$dirty" ] && echo 1 || echo 0)"',
+  ].join('\n');
+  const out = (await host.shText(script, [dir]).catch(() => '')).trim();
+  if (!out.startsWith('YES\t')) return { isWorktree: false };
+  const [, branch, mainRoot, dirty] = out.split('\t');
+  return { isWorktree: true, branch: branch || undefined, mainRoot: mainRoot || undefined, dirty: dirty === '1' };
+}
+
+/** Remove a linked git worktree safely (refuses to touch a main repository). */
+export async function removeGitWorktree(host: Host, dir: string): Promise<void> {
+  const info = await inspectGitWorktree(host, dir);
+  if (!info.isWorktree || !info.mainRoot) return;
+  const script = [
+    'main=$1; wt=$2',
+    '[ -f "$wt/.git" ] || exit 0',
+    'git -C "$main" worktree remove --force -- "$wt" 2>/dev/null || { rm -rf -- "$wt" && git -C "$main" worktree prune 2>/dev/null; }',
+  ].join('\n');
+  await host.shText(script, [info.mainRoot, dir]).catch(() => {});
+}
+
 export async function createSession(
   owner: UserRow,
-  input: { name: string; agent: Agent; hostId: number; cwd: string; args: string; groupId: number | null; share: Share; resumeId?: string; fork?: boolean },
+  input: {
+    name: string;
+    agent: Agent;
+    hostId: number;
+    cwd: string;
+    args: string;
+    groupId: number | null;
+    share: Share;
+    resumeId?: string;
+    fork?: boolean;
+    worktree?: { branch: string; base?: string };
+  },
 ) {
   const host = await readyHost(input.hostId).catch((e) => {
     throw new Error(`主机不可用：${e.message}`);
@@ -929,10 +1028,19 @@ export async function createSession(
       );
     }
   }
-  const cwd = await resolveSessionCwd(host, input.cwd);
+  let cwd: string;
+  let defaultName: string;
+  if (input.worktree?.branch && !input.resumeId) {
+    const wt = await createGitWorktree(host, normalizeSessionCwd(input.cwd), input.worktree.branch, input.worktree.base);
+    cwd = wt.path;
+    defaultName = `${input.agent} ${wt.repoName}@${wt.branch}`.slice(0, 60);
+  } else {
+    cwd = await resolveSessionCwd(host, input.cwd);
+    defaultName = `${input.agent} ${cwd.split('/').pop() || '~'}`;
+  }
   const agentSessionId = input.agent === 'claude' ? input.resumeId || crypto.randomUUID() : input.agent === 'codex' || input.agent === 'agy' ? input.resumeId || null : null;
   const args = input.args.trim() || (input.agent === 'codex' ? config.codexArgs.trim() : input.agent === 'agy' ? config.agyArgs.trim() : '');
-  const name = input.name || `${input.agent} ${cwd.split('/').pop() || '~'}`;
+  const name = input.name || defaultName;
   const info = q.insertSession.run(name, owner.id, input.groupId, input.share, input.agent, agentSessionId, cwd, args, input.hostId, Date.now());
   const row = q.sessionById.get(Number(info.lastInsertRowid))!;
   const s = new LiveSession(row);
@@ -965,9 +1073,12 @@ export async function restartSession(id: number, newArgs?: string) {
   hub.emit('list');
 }
 
-export async function deleteSession(id: number) {
-  const hostId = q.sessionById.get(id)?.host_id;
+export async function deleteSession(id: number, opts?: { removeWorktree?: boolean }) {
+  const row = q.sessionById.get(id);
+  const hostId = row?.host_id;
   const s = live.get(id);
+  const host = s?.host ?? (hostId !== undefined ? getHost(hostId) : null);
+  const adopted = s ? s.adopted : !!row?.adopted;
   if (s) {
     s.stop();
     // an adopted session belongs to the user's own tmux: just stop watching it
@@ -975,6 +1086,9 @@ export async function deleteSession(id: number) {
     live.delete(id);
   }
   q.deleteSession.run(id);
+  if (opts?.removeWorktree && !adopted && host && row?.cwd) {
+    await removeGitWorktree(host, row.cwd).catch(() => {});
+  }
   if (hostId !== undefined) clearHistoryCaches(hostId);
   hub.emit('list');
 }

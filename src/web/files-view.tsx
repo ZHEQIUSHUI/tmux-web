@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { api } from './api';
 import { ago, copyText, store } from './lib';
 import { mediaKind, renderMarkdown, shown } from './markdown';
+import { formatDiffNotesPrompt, parseDiffLines, readDiffNotes, writeDiffNotes, type DiffLine, type DiffNote } from './diff-notes';
 import { CopyBtn, Icon, Modal } from './ui';
 
 // File browser: a session's working directory (files tab) or a whole host (global browser). Read
@@ -85,6 +86,24 @@ export function FilesView({ target }: { target: FilesTarget }) {
   const [root, setRoot] = useState(''); // absolute base directory, for full paths
   const [actions, setActions] = useState<{ path: string; dir: boolean } | null>(null);
   const [toast, setToast] = useState('');
+  const canAnnotate = !target.global && !!target.onInsert;
+  const [notes, setNotes] = useState<DiffNote[]>(() => (canAnnotate ? readDiffNotes(target.key) : []));
+  useEffect(() => {
+    setNotes(canAnnotate ? readDiffNotes(target.key) : []);
+  }, [target.key, canAnnotate]);
+  const updateNotes = (fn: (cur: DiffNote[]) => DiffNote[]) => {
+    setNotes((cur) => {
+      const next = fn(cur);
+      if (canAnnotate) writeDiffNotes(target.key, next);
+      return next;
+    });
+  };
+  const unresolvedCount = notes.filter((n) => !n.resolved).length;
+  const sendNotes = () => {
+    const prompt = formatDiffNotesPrompt(notes);
+    if (!prompt || !target.onInsert) return;
+    target.onInsert(prompt);
+  };
   useEffect(() => void places.set(target.key, { mode, dir, doc }), [target.key, mode, dir, doc]);
   const top = () => document.querySelector('.fv-body')?.scrollTo(0, 0);
 
@@ -114,17 +133,39 @@ export function FilesView({ target }: { target: FilesTarget }) {
             文件
           </button>
           <button class={mode === 'changes' ? 'on' : ''} onClick={() => (setMode('changes'), setDoc(null))}>
-            改动
+            改动{unresolvedCount > 0 ? ` (${unresolvedCount})` : ''}
           </button>
         </div>
+        {canAnnotate && unresolvedCount > 0 && (
+          <div class="fv-notes-bar">
+            <span class="dim small">已批注 {unresolvedCount} 条</span>
+            <button class="ghost small" onClick={() => updateNotes((ns) => ns.filter((n) => n.resolved))}>
+              清空
+            </button>
+            <button class="primary small-btn" onClick={sendNotes}>
+              发给对话
+            </button>
+          </div>
+        )}
       </div>
       <div class="fv-body">
         {doc?.kind === 'file' ? (
           <FileViewer api={target.api} path={doc.path} onBack={() => (setDoc(null), top())} onActions={() => setActions({ path: doc.path, dir: false })} />
         ) : doc?.kind === 'diff' ? (
-          <DiffViewer api={target.api} view={doc} onBack={() => (setDoc(null), top())} onActions={() => setActions({ path: doc.path, dir: false })} />
+          <DiffViewer
+            api={target.api}
+            view={doc}
+            canAnnotate={canAnnotate}
+            notes={notes.filter((n) => n.file === doc.path)}
+            onAddNote={(n) => updateNotes((cur) => [...cur, n])}
+            onEditNote={(id, comment) => updateNotes((cur) => cur.map((n) => (n.id === id ? { ...n, comment } : n)))}
+            onToggleResolve={(id) => updateNotes((cur) => cur.map((n) => (n.id === id ? { ...n, resolved: !n.resolved } : n)))}
+            onDeleteNote={(id) => updateNotes((cur) => cur.filter((n) => n.id !== id))}
+            onBack={() => (setDoc(null), top())}
+            onActions={() => setActions({ path: doc.path, dir: false })}
+          />
         ) : mode === 'changes' ? (
-          <ChangeList target={target} dir={dir} onOpen={openDoc} />
+          <ChangeList target={target} dir={dir} notes={notes} onOpen={openDoc} />
         ) : (
           <DirList
             target={target}
@@ -520,7 +561,7 @@ function looksBinary(bytes: Uint8Array): boolean {
 const STATUS_NAME: Record<string, string> = { M: '修改', A: '新增', D: '删除', R: '重命名', C: '复制', '?': '新文件', U: '冲突' };
 const statusOf = (s: string) => (s === '??' ? '?' : s.trim()[0] || 'M');
 
-function ChangeList({ target, dir, onOpen }: { target: FilesTarget; dir: string; onOpen: (d: Doc) => void }) {
+function ChangeList({ target, dir, notes, onOpen }: { target: FilesTarget; dir: string; notes: DiffNote[]; onOpen: (d: Doc) => void }) {
   // a session: the working directory's repository; the global browser: the current directory's
   const at = target.global ? dir : '';
   const { data, loaded, error, reload } = useLoad<Changes | null>(`${target.api}/files/changes?dir=${q(at)}`, [target.api, at]);
@@ -548,6 +589,7 @@ function ChangeList({ target, dir, onOpen }: { target: FilesTarget; dir: string;
       {data?.files.map((f) => {
         const st = statusOf(f.status);
         const p = rel(f.path);
+        const noteCount = notes.filter((n) => !n.resolved && n.file === p).length;
         return (
           <div class="fv-row" key={f.path}>
             <button class="fv-open" onClick={() => onOpen({ kind: 'diff', path: p, repoPath: f.path, dir: at, status: f.status })}>
@@ -559,6 +601,7 @@ function ChangeList({ target, dir, onOpen }: { target: FilesTarget; dir: string;
                 {f.from && <span class="dim small"> ← {f.from}</span>}
               </span>
               <span class="fv-meta">
+                {noteCount > 0 && <span class="tag dn-badge">批注 {noteCount}</span>}
                 {f.added != null && <span class="add">+{f.added}</span>} {f.removed != null && <span class="del">−{f.removed}</span>}
               </span>
             </button>
@@ -569,17 +612,125 @@ function ChangeList({ target, dir, onOpen }: { target: FilesTarget; dir: string;
   );
 }
 
-function DiffViewer({ api: base, view, onBack, onActions }: { api: string; view: Extract<Doc, { kind: 'diff' }>; onBack: () => void; onActions: () => void }) {
+function lineAnchor(l: DiffLine): { line: number; side: 'new' | 'old' } | null {
+  if (l.kind === 'hunk' || l.kind === 'meta') return null;
+  if (l.newLine !== undefined) return { line: l.newLine, side: 'new' };
+  if (l.oldLine !== undefined) return { line: l.oldLine, side: 'old' };
+  return null;
+}
+
+function DiffViewer({
+  api: base,
+  view,
+  canAnnotate,
+  notes,
+  onAddNote,
+  onEditNote,
+  onToggleResolve,
+  onDeleteNote,
+  onBack,
+  onActions,
+}: {
+  api: string;
+  view: Extract<Doc, { kind: 'diff' }>;
+  canAnnotate: boolean;
+  notes: DiffNote[];
+  onAddNote: (n: DiffNote) => void;
+  onEditNote: (id: string, comment: string) => void;
+  onToggleResolve: (id: string) => void;
+  onDeleteNote: (id: string) => void;
+  onBack: () => void;
+  onActions: () => void;
+}) {
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState('');
+  // active draft comment anchored to diff line indices [fromIdx .. toIdx]
+  const [draft, setDraft] = useState<{ fromIdx: number; toIdx: number; comment: string } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; comment: string } | null>(null);
   useEffect(() => {
     setText(null);
+    setDraft(null);
+    setEditing(null);
     fetch(`${base}/files/diff?dir=${q(view.dir)}&path=${q(view.repoPath)}`, { credentials: 'same-origin' })
       .then(async (r) => (r.ok ? setText(await r.text()) : setError((await r.json().catch(() => null))?.error || `HTTP ${r.status}`)))
       .catch((e) => setError(e.message));
   }, [base, view.repoPath, view.dir]);
-  // skip git's header lines; color by the first character
-  const lines = (text ?? '').split('\n').filter((l) => !/^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode|similarity index|rename (from|to) )/.test(l));
+  const lines = useMemo(() => parseDiffLines(text ?? ''), [text]);
+
+  const pickLine = (l: DiffLine, shiftKey: boolean) => {
+    if (!canAnnotate || !lineAnchor(l)) return;
+    if (shiftKey && draft) {
+      const lo = Math.min(draft.fromIdx, l.idx);
+      const hi = Math.max(draft.fromIdx, l.idx);
+      // keep range inside one hunk
+      const spansHunk = lines.slice(lo, hi + 1).some((x) => x.kind === 'hunk');
+      if (!spansHunk) {
+        setDraft({ ...draft, fromIdx: lo, toIdx: hi });
+        return;
+      }
+    }
+    setDraft({ fromIdx: l.idx, toIdx: l.idx, comment: '' });
+  };
+
+  const stepRange = (delta: number) => {
+    if (!draft) return;
+    const next = draft.toIdx + delta;
+    if (next < draft.fromIdx || next >= lines.length) return;
+    if (delta > 0 && !lineAnchor(lines[next])) return;
+    setDraft({ ...draft, toIdx: next });
+  };
+
+  const saveDraft = () => {
+    if (!draft || !draft.comment.trim()) return;
+    const slice = lines.slice(draft.fromIdx, draft.toIdx + 1).filter((l) => lineAnchor(l));
+    if (!slice.length) return;
+    const first = lineAnchor(slice[0])!;
+    const last = lineAnchor(slice[slice.length - 1])!;
+    const sameSide = slice.every((x) => lineAnchor(x)!.side === first.side);
+    const side: 'new' | 'old' = sameSide ? first.side : 'new';
+    const nums = slice
+      .map((x) => (side === 'new' ? x.newLine : x.oldLine))
+      .filter((n): n is number => typeof n === 'number');
+    const startLine = nums.length ? Math.min(...nums) : first.line;
+    const endLine = nums.length ? Math.max(...nums) : last.line;
+    onAddNote({
+      id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      file: view.path,
+      startLine,
+      endLine,
+      side,
+      snippet: slice.map((x) => x.text).join('\n'),
+      comment: draft.comment.trim(),
+      at: Date.now(),
+    });
+    setDraft(null);
+  };
+
+  const notesByIdx = useMemo(() => {
+    const map = new Map<number, DiffNote[]>();
+    const orphan: DiffNote[] = [];
+    for (const n of notes) {
+      const hit = lines.find((l) => (n.side === 'new' ? l.newLine === n.endLine : l.oldLine === n.endLine));
+      if (hit) {
+        const arr = map.get(hit.idx) ?? [];
+        arr.push(n);
+        map.set(hit.idx, arr);
+      } else {
+        orphan.push(n);
+      }
+    }
+    return { map, orphan };
+  }, [lines, notes]);
+
+  const draftRangeLabel = useMemo(() => {
+    if (!draft) return '';
+    const slice = lines.slice(draft.fromIdx, draft.toIdx + 1);
+    const a = lineAnchor(slice[0]);
+    const b = lineAnchor(slice[slice.length - 1]);
+    if (!a || !b) return '';
+    return a.line === b.line ? `L${a.line}` : `L${Math.min(a.line, b.line)}-${Math.max(a.line, b.line)}`;
+  }, [draft, lines]);
+
   return (
     <div class="fv-file">
       <div class="fv-file-head">
@@ -593,17 +744,141 @@ function DiffViewer({ api: base, view, onBack, onActions }: { api: string; view:
           <Icon.more />
         </button>
       </div>
+      {canAnnotate && text && (
+        <div class="dn-hint dim small">点任意代码行即可添加批注（Shift+点选多行），完成后点上方「发给对话」打包发给 Agent</div>
+      )}
       {error && <p class="error pad">{error}</p>}
       {text === null && !error && <p class="dim small pad">加载中…</p>}
       {text !== null && !text.trim() && <p class="dim pad">没有可显示的文本差异（可能是二进制文件或目录）。</p>}
       {text && (
-        <pre class="fv-diff">
-          {lines.map((l, i) => (
-            <div key={i} class={l.startsWith('@@') ? 'hunk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : ''}>
-              {l || ' '}
+        <div class="fv-diff dn-diff">
+          {lines.map((l) => {
+            const anchor = lineAnchor(l);
+            const selected = !!draft && l.idx >= draft.fromIdx && l.idx <= draft.toIdx;
+            const lineNotes = notesByIdx.map.get(l.idx);
+            return (
+              <div key={l.idx} class="dn-row-wrap">
+                <div
+                  class={`dn-line ${l.kind}${selected ? ' sel' : ''}${canAnnotate && anchor ? ' pickable' : ''}`}
+                  onClick={(e) => pickLine(l, e.shiftKey)}
+                >
+                  <span class="dn-num">{l.oldLine ?? ''}</span>
+                  <span class="dn-num">{l.newLine ?? ''}</span>
+                  {canAnnotate && <span class="dn-plus">{anchor ? '+' : ''}</span>}
+                  <span class="dn-code">{l.text || ' '}</span>
+                </div>
+                {draft && draft.toIdx === l.idx && (
+                  <div class="dn-editor" onClick={(e) => e.stopPropagation()}>
+                    <div class="dn-editor-head">
+                      <span class="mono small">
+                        {baseName(view.path)}:{draftRangeLabel}
+                      </span>
+                      <span class="dn-range-btns">
+                        <button type="button" class="ghost small" onClick={() => stepRange(-1)} disabled={draft.toIdx <= draft.fromIdx} title="减少一行">
+                          -1行
+                        </button>
+                        <button type="button" class="ghost small" onClick={() => stepRange(1)} disabled={draft.toIdx + 1 >= lines.length || !lineAnchor(lines[draft.toIdx + 1])} title="多选下一行">
+                          +1行
+                        </button>
+                      </span>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={draft.comment}
+                      placeholder="写下你的修改意见（Ctrl/Cmd+Enter 保存）…"
+                      autoFocus
+                      onInput={(e) => setDraft({ ...draft, comment: (e.target as HTMLTextAreaElement).value })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') setDraft(null);
+                        else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                          e.preventDefault();
+                          saveDraft();
+                        }
+                      }}
+                    />
+                    <div class="dn-actions">
+                      <button type="button" class="ghost small" onClick={() => setDraft(null)}>
+                        取消
+                      </button>
+                      <button type="button" class="primary small-btn" disabled={!draft.comment.trim()} onClick={saveDraft}>
+                        保存批注
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {lineNotes?.map((n) => (
+                  <div key={n.id} class={`dn-card${n.resolved ? ' resolved' : ''}`} onClick={(e) => e.stopPropagation()}>
+                    <div class="dn-card-head">
+                      <span class="mono small">
+                        L{n.startLine === n.endLine ? n.startLine : `${n.startLine}-${n.endLine}`}
+                        {n.side === 'old' ? '（删除行）' : ''}
+                      </span>
+                      <span class="dn-card-ops">
+                        <button type="button" class="link" onClick={() => onToggleResolve(n.id)}>
+                          {n.resolved ? '重开' : '已解决'}
+                        </button>
+                        <button type="button" class="link" onClick={() => setEditing({ id: n.id, comment: n.comment })}>
+                          编辑
+                        </button>
+                        <button type="button" class="link" onClick={() => onDeleteNote(n.id)}>
+                          删除
+                        </button>
+                      </span>
+                    </div>
+                    {editing?.id === n.id ? (
+                      <div class="dn-edit-inline">
+                        <textarea
+                          rows={2}
+                          value={editing.comment}
+                          onInput={(e) => setEditing({ ...editing, comment: (e.target as HTMLTextAreaElement).value })}
+                        />
+                        <div class="dn-actions">
+                          <button type="button" class="ghost small" onClick={() => setEditing(null)}>
+                            取消
+                          </button>
+                          <button
+                            type="button"
+                            class="primary small-btn"
+                            disabled={!editing.comment.trim()}
+                            onClick={() => {
+                              onEditNote(n.id, editing.comment.trim());
+                              setEditing(null);
+                            }}
+                          >
+                            保存
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div class="dn-card-body">{n.comment}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+          {notesByIdx.orphan.length > 0 && (
+            <div class="dn-orphans">
+              <div class="dim small">已记录的其他批注（行号已变动）：</div>
+              {notesByIdx.orphan.map((n) => (
+                <div key={n.id} class={`dn-card${n.resolved ? ' resolved' : ''}`}>
+                  <div class="dn-card-head">
+                    <span class="mono small">L{n.startLine === n.endLine ? n.startLine : `${n.startLine}-${n.endLine}`}</span>
+                    <span class="dn-card-ops">
+                      <button type="button" class="link" onClick={() => onToggleResolve(n.id)}>
+                        {n.resolved ? '重开' : '已解决'}
+                      </button>
+                      <button type="button" class="link" onClick={() => onDeleteNote(n.id)}>
+                        删除
+                      </button>
+                    </span>
+                  </div>
+                  <div class="dn-card-body">{n.comment}</div>
+                </div>
+              ))}
             </div>
-          ))}
-        </pre>
+          )}
+        </div>
       )}
     </div>
   );

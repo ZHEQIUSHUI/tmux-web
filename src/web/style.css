@@ -4257,6 +4257,383 @@ button,
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
 }
 
+/* ---------- Git Worktree controls ---------- */
+.wt-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+}
+.wt-check {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.wt-check input[type='checkbox'] {
+  width: auto;
+  margin: 0;
+  flex: none;
+}
+.wt-fields {
+  margin-top: 2px;
+}
+.wt-tag {
+  margin-left: 6px;
+}
+.wt-del {
+  padding: 8px 10px;
+  border: 1px dashed color-mix(in srgb, var(--danger) 45%, var(--line));
+  border-radius: 8px;
+  color: var(--danger);
+}
+
+/* ---------- Unread badge button & Global Agents Feed ---------- */
+.badge-btn {
+  position: relative;
+}
+.badge-num {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+.feed-modal {
+  width: min(640px, 96vw);
+  max-height: min(84vh, 760px);
+  display: flex;
+  flex-direction: column;
+}
+.feed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.feed-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 2px;
+}
+.feed-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.feed-sec-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim);
+}
+.feed-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  text-align: left;
+  width: 100%;
+  color: var(--text);
+}
+.feed-card.waiting {
+  border-color: color-mix(in srgb, var(--warn, #d97706) 55%, var(--line));
+  background: color-mix(in srgb, var(--warn, #d97706) 6%, var(--panel));
+}
+.feed-card.clickable:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+.feed-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.feed-title-btn,
+.feed-title-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.feed-title-btn b,
+.feed-title-text b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.feed-q {
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.feed-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.feed-preview {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  font: 11.5px/1.4 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--dim);
+  max-height: 92px;
+  overflow: hidden;
+}
+.feed-text {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--dim);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.feed-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ---------- Diff Line Annotations ---------- */
+.fv-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fv-notes-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.dn-badge {
+  margin-right: 6px;
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.dn-hint {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.fv-diff.dn-diff {
+  padding: 6px 0 20px;
+}
+.fv-diff.dn-diff .dn-row-wrap {
+  padding: 0;
+  min-width: 100%;
+}
+.fv-diff.dn-diff .dn-line {
+  display: flex;
+  align-items: baseline;
+  gap: 0;
+  padding: 0 10px 0 0;
+  min-width: max-content;
+}
+.fv-diff.dn-diff .dn-line.pickable {
+  cursor: pointer;
+}
+.fv-diff.dn-diff .dn-line.pickable:hover {
+  outline: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.fv-diff.dn-diff .dn-line.sel {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.dn-num {
+  flex: none;
+  width: 38px;
+  padding-right: 6px;
+  text-align: right;
+  color: var(--dim);
+  opacity: 0.65;
+  user-select: none;
+  font-size: 11px;
+}
+.dn-plus {
+  flex: none;
+  width: 18px;
+  text-align: center;
+  color: var(--accent);
+  opacity: 0.35;
+  font-weight: 700;
+  user-select: none;
+}
+.dn-line.pickable:hover .dn-plus,
+.dn-line.sel .dn-plus {
+  opacity: 1;
+}
+.dn-code {
+  white-space: pre;
+  flex: 1;
+}
+.dn-editor,
+.dn-card {
+  font-family: var(--font, system-ui, sans-serif);
+  font-size: 13px;
+  margin: 6px 12px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-radius: 9px;
+  background: var(--panel);
+  min-width: 0 !important;
+  max-width: min(680px, calc(100vw - 32px));
+  white-space: normal;
+  position: sticky;
+  left: 12px;
+}
+.dn-editor-head,
+.dn-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.dn-range-btns,
+.dn-card-ops,
+.dn-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dn-actions {
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+.dn-editor textarea,
+.dn-edit-inline textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 52px;
+}
+.dn-card.resolved {
+  opacity: 0.58;
+  border-style: dashed;
+}
+.dn-card-body {
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+.dn-orphans {
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+}
+
+/* ---------- Preview Design Mode Element Picker ---------- */
+.pv-bar {
+  flex-wrap: wrap;
+}
+.pv-pick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.pv-pick-btn.on {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+}
+.pv-pick-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+}
+.pv-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.pv-picked {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: 0 -4px 16px rgb(0 0 0 / 0.08);
+}
+.pv-picked-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.pv-picked-sel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--accent);
+}
+.pv-picked-html {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 75%, transparent);
+  font: 11.5px/1.4 var(--mono);
+  max-height: 76px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.pv-picked-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pv-picked-row input {
+  flex: 1;
+  min-width: 160px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   button,
   .session-item,

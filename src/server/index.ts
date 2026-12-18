@@ -24,6 +24,7 @@ import {
   deleteSessionsOf,
   getLive,
   hub,
+  inspectGitWorktree,
   normalizeSessionCwd,
   restartSession,
   restoreAll,
@@ -172,6 +173,10 @@ route('POST', '/_tw/api/sessions', async (req, res) => {
   const args = String(b.args || '').replace(/[\r\n]/g, ' ').slice(0, 500);
   const resumeId = b.resumeId ? String(b.resumeId) : undefined;
   if (resumeId && (agent === 'bash' || !/^[0-9a-f-]{36}$/.test(resumeId))) throw new HttpError(400, '历史会话无效');
+  const worktree =
+    b.worktree && typeof b.worktree === 'object' && typeof b.worktree.branch === 'string' && b.worktree.branch.trim()
+      ? { branch: b.worktree.branch.trim(), base: typeof b.worktree.base === 'string' ? b.worktree.base.trim() : undefined }
+      : undefined;
   try {
     const row = await createSession(user, {
       resumeId,
@@ -183,6 +188,7 @@ route('POST', '/_tw/api/sessions', async (req, res) => {
       args,
       groupId,
       share,
+      worktree,
     });
     sendJson(req, res, 200, { id: row.id });
   } catch (e: any) {
@@ -279,11 +285,18 @@ route('DELETE', '/_tw/api/folders/:id', (req, res, [id]) => {
   sendJson(req, res, 200, { ok: true });
 });
 
-route('DELETE', '/_tw/api/sessions/:id', async (req, res, [id]) => {
+route('GET', '/_tw/api/sessions/:id/worktree', async (req, res, [id]) => {
+  const { row, live } = sessionFor(requireUser(req), id, 'view');
+  if (row.adopted || !live.host) return sendJson(req, res, 200, { isWorktree: false });
+  sendJson(req, res, 200, await inspectGitWorktree(live.host, row.cwd));
+});
+
+route('DELETE', '/_tw/api/sessions/:id', async (req, res, [id], url) => {
   const user = requireUser(req);
   const { row } = sessionFor(user, id, 'control');
   if (!canManageSession(user, row)) throw new HttpError(403, '只有创建者可以删除');
-  await deleteSession(row.id);
+  const removeWorktree = url.searchParams.get('removeWorktree') === '1';
+  await deleteSession(row.id, { removeWorktree });
   sendJson(req, res, 200, { ok: true });
 });
 
@@ -896,7 +909,37 @@ route('DELETE', '/_tw/api/groups/:id', (req, res, [id]) => {
   sendJson(req, res, 200, q.groups.all());
 });
 
-// --- notifications (for apps; derived from status changes) ---
+// --- notifications & global agents feed ---
+
+route('GET', '/_tw/api/feed', (req, res) => {
+  const user = requireUser(req);
+  const visibleSessions = sessionView(user);
+  const active = visibleSessions
+    .filter((s) => s.status === 'waiting' || s.status === 'busy' || s.status === 'offline')
+    .map((s) => {
+      const live = getLive(s.id);
+      const previewLines = (live?.preview || '')
+        .split('\n')
+        .map((l) => l.trimEnd())
+        .filter(Boolean)
+        .slice(-6)
+        .join('\n');
+      return {
+        id: s.id,
+        name: s.name,
+        agent: s.agent,
+        status: s.status,
+        host: s.host,
+        cwd: s.cwd,
+        access: s.access,
+        activityAt: s.activityAt,
+        error: live?.error || '',
+        preview: previewLines,
+        choices: s.status === 'waiting' ? (live?.choices ?? null) : null,
+      };
+    });
+  sendJson(req, res, 200, { active, notices: noticesFor(user, 0, 80) });
+});
 
 route('GET', '/_tw/api/notifications', (req, res, _p, url) => {
   const user = requireUser(req);

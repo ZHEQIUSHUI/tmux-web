@@ -192,6 +192,9 @@ export function NewSession({ me, at, onClose, onCreated }: { me: Me; at?: { host
   const [profiles, setProfiles] = useState<CodexProfile[]>([]);
   const [profilesError, setProfilesError] = useState('');
   const [dirs, setDirs] = useState<string[]>([]);
+  const [useWorktree, setUseWorktree] = useState(false);
+  const [wtBranch, setWtBranch] = useState('');
+  const [wtBase, setWtBase] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const groups = useGroups(me);
@@ -226,9 +229,15 @@ export function NewSession({ me, at, onClose, onCreated }: { me: Me; at?: { host
     setErr('');
     try {
       const fromHistory = agent !== 'bash' && resume;
+      if (!fromHistory && useWorktree && !wtBranch.trim()) {
+        setErr('请填写新 Worktree 的分支名');
+        setBusy(false);
+        return;
+      }
       const { id } = await api<{ id: number }>('POST', '/_tw/api/sessions', {
         ...f,
         ...(fromHistory ? { resumeId: resume.id, cwd: resume.cwd, fork: !!resume.running, name: f.name || resume.title || '' } : {}),
+        ...(!fromHistory && useWorktree ? { worktree: { branch: wtBranch.trim(), base: wtBase.trim() || undefined } } : {}),
         hostId,
         groupId: f.groupId ? Number(f.groupId) : null,
         share: f.groupId ? f.share : 'none',
@@ -327,6 +336,39 @@ export function NewSession({ me, at, onClose, onCreated }: { me: Me; at?: { host
             ))}
           </datalist>
         </label>
+        {!(agent !== 'bash' && resume) && (
+          <div class="wt-box">
+            <label class="wt-check">
+              <input type="checkbox" checked={useWorktree} onChange={(e) => setUseWorktree((e.target as HTMLInputElement).checked)} />
+              <span>创建独立 Git Worktree（同仓库并行开发不冲突）</span>
+            </label>
+            {useWorktree && (
+              <div class="row2 wt-fields">
+                <label>
+                  分支名
+                  <input
+                    value={wtBranch}
+                    onInput={(e) => setWtBranch((e.target as HTMLInputElement).value)}
+                    placeholder="如 feat/refactor-ggml"
+                    autocapitalize="off"
+                    spellcheck={false}
+                    required
+                  />
+                </label>
+                <label>
+                  基于分支/提交（可选）
+                  <input
+                    value={wtBase}
+                    onInput={(e) => setWtBase((e.target as HTMLInputElement).value)}
+                    placeholder="默认当前 HEAD"
+                    autocapitalize="off"
+                    spellcheck={false}
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+        )}
         <label>
           名称
           <input name="name" placeholder={agent !== 'bash' && resume?.title ? resume.title : '留空则用 agent + 目录名'} maxLength={60} />
@@ -375,6 +417,15 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
   const initialArgs = (session.args ?? '').trim();
   const [args, setArgs] = useState(initialArgs);
   const argsChanged = args.trim() !== initialArgs;
+  const [wtInfo, setWtInfo] = useState<{ isWorktree: boolean; branch?: string; dirty?: boolean } | null>(null);
+  const [removeWt, setRemoveWt] = useState(false);
+  useEffect(() => {
+    if (session.adopted) return;
+    api<{ isWorktree: boolean; branch?: string; dirty?: boolean }>('GET', `/_tw/api/sessions/${session.id}/worktree`).then(
+      (w) => setWtInfo(w?.isWorktree ? w : null),
+      () => {},
+    );
+  }, [session.id, session.adopted]);
   const groups = useGroups(me);
   const owner = session.canManage ?? (session.owner === me.username || (me.role === 'admin' && me.seeAllSessions));
   const save = async (e: Event) => {
@@ -430,9 +481,17 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
     }
   };
   const remove = async () => {
-    if (!confirm(session.adopted ? `停止接管「${session.name}」？你原来的 tmux 会话不受影响。` : `删除会话「${session.name}」？tmux 里的进程会被结束（agent 的对话记录文件会保留）。`)) return;
+    const wtMsg = wtInfo && removeWt ? `\n\n并将同时删除 Worktree 目录（${session.cwd}）${wtInfo.dirty ? '（注意：该目录仍有未提交改动！）' : ''}。` : '';
+    if (
+      !confirm(
+        session.adopted
+          ? `停止接管「${session.name}」？你原来的 tmux 会话不受影响。`
+          : `删除会话「${session.name}」？tmux 里的进程会被结束（agent 的对话记录文件会保留）。${wtMsg}`,
+      )
+    )
+      return;
     try {
-      await api('DELETE', `/_tw/api/sessions/${session.id}`);
+      await api('DELETE', `/_tw/api/sessions/${session.id}${wtInfo && removeWt ? '?removeWorktree=1' : ''}`);
       location.hash = '';
       onClose();
     } catch (e: any) {
@@ -444,6 +503,7 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
       <form onSubmit={save} class="form">
         <p class="dim small">
           {AGENT_LABEL[session.agent]} · {session.host}:{session.cwd} · 创建者 {session.owner}
+          {wtInfo && <span class="tag wt-tag">Worktree · {wtInfo.branch || 'detached'}</span>}
         </p>
         {session.adopted && (
           <p class="small">
@@ -491,6 +551,14 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
           {!folders.length && <small>还没有文件夹，可以在会话列表上方新建</small>}
         </label>
         {owner && <ShareFields groups={groups} groupId={session.groupId} share={session.share === 'none' ? 'view' : session.share} />}
+        {owner && wtInfo && !session.adopted && (
+          <label class="wt-check wt-del">
+            <input type="checkbox" checked={removeWt} onChange={(e) => setRemoveWt((e.target as HTMLInputElement).checked)} />
+            <span>
+              删除会话时同时清理该 Worktree 目录{wtInfo.dirty ? '（当前有未提交改动，请确认）' : ''}
+            </span>
+          </label>
+        )}
         <div class="row-actions">
           <button class="primary" disabled={busy}>
             保存

@@ -412,6 +412,8 @@ export function Sidebar(props: {
   onNew: () => void;
   onFiles: () => void;
   onStats: () => void;
+  onFeed: () => void;
+  feedCount?: number;
   filesOpen?: boolean;
   onAdmin: () => void;
   onPassword: () => void;
@@ -531,6 +533,10 @@ export function Sidebar(props: {
     <aside class="sidebar">
       <div class="side-head">
         <span class="brand">tmux-web</span>
+        <button class="icon-btn badge-btn" onClick={props.onFeed} aria-label="全局动态" title="全局动态 (Alt+A)">
+          <Icon.bell />
+          {!!props.feedCount && <span class="badge-num">{props.feedCount > 99 ? '99+' : props.feedCount}</span>}
+        </button>
         <button class="icon-btn" onClick={props.onStats} aria-label="服务器资源" title="服务器资源">
           <Icon.gauge />
         </button>
@@ -639,6 +645,8 @@ export function MobileHome(props: {
   onNew: () => void;
   onFiles: () => void;
   onStats: () => void;
+  onFeed: () => void;
+  feedCount?: number;
   filesOpen?: boolean;
   onMenu: () => void;
   onAdmin: () => void;
@@ -736,6 +744,10 @@ export function MobileHome(props: {
           <h1>会话</h1>
           {summary && <span class="m-summary">{summary}</span>}
         </div>
+        <button class="icon-btn badge-btn" onClick={props.onFeed} aria-label="全局动态">
+          <Icon.bell />
+          {!!props.feedCount && <span class="badge-num">{props.feedCount > 99 ? '99+' : props.feedCount}</span>}
+        </button>
         <button class="icon-btn" onClick={props.onStats} aria-label="服务器资源">
           <Icon.gauge />
         </button>

@@ -11,6 +11,7 @@ import { DropZones, MultiPane, useSessionDrag } from './multi-view';
 import { PreviewView } from './preview';
 import { FilePreviewPage, FilesView } from './files-view';
 import { StatsModal } from './stats-view';
+import { FeedModal } from './feed';
 import { clearSessionSnapshot, readSessionSnapshot, saveSessionSnapshot } from './session-store';
 
 export type Tab = 'chat' | 'term' | 'files' | 'preview';
@@ -64,11 +65,13 @@ export function SessionPane({ me, session, folders, narrow, onBack, onNewAt, onC
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, [narrow, tab, session.agent, session.id, onClose]);
-  // a path from the files tab: added to the chat's draft, then over to the chat to finish the message
+  // text from files/diff notes/preview picker: appended to the chat's draft, then switched to chat
   const insert = (text: string) => {
     const key = `tw:draft:${session.id}`;
     const draft = store.get(key) || '';
-    store.set(key, draft + (draft && !/\s$/.test(draft) ? ' ' : '') + text + ' ');
+    const multiline = text.includes('\n');
+    const sep = !draft ? '' : multiline ? '\n\n' : /\s$/.test(draft) ? '' : ' ';
+    store.set(key, draft + sep + text + (multiline ? '' : ' '));
     pick('chat');
   };
   return (
@@ -134,7 +137,7 @@ export function SessionPane({ me, session, folders, narrow, onBack, onNewAt, onC
           }}
         />
       )}
-      {tab === 'preview' && <PreviewView key={session.id} session={session} />}
+      {tab === 'preview' && <PreviewView key={session.id} session={session} onInsert={session.access === 'control' && session.agent !== 'bash' ? insert : undefined} />}
       {settings && <SessionSettings me={me} session={session} folders={folders} onClose={() => setSettings(false)} />}
     </section>
   );
@@ -152,7 +155,15 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     setNewAt({ hostId, cwd });
     setModal('new');
   };
-  const [modal, setModal] = useState<'new' | 'admin' | 'password' | 'menu' | 'tokens' | 'stats' | 'quick' | null>(null);
+  const [modal, setModal] = useState<'new' | 'admin' | 'password' | 'menu' | 'tokens' | 'stats' | 'quick' | 'feed' | null>(null);
+  const [feedTick, setFeedTick] = useState(0);
+  const [feedUnseen, setFeedUnseen] = useState(0);
+  const modalRef = useRef(modal);
+  modalRef.current = modal;
+  const markFeedSeen = (latestId: number) => {
+    if (latestId > (Number(store.get('tw:feed:seen')) || 0)) store.set('tw:feed:seen', String(latestId));
+    setFeedUnseen(0);
+  };
   const [folders, setFolders] = useState<Folder[]>([]);
   // folder being edited; null = creating one; undefined = dialog closed
   const [editFolder, setEditFolder] = useState<Folder | null | undefined>(undefined);
@@ -195,6 +206,10 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
   onScreenRef.current = onScreen;
   // in-page alerts (they come on the events stream below)
   const onNotice = (n: Notice) => {
+    setFeedTick((x) => x + 1);
+    if (modalRef.current !== 'feed' && !(!document.hidden && onScreenRef.current.includes(n.sessionId))) {
+      setFeedUnseen((c) => c + 1);
+    }
     if (!alertsEnabled()) return;
     // inside the Mac / Android app: it turns them into system notifications (when you aren't looking)
     const w = window as any;
@@ -221,6 +236,11 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
         if (target?.closest?.('.xterm') && !e.metaKey) return;
         e.preventDefault();
         setModal((m) => (m === 'quick' ? null : 'quick'));
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
+        const target = e.target as Element | null;
+        if (target?.closest?.('.xterm')) return;
+        e.preventDefault();
+        setModal((m) => (m === 'feed' ? null : 'feed'));
       }
     };
     addEventListener('keydown', onKey);
@@ -242,7 +262,10 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             saveSessionSnapshot(me.id, list);
           },
           folders: setFolders,
-          status: ({ id, status }) => setSessions((cur) => cur && cur.map((s) => (s.id === id ? { ...s, status } : s))),
+          status: ({ id, status }) => {
+            setSessions((cur) => cur && cur.map((s) => (s.id === id ? { ...s, status } : s)));
+            if (modalRef.current === 'feed') setFeedTick((x) => x + 1);
+          },
           activity: ({ id, at }) => setSessions((cur) => cur && cur.map((s) => (s.id === id ? { ...s, activityAt: Math.max(s.activityAt, at) } : s))),
           notice: onNotice,
         },
@@ -252,6 +275,8 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     [me.id],
   );
 
+  const waitingCount = sessions?.filter((s) => s.status === 'waiting').length ?? 0;
+  const feedBadge = waitingCount + feedUnseen;
   const session = sessions?.find((s) => s.id === current) ?? null;
   useEffect(() => {
     if (!sessions) return;
@@ -327,6 +352,8 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             onNew={() => setModal('new')}
             onFiles={openFiles}
             onStats={() => setModal('stats')}
+            onFeed={() => setModal('feed')}
+            feedCount={feedBadge}
             onMenu={() => setModal('menu')}
             onAdmin={() => setModal('admin')}
             onEditFolder={setEditFolder}
@@ -366,6 +393,8 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             onNew={() => setModal('new')}
             onFiles={openFiles}
             onStats={() => setModal('stats')}
+            onFeed={() => setModal('feed')}
+            feedCount={feedBadge}
             filesOpen={filesOpen}
             onAdmin={() => setModal('admin')}
             onPassword={() => setModal('password')}
@@ -421,10 +450,11 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
                     <button class="primary" onClick={() => setModal('new')}>
                       ＋ 新建会话
                     </button>
+                    <button onClick={() => setModal('feed')}>全局动态{feedBadge ? ` (${feedBadge})` : ''}</button>
                     <button onClick={openFiles}>文件浏览器</button>
                     <button onClick={() => setModal('stats')}>服务器资源</button>
                   </div>
-                  <p class="empty-tip dim small">提示：Ctrl+K 快速切会话 · Ctrl+F 搜对话 · Alt+1~4 切标签 · 拖入左侧会话分屏</p>
+                  <p class="empty-tip dim small">提示：Ctrl+K 快速切会话 · Alt+A 全局动态 · Ctrl+F 搜对话 · Alt+1~4 切标签 · 拖入左侧会话分屏</p>
                 </div>
               )}
             </section>
@@ -460,6 +490,17 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
       {modal === 'password' && <PasswordModal onClose={() => setModal(null)} />}
       {modal === 'tokens' && <TokensModal onClose={() => setModal(null)} />}
       {modal === 'stats' && <StatsModal onClose={() => setModal(null)} />}
+      {modal === 'feed' && (
+        <FeedModal
+          refreshKey={feedTick}
+          onSeen={markFeedSeen}
+          onClose={() => setModal(null)}
+          onPick={(sid) => {
+            setModal(null);
+            pick(sid);
+          }}
+        />
+      )}
       {modal === 'quick' && sessions && (
         <QuickSwitch
           sessions={sessions}
