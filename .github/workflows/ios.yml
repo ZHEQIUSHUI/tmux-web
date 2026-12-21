@@ -1,0 +1,73 @@
+# Builds the iOS app as an unsigned .ipa into the release "ios" (replaced each time). It has no
+# Apple signature: a sideloading tool (爱思助手 / 3uTools, AltStore, Sideloadly …) signs it with
+# your own Apple ID when installing. Runs when ios/ changes, or by hand (Actions → iOS → Run workflow).
+name: iOS
+
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: echo "version=$(TZ=Asia/Shanghai date +%Y.%-m.%-d).${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+      - name: 编译
+        working-directory: ios
+        run: |
+          brew install xcodegen > /dev/null
+          xcodegen generate
+          mkdir -p build
+          status=0
+          xcodebuild -project TmuxWeb.xcodeproj -scheme TmuxWeb -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION=${{ steps.v.outputs.version }} CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            build > build/log.txt 2>&1 || status=$?
+          # compiler errors as annotations (readable on the commit without logging in)
+          python3 - <<'PY'
+          import os, re
+          seen = set()
+          for line in open("build/log.txt", errors="replace"):
+              m = re.match(r"^(/[^:]+):(\d+):(\d+): (error|warning): (.*)$", line.rstrip())
+              if not m or m.group(4) == "warning" and "/ios/App/" not in m.group(1) and "/ios/Core/Sources/" not in m.group(1):
+                  continue
+              f = os.path.relpath(m.group(1), os.environ["GITHUB_WORKSPACE"])
+              key = (f, m.group(2), m.group(5))
+              if key in seen or len(seen) > 40:
+                  continue
+              seen.add(key)
+              print(f"::{m.group(4)} file={f},line={m.group(2)},col={m.group(3)}::{m.group(5)}")
+          PY
+          grep -E '\*\* BUILD|error: ' build/log.txt | tail -20 || true
+          [ "$status" = 0 ] || exit "$status"
+          mkdir -p build/Payload
+          cp -R build/dd/Build/Products/Release-iphoneos/TmuxWeb.app build/Payload/
+          (cd build && zip -qry tmux-web-ios.ipa Payload)
+          ls -la build/tmux-web-ios.ipa
+      - name: 发布
+        run: |
+          V=${{ steps.v.outputs.version }}
+          cat > notes.md <<MD
+          **iOS 测试版：$V**
+
+          [tmux-web-ios.ipa](https://github.com/${{ github.repository }}/releases/download/ios/tmux-web-ios.ipa)（iOS 17 起）
+
+          安装包没有苹果签名，用爱思助手（3uTools）等侧载工具安装，安装时会用你自己的 Apple ID 签名。免费 Apple ID 签的 App 7 天后会打不开，重新签一次即可；付费开发者账号签的可以用一年。详见 [ios/README.md](https://github.com/${{ github.repository }}/blob/main/ios/README.md)。
+          MD
+          gh release delete ios --yes --cleanup-tag || true
+          gh release create ios ios/build/tmux-web-ios.ipa --target "$GITHUB_SHA" \
+            --title "tmux-web iOS（测试版）" --notes-file notes.md --prerelease

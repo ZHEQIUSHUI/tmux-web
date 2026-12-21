@@ -1,0 +1,198 @@
+import SwiftUI
+import UIKit
+import UserNotifications
+import WebKit
+
+/// The page of one server: a WKWebView kept alive while the server is open, so going to the
+/// server list and back doesn't reload it.
+@MainActor
+final class WebPage: NSObject, ObservableObject {
+  let web: WKWebView
+  let serverID: UUID
+  private(set) var loaded: URL?
+  @Published var title = ""
+
+  init(serverID: UUID) {
+    self.serverID = serverID
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .default() // the page's login stays
+    config.allowsInlineMediaPlayback = true
+    config.mediaTypesRequiringUserActionForPlayback = []
+    config.defaultWebpagePreferences.preferredContentMode = .mobile
+    web = WKWebView(frame: .zero, configuration: config)
+    super.init()
+    web.allowsBackForwardNavigationGestures = true
+    web.scrollView.contentInsetAdjustmentBehavior = .never
+    web.isOpaque = false
+    web.backgroundColor = .systemBackground
+    web.navigationDelegate = self
+    web.uiDelegate = self
+    // the page posts its alerts here (as in the Mac app); shown as notifications when you're not in the app
+    config.userContentController.add(WeakHandler(self), name: "twNotify")
+    if #available(iOS 16.4, *) { web.isInspectable = true }
+  }
+
+  func load(_ url: URL) {
+    loaded = url
+    web.load(URLRequest(url: url))
+  }
+
+  func reload() {
+    if web.url == nil, let loaded { web.load(URLRequest(url: loaded)) } else { web.reload() }
+  }
+
+  fileprivate func notify(_ n: [String: Any]) {
+    guard UIApplication.shared.applicationState != .active else { return }
+    let content = UNMutableNotificationContent()
+    content.title = (n["title"] as? String) ?? "tmux-web"
+    content.body = (n["text"] as? String) ?? ""
+    content.subtitle = (n["session"] as? String) ?? ""
+    if let id = n["sessionId"] as? Int { content.userInfo = ["sessionId": id] }
+    content.sound = (n["kind"] as? String) == "waiting" ? .default : nil
+    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+  }
+}
+
+/// WKUserContentController keeps its handlers strongly; this breaks the cycle.
+private final class WeakHandler: NSObject, WKScriptMessageHandler {
+  weak var page: WebPage?
+  init(_ page: WebPage) { self.page = page }
+  func userContentController(_ uc: WKUserContentController, didReceive m: WKScriptMessage) {
+    guard let n = m.body as? [String: Any] else { return }
+    MainActor.assumeIsolated { page?.notify(n) }
+  }
+}
+
+extension WebPage: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+  // MARK: links
+
+  func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    if a.shouldPerformDownload { return decisionHandler(.download) }
+    // other sites open in Safari
+    if let url = a.request.url, let host = url.host, host != loaded?.host, ["http", "https"].contains(url.scheme ?? "") {
+      UIApplication.shared.open(url)
+      return decisionHandler(.cancel)
+    }
+    decisionHandler(.allow)
+  }
+
+  func webView(_ w: WKWebView, decidePolicyFor r: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+    let disposition = (r.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+    if disposition.lowercased().hasPrefix("attachment") || !r.canShowMIMEType {
+      return decisionHandler(.download)
+    }
+    decisionHandler(.allow)
+  }
+
+  func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+    download.delegate = self
+  }
+
+  func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+    download.delegate = self
+  }
+
+  func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
+    title = w.title ?? ""
+  }
+
+  /// target=_blank (the original image, a file): open it here; back gesture returns
+  func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+    if let url = a.request.url {
+      if url.host == loaded?.host { w.load(a.request) } else { UIApplication.shared.open(url) }
+    }
+    return nil
+  }
+
+  /// The page went blank (iOS ended its process, often while in the background): load it again.
+  func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
+    reload()
+  }
+
+  // MARK: alert / confirm / prompt (without these they'd silently do nothing)
+
+  func webView(_ w: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+    let a = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+    a.addAction(UIAlertAction(title: "好", style: .default) { _ in completionHandler() })
+    present(a) { completionHandler() }
+  }
+
+  func webView(_ w: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+    let a = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+    a.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(false) })
+    a.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler(true) })
+    present(a) { completionHandler(false) }
+  }
+
+  func webView(_ w: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+    let a = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
+    a.addTextField { $0.text = defaultText }
+    a.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(nil) })
+    a.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler(a.textFields?.first?.text) })
+    present(a) { completionHandler(nil) }
+  }
+
+  // MARK: downloads → the share sheet (save to Files, Photos, send …)
+
+  func download(_ d: WKDownload, decideDestinationUsing r: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("downloads", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let name = suggestedFilename.isEmpty ? "download" : suggestedFilename
+    let dest = dir.appendingPathComponent(name)
+    try? FileManager.default.removeItem(at: dest)
+    pendingDownloads[ObjectIdentifier(d)] = dest
+    completionHandler(dest)
+  }
+
+  func downloadDidFinish(_ d: WKDownload) {
+    guard let file = pendingDownloads.removeValue(forKey: ObjectIdentifier(d)) else { return }
+    let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+    sheet.popoverPresentationController?.sourceView = web
+    sheet.popoverPresentationController?.sourceRect = CGRect(x: web.bounds.midX, y: web.bounds.midY, width: 1, height: 1)
+    present(sheet) {}
+  }
+
+  func download(_ d: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+    pendingDownloads.removeValue(forKey: ObjectIdentifier(d))
+    let a = UIAlertController(title: "下载失败", message: error.localizedDescription, preferredStyle: .alert)
+    a.addAction(UIAlertAction(title: "好", style: .default))
+    present(a) {}
+  }
+
+  /// Shows a controller over whatever is on screen; `orElse` runs if nothing can show it.
+  private func present(_ vc: UIViewController, orElse: () -> Void) {
+    guard var top = web.window?.rootViewController else { return orElse() }
+    while let next = top.presentedViewController { top = next }
+    top.present(vc, animated: true)
+  }
+}
+
+private var pendingDownloads: [ObjectIdentifier: URL] = [:]
+
+/// SwiftUI host for a page's web view.
+struct WebPageView: UIViewRepresentable {
+  let page: WebPage
+
+  func makeUIView(context: Context) -> UIView {
+    let box = UIView()
+    box.backgroundColor = .systemBackground
+    attach(page.web, to: box)
+    return box
+  }
+
+  func updateUIView(_ box: UIView, context: Context) {
+    if page.web.superview !== box { attach(page.web, to: box) }
+  }
+
+  private func attach(_ web: WKWebView, to box: UIView) {
+    web.removeFromSuperview()
+    web.translatesAutoresizingMaskIntoConstraints = false
+    box.addSubview(web)
+    NSLayoutConstraint.activate([
+      web.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+      web.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+      web.topAnchor.constraint(equalTo: box.topAnchor),
+      web.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+    ])
+  }
+}
