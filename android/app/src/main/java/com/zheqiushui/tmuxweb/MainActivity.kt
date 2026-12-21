@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
@@ -24,7 +25,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -56,12 +57,17 @@ class AppModel {
   var beforeEditor: Screen = Screen.Home
   var profiles by mutableStateOf(emptyList<Profile>())
   var keys by mutableStateOf(emptyList<SshKey>())
+  /** the server whose page the page screen shows (one of [openIds], or null) */
   var activeId by mutableStateOf<String?>(null)
-  var tunnel by mutableStateOf<TunnelState>(TunnelState.Idle)
+  /** the servers open now (each with its own connection and page), in the order opened */
+  val openIds = mutableStateListOf<String>()
+  val tunnels = mutableStateMapOf<String, TunnelState>()
   /** the furthest step reached on the way up: where it stopped, if it fails */
-  var step by mutableIntStateOf(0)
-  var page by mutableStateOf<PageLoad>(PageLoad.None)
-  var startedAt by mutableLongStateOf(0L)
+  val steps = mutableStateMapOf<String, Int>()
+  val pages = mutableStateMapOf<String, PageLoad>()
+  val started = mutableStateMapOf<String, Long>()
+  /** each open server's web view, kept while it's open: switching never reloads a page */
+  val webs = mutableStateMapOf<String, WebView>()
   var question by mutableStateOf<Hub.Question?>(null)
   val probes = mutableStateMapOf<String, Probe.Result>()
   var probing by mutableIntStateOf(0)
@@ -69,10 +75,21 @@ class AppModel {
   /** a share link opened from outside the app, for the share screen to fill in */
   var incomingShare by mutableStateOf<ShareLink?>(null)
   val active: Profile? get() = profiles.firstOrNull { it.id == activeId }
+
+  fun isOpen(id: String) = id in openIds
+  fun tunnelOf(id: String): TunnelState = tunnels[id] ?: TunnelState.Idle
+  fun pageOf(id: String): PageLoad = pages[id] ?: PageLoad.None
+  // the shown server's
+  val tunnel: TunnelState get() = activeId?.let(::tunnelOf) ?: TunnelState.Idle
+  val page: PageLoad get() = activeId?.let(::pageOf) ?: PageLoad.None
+  val step: Int get() = activeId?.let { steps[it] } ?: 0
+  val startedAt: Long get() = activeId?.let { started[it] } ?: 0L
+  val web: WebView? get() = activeId?.let { webs[it] }
 }
 
 /** What the screens can ask for. */
 interface Actions {
+  /** its page: an open one is just shown, a failed one tried again */
   fun connect(p: Profile)
   fun edit(e: Screen.Editor)
   fun closeEditor()
@@ -87,9 +104,12 @@ interface Actions {
   fun share()
   /** merge a received bundle, then show the new servers */
   fun importShared(payload: SharedPayload): ShareImportSummary
-  /** back to the servers; the connection stays */
+  /** back to the servers; the connections stay */
   fun home()
+  /** the shown server disconnected (the others stay), back to the list */
   fun disconnect()
+  /** one server disconnected, wherever it's shown from */
+  fun close(p: Profile)
   fun retry()
   fun reload()
   fun checkUpdates()
@@ -100,31 +120,41 @@ interface Actions {
 
 /**
  * The window: the servers first; then a server's page (through the forward, or directly) under
- * a compact bar, with a connecting screen over it until the page is there.
+ * a compact bar, with a connecting screen over it until the page is there. Several servers can be
+ * open at once, each with its own web view; the bar switches between them.
  */
 class MainActivity : ComponentActivity(), Actions {
   val model = AppModel()
   private lateinit var store: ProfileStore
-  /** one web view for the window's whole life: switching screens never reloads the page */
-  lateinit var web: WebView
-  /** a new server's page: its history starts there (back never goes to the one before) */
-  private var freshPage = false
-  private var loadedBase: String? = null
-  /** a load went out while the connection may have been dead: do it again once it's back */
-  private var reloadWhenBack = false
+
+  /** one open server's page */
+  private class Tab(val id: String, val web: WebView) {
+    /** a new server's page: its history starts there (back never goes to the one before) */
+    var freshPage = false
+    var loadedBase: String? = null
+    /** a load went out while the connection may have been dead: do it again once it's back */
+    var reloadWhenBack = false
+    /** an alert tapped before the page was there: its session once it loads */
+    var pendingSession: Int? = null
+  }
+  private val tabs = mutableMapOf<String, Tab>()
+  /** disconnected here: what the service still says about them (until its Idle) is old news */
+  private val closed = mutableSetOf<String>()
   private var fileCallback: ValueCallback<Array<Uri>>? = null
-  private var pendingSession: Int? = null
-  private val onState: (TunnelState) -> Unit = { show(it) }
+  private val onState: (String, TunnelState) -> Unit = { id, s -> show(id, s) }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     store = ProfileStore(this)
-    web = buildWeb()
+    // before any page or forward: every server's login at its own address
+    Logins.migrate(this, store.profiles, store.currentId)
+    // debug builds: chrome://inspect works (automated tests read the page through it)
+    if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+    CookieManager.getInstance().setAcceptCookie(true)
     if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
       requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
-    pendingSession = intent.getIntExtra("sessionId", -1).takeIf { it >= 0 }
     // debug builds only, for automated tests: a login cookie for the page, a profile as base64 JSON
     if (BuildConfig.DEBUG) intent.getStringExtra("testCookie")?.let { CookieManager.getInstance().setCookie(intent.getStringExtra("testCookieUrl"), it) }
     if (BuildConfig.DEBUG) intent.getStringExtra("testProfile")?.let {
@@ -132,13 +162,15 @@ class MainActivity : ComponentActivity(), Actions {
     }
     reloadProfiles()
     openShareLink(intent)
-    // always the servers first; one still connected (the app came back) shows as such on its card
-    model.activeId = Hub.activeId.takeIf { Hub.state !is TunnelState.Idle }
+    // always the servers first; the ones still connected (the app came back) show as such on their cards
+    for (id in Hub.all().keys) if (model.profiles.any { it.id == id }) tab(id)
+    model.activeId = store.currentId?.takeIf { it in model.openIds } ?: model.openIds.firstOrNull()
     Hub.listen(onState)
     Hub.onQuestion = { model.question = it }
-    // an alert tapped while connected: straight to its session
-    if (pendingSession != null && model.activeId != null) model.screen = Screen.Page
-    setContent { TmuxTheme { AppScreen(model, this, web) } }
+    // an alert tapped: straight to its session
+    val sid = intent.getIntExtra("sessionId", -1)
+    if (sid >= 0) openSession(intent.getStringExtra("serverId"), sid)
+    setContent { TmuxTheme { AppScreen(model, this) } }
   }
 
   override fun onDestroy() {
@@ -152,10 +184,11 @@ class MainActivity : ComponentActivity(), Actions {
     Hub.foreground = true
     model.resumed = true
     model.question = Hub.question
-    // the page is up but the forward went away (the system stopped the service): bring it back
-    if (model.screen == Screen.Page && Hub.activeId != null && Hub.state is TunnelState.Idle) TunnelService.ensure(this)
-    // back after a while: the connection may have died meanwhile (sleep, another network)
-    else if (Hub.activeId != null && Hub.state !is TunnelState.Idle && Hub.state !is TunnelState.Failed && model.active?.isDirect == false) TunnelService.check(this)
+    // a page is up but its forward went away (the system stopped the service): bring it back
+    for (id in model.openIds) if (Hub.state(id) is TunnelState.Idle && id !in closed) TunnelService.ensure(this, id)
+    // back after a while: the connections may have died meanwhile (sleep, another network)
+    val live = model.openIds.filter { Hub.state(it).let { s -> s !is TunnelState.Idle && s !is TunnelState.Failed } }
+    if (live.any { id -> profile(id)?.isDirect == false }) TunnelService.check(this)
   }
 
   override fun onPause() {
@@ -167,7 +200,7 @@ class MainActivity : ComponentActivity(), Actions {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     val sid = intent.getIntExtra("sessionId", -1)
-    if (sid >= 0) openSession(sid)
+    if (sid >= 0) openSession(intent.getStringExtra("serverId"), sid)
     openShareLink(intent)
   }
 
@@ -181,9 +214,20 @@ class MainActivity : ComponentActivity(), Actions {
     model.screen = Screen.Share
   }
 
-  private fun openSession(id: Int) {
-    if (model.activeId != null) model.screen = Screen.Page
-    if (loadedBase != null) web.evaluateJavascript("location.hash = '#/s/$id'", null) else pendingSession = id
+  /** An alert tapped: its server's page at its session (connected first if it isn't open). */
+  private fun openSession(serverId: String?, sid: Int) {
+    // an alert from before servers were told apart: the one shown
+    val p = profile(serverId ?: model.activeId ?: return) ?: return
+    val s = model.tunnelOf(p.id)
+    if (model.isOpen(p.id) && s !is TunnelState.Idle && s !is TunnelState.Failed) {
+      model.activeId = p.id
+      model.screen = Screen.Page
+      val t = tabs[p.id] ?: return
+      if (t.loadedBase != null) t.web.evaluateJavascript("location.hash = '#/s/$sid'", null) else t.pendingSession = sid
+    } else {
+      connect(p)
+      tabs[p.id]?.pendingSession = sid
+    }
   }
 
   private fun reloadProfiles() {
@@ -192,104 +236,153 @@ class MainActivity : ComponentActivity(), Actions {
     model.keys = store.keys
   }
 
+  private fun profile(id: String) = model.profiles.firstOrNull { it.id == id }
+
   // ---- connection ----
 
-  private fun show(s: TunnelState) {
-    // a state of a connection given up on (disconnected meanwhile)
-    if (model.activeId == null && s !is TunnelState.Idle) return
-    model.tunnel = s
+  /** [id]'s page (a new web view the first time): it's one of the open servers from now on */
+  private fun tab(id: String): Tab = tabs.getOrPut(id) {
+    val t = Tab(id, buildWeb(id))
+    model.webs[id] = t.web
+    t
+  }.also { if (id !in model.openIds) model.openIds += id }
+
+  private fun show(id: String, s: TunnelState) {
+    // a connection given up on (disconnected meanwhile)
+    if (id in closed) {
+      if (s is TunnelState.Idle) closed.remove(id)
+      return
+    }
+    if (!model.isOpen(id)) {
+      // the service brought one back on its own (after the system restarted it): it's open again
+      if (s is TunnelState.Idle || profile(id) == null) return
+      tab(id)
+      if (model.activeId == null) model.activeId = id
+    }
+    model.tunnels[id] = s
+    val t = tabs[id] ?: return
     when (s) {
-      is TunnelState.Connecting -> model.step = s.step
+      is TunnelState.Connecting -> model.steps[id] = s.step
       is TunnelState.Ready -> {
-        model.step = if (model.active?.isDirect == true) 1 else 2
+        model.steps[id] = if (profile(id)?.isDirect == true) 1 else 2
+        val w = t.web
         // a new address, or the page failed while the connection was down: load it (again)
-        if (loadedBase != s.base || web.url == null || web.url == "about:blank" || model.page is PageLoad.Failed) {
-          loadedBase = s.base
-          freshPage = true
-          model.page = PageLoad.Loading
-          web.loadUrl("${s.base}/" + (pendingSession?.let { "#/s/$it" } ?: ""))
-          pendingSession = null
+        if (t.loadedBase != s.base || w.url == null || w.url == "about:blank" || model.pageOf(id) is PageLoad.Failed) {
+          t.loadedBase = s.base
+          t.freshPage = true
+          model.pages[id] = PageLoad.Loading
+          w.loadUrl("${s.base}/" + (t.pendingSession?.let { "#/s/$it" } ?: ""))
+          t.pendingSession = null
           Updater.checkSoon(this, s.base)
-        } else if (reloadWhenBack) {
-          reloadWhenBack = false
-          web.reload()
+        } else if (t.reloadWhenBack) {
+          t.reloadWhenBack = false
+          w.reload()
         } else {
           // the same page, after a reconnect: its terminal and live updates reconnect now, not after their wait
-          web.evaluateJavascript("dispatchEvent(new Event('online'))", null)
+          w.evaluateJavascript("dispatchEvent(new Event('online'))", null)
         }
       }
       is TunnelState.Failed -> {
-        loadedBase = null
-        model.page = PageLoad.None
+        t.loadedBase = null
+        model.pages[id] = PageLoad.None
       }
       else -> {}
     }
   }
 
-  /** Its page: the one already up is just shown again; another one replaces it. */
   override fun connect(p: Profile) = connect(p, false)
 
-  private fun connect(p: Profile, again: Boolean) {
+  /**
+   * [p]'s page: one already open is just shown again (`again`: connected anew, new settings); the
+   * other open servers stay. `show`: switch to it (else it reconnects where it is).
+   */
+  private fun connect(p: Profile, again: Boolean, show: Boolean = true) {
     if (!p.isComplete) return edit(Screen.Editor(id = p.id))
-    val s = Hub.state
-    if (!again && model.activeId == p.id && (s is TunnelState.Ready || s is TunnelState.Connecting || s is TunnelState.Reconnecting)) {
+    val s = model.tunnelOf(p.id)
+    if (!again && model.isOpen(p.id) && (s is TunnelState.Ready || s is TunnelState.Connecting || s is TunnelState.Reconnecting)) {
+      model.activeId = p.id
       model.screen = Screen.Page
       return
     }
-    resetPage()
+    closed.remove(p.id)
+    // one EasyTier server at a time (one native instance for the app): the other one closes
+    if (p.isEasyTier) model.openIds.filter { it != p.id && profile(it)?.isEasyTier == true }.forEach(::close)
     store.select(p.id)
     reloadProfiles()
-    Hub.activeId = p.id
-    Hub.profileTitle = p.title
-    model.activeId = p.id
-    model.step = 0
-    model.startedAt = System.currentTimeMillis()
-    model.tunnel = TunnelState.Connecting(0)
-    model.screen = Screen.Page
-    // this server's own login, not the last one's
-    Logins.use(this, p, model.profiles) { if (model.activeId == p.id) TunnelService.start(this) }
+    val t = tab(p.id)
+    resetPage(t)
+    Hub.titles[p.id] = p.title
+    model.steps[p.id] = 0
+    model.started[p.id] = System.currentTimeMillis()
+    model.tunnels[p.id] = TunnelState.Connecting(0)
+    if (show || model.activeId == null) {
+      model.activeId = p.id
+      model.screen = Screen.Page
+    }
+    TunnelService.open(this, p.id)
   }
 
   override fun retry() {
     val p = model.active ?: return home()
+    val t = tabs[p.id]
     // the forward is up, only the page failed: just the page again
-    val s = Hub.state
-    if (s is TunnelState.Ready && model.page is PageLoad.Failed) {
-      model.page = PageLoad.Loading
-      model.startedAt = System.currentTimeMillis()
-      freshPage = true
-      web.loadUrl("${s.base}/")
+    val s = model.tunnelOf(p.id)
+    if (t != null && s is TunnelState.Ready && model.pageOf(p.id) is PageLoad.Failed) {
+      model.pages[p.id] = PageLoad.Loading
+      model.started[p.id] = System.currentTimeMillis()
+      t.freshPage = true
+      t.web.loadUrl("${s.base}/")
     } else connect(p, true)
   }
 
   override fun disconnect() {
-    TunnelService.stop(this)
-    Hub.activeId = null
-    model.activeId = null
-    model.tunnel = TunnelState.Idle
-    resetPage()
+    model.activeId?.let(::close)
     model.screen = Screen.Home
+  }
+
+  override fun close(p: Profile) = close(p.id)
+
+  /** One server's connection and page go; the others stay. */
+  private fun close(id: String) {
+    closed += id
+    TunnelService.close(this, id)
+    model.openIds.remove(id)
+    model.tunnels.remove(id)
+    model.pages.remove(id)
+    model.steps.remove(id)
+    model.started.remove(id)
+    model.webs.remove(id)
+    tabs.remove(id)?.web?.let { w ->
+      (w.parent as? ViewGroup)?.removeView(w)
+      w.destroy()
+    }
+    if (model.activeId == id) {
+      model.activeId = model.openIds.lastOrNull()
+      if (model.screen == Screen.Page && model.activeId == null) model.screen = Screen.Home
+    }
   }
 
   override fun home() {
     model.screen = Screen.Home
   }
 
-  /** the old server's page goes, so it never shows under another one's name */
-  private fun resetPage() {
-    loadedBase = null
-    reloadWhenBack = false
-    model.page = PageLoad.None
-    web.loadUrl("about:blank")
+  /** the old page goes, so it never shows under new settings */
+  private fun resetPage(t: Tab) {
+    t.loadedBase = null
+    t.reloadWhenBack = false
+    model.pages[t.id] = PageLoad.None
+    t.web.loadUrl("about:blank")
   }
 
   override fun reload() {
-    if (model.active?.isDirect == false) {
-      reloadWhenBack = true
-      TunnelService.check(this)
+    val id = model.activeId ?: return
+    val t = tabs[id] ?: return
+    if (profile(id)?.isDirect == false) {
+      t.reloadWhenBack = true
+      TunnelService.check(this, id)
     }
-    web.clearCache(false)
-    web.reload()
+    t.web.clearCache(false)
+    t.web.reload()
   }
 
   // ---- servers ----
@@ -307,13 +400,13 @@ class MainActivity : ComponentActivity(), Actions {
     store.upsert(p)
     reloadProfiles()
     val changed = original != p
-    val inUse = model.activeId == p.id
+    val inUse = model.isOpen(p.id)
     when {
       connect -> connect(p, changed && inUse)
-      // the one in use, changed: connected again with the new settings, back where you were
+      // an open one, changed: only it connects again with the new settings, back where you were
       changed && inUse -> {
         val back = model.beforeEditor
-        connect(p, true)
+        connect(p, true, show = false)
         model.screen = back
       }
       else -> closeEditor()
@@ -321,9 +414,9 @@ class MainActivity : ComponentActivity(), Actions {
   }
 
   override fun remove(p: Profile) {
-    if (model.activeId == p.id) disconnect()
+    if (model.isOpen(p.id)) close(p.id)
     store.remove(p.id)
-    Logins.forget(this, p.id)
+    Logins.forget(this, p)
     reloadProfiles()
     model.probes.remove(p.id)
     model.screen = Screen.Home
@@ -374,8 +467,11 @@ class MainActivity : ComponentActivity(), Actions {
     }
   }
 
-  /** through our server while connected, else the mirrors */
-  override fun checkUpdates() = Updater.checkSoon(this, loadedBase.takeIf { Hub.state is TunnelState.Ready }, asked = true)
+  /** through our server while connected (the shown one first), else the mirrors */
+  override fun checkUpdates() {
+    val base = (listOfNotNull(model.activeId) + model.openIds).firstNotNullOfOrNull { id -> tabs[id]?.loadedBase?.takeIf { model.tunnelOf(id) is TunnelState.Ready } }
+    Updater.checkSoon(this, base, asked = true)
+  }
 
   override fun answer(q: Hub.Question, text: String?) {
     Hub.answer(q, text)
@@ -388,10 +484,9 @@ class MainActivity : ComponentActivity(), Actions {
 
   // ---- the web view ----
 
+  /** [id]'s web view: what it does is about that server's page only */
   @SuppressLint("SetJavaScriptEnabled")
-  private fun buildWeb(): WebView {
-    // debug builds: chrome://inspect works (automated tests read the page through it)
-    if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+  private fun buildWeb(id: String): WebView {
     val w = WebView(this)
     w.settings.apply {
       javaScriptEnabled = true
@@ -404,39 +499,44 @@ class MainActivity : ComponentActivity(), Actions {
       useWideViewPort = true
       loadWithOverviewMode = true
     }
-    CookieManager.getInstance().setAcceptCookie(true)
+    val base = { tabs[id]?.loadedBase }
     w.webViewClient = object : WebViewClient() {
       override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
         val u = req.url
-        // other sites open in the browser
-        if (u.host != "127.0.0.1" && u.host != loadedBase?.let { Uri.parse(it).host } && (u.scheme == "http" || u.scheme == "https")) {
+        // other sites open in the browser (the forwards are all on 127/8)
+        if (u.host?.startsWith("127.") != true && u.host != base()?.let { Uri.parse(it).host } && (u.scheme == "http" || u.scheme == "https")) {
           startActivity(Intent(Intent.ACTION_VIEW, u))
           return true
         }
         return false
       }
       override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-        if (url != null && loadedBase != null && url.startsWith(loadedBase!!) && model.page !is PageLoad.Loaded) model.page = PageLoad.Loading
+        val b = base() ?: return
+        if (url != null && url.startsWith(b) && model.pageOf(id) !is PageLoad.Loaded) model.pages[id] = PageLoad.Loading
       }
       override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
+        val t = tabs[id] ?: return
+        val b = t.loadedBase ?: return
         // the forward is up but tmux-web doesn't answer behind it (or the address is wrong)
-        if (req.isForMainFrame && loadedBase != null && req.url.toString().startsWith(loadedBase!!)) {
-          model.page = PageLoad.Failed("${err.description}（${err.errorCode}）")
+        if (req.isForMainFrame && req.url.toString().startsWith(b)) {
+          model.pages[id] = PageLoad.Failed("${err.description}（${err.errorCode}）")
           // maybe it's the connection: check it (replaced if dead; the page loads again once it's back)
-          if (model.active?.isDirect == false) {
-            reloadWhenBack = true
-            TunnelService.check(this@MainActivity)
+          if (profile(id)?.isDirect == false) {
+            t.reloadWhenBack = true
+            TunnelService.check(this@MainActivity, id)
           }
         }
       }
       override fun onPageFinished(view: WebView, url: String?) {
-        if (url != null && loadedBase != null && url.startsWith(loadedBase!!)) {
-          if (model.page !is PageLoad.Failed) {
-            model.page = PageLoad.Loaded
-            reloadWhenBack = false
+        val t = tabs[id]
+        val b = t?.loadedBase
+        if (t != null && b != null && url != null && url.startsWith(b)) {
+          if (model.pageOf(id) !is PageLoad.Failed) {
+            model.pages[id] = PageLoad.Loaded
+            t.reloadWhenBack = false
           }
-          if (freshPage) {
-            freshPage = false
+          if (t.freshPage) {
+            t.freshPage = false
             view.clearHistory()
           }
         }
@@ -457,6 +557,7 @@ class MainActivity : ComponentActivity(), Actions {
         }
       }
     }
+    // the jar has each server's login at its own address: the url's cookie is this page's
     w.setDownloadListener { url, ua, disposition, mime, _ ->
       val name = URLUtil.guessFileName(url, disposition, mime)
       val req = DownloadManager.Request(Uri.parse(url))

@@ -69,9 +69,9 @@ object EasyTierConfig {
   /**
    * A complete no-TUN configuration with one local TCP forward. The node needs a virtual IP (dhcp):
    * without one EasyTier has no userspace stack for the forward and dials the server IP directly,
-   * outside the network.
+   * outside the network. [host]: the loopback address the forward listens on (see [Logins]).
    */
-  fun make(p: Profile): String {
+  fun make(p: Profile, host: String = "127.0.0.1"): String {
     val issue = problem(p)
     if (issue != null) throw EasyTierException(issue)
     val serverIP = p.easyTierServerIP.trim()
@@ -106,7 +106,7 @@ object EasyTierConfig {
       .append("disable_tcp_hole_punching = false\n\n")
       .append("[[port_forward]]\n")
       .append("proto = \"tcp\"\n")
-      .append("bind_addr = ").append(string("127.0.0.1:${p.localPort}")).append('\n')
+      .append("bind_addr = ").append(string("$host:${p.localPort}")).append('\n')
       .append("dst_addr = ").append(string("$serverIP:${p.remotePort}")).append('\n')
     return text.toString()
   }
@@ -146,11 +146,17 @@ object EasyTierLog {
   }
 }
 
-/** Loads the bundled JNI once and keeps its single-instance lifecycle on one lock. */
+/**
+ * Loads the bundled JNI once and keeps its single-instance lifecycle on one lock. One EasyTier
+ * server at a time: the native side is one process-wide runtime, so opening a second EasyTier
+ * server closes the first (TunnelService); SSH and direct servers stay open beside it.
+ */
 object EasyTierNative {
   private val lock = Any()
   @Volatile private var loaded = false
   @Volatile private var loadError: Throwable? = null
+  /** who started which instance: a run winding down stops only its own, never a newer one's */
+  private val running = mutableMapOf<Any, String>()
 
   init {
     try {
@@ -173,20 +179,23 @@ object EasyTierNative {
     }
   }
 
-  fun start(config: String, secret: String) {
+  /** [owner]: the run starting it, for [stop]; [name]: its instance_name */
+  fun start(config: String, secret: String, owner: Any, name: String) {
     synchronized(lock) {
       if (!loaded) throw EasyTierException(unavailableMessage())
       try {
         if (EasyTierJNI.parseConfig(config) != 0) {
           throw EasyTierException(redactedError(secret) ?: "EasyTier 配置解析失败")
         }
+        // before it runs: a start that fails halfway is cleaned up by stop(owner) too
+        running[owner] = name
         val result = try {
           EasyTierJNI.runNetworkInstance(config)
         } catch (t: RuntimeException) {
           // An earlier run in this process may still hold the same instance name. The JNI
           // wrapper throws on failure instead of returning a nonzero result.
           if (t.message?.contains("already exists", ignoreCase = true) != true) throw t
-          EasyTierJNI.retainNetworkInstance(emptyArray())
+          EasyTierJNI.retainNetworkInstance(running.values.filter { it != name }.distinct().toTypedArray())
           EasyTierJNI.runNetworkInstance(config)
         }
         if (result != 0) throw EasyTierException(redactedError(secret) ?: "EasyTier 网络启动失败")
@@ -199,12 +208,15 @@ object EasyTierNative {
     }
   }
 
-  /** Stops every EasyTier instance owned by this app process. */
-  fun stop() {
+  /** Stops the instance [owner] started (the ones others started keep running). */
+  fun stop(owner: Any) {
     synchronized(lock) {
       if (!loaded) return
+      val name = running.remove(owner) ?: return
+      // the same server started again meanwhile: the newer run has that instance now
+      if (name in running.values) return
       try {
-        EasyTierJNI.retainNetworkInstance(emptyArray())
+        EasyTierJNI.retainNetworkInstance(running.values.distinct().toTypedArray())
       } catch (_: Throwable) {
         // Stopping is best effort; the service/process going away also ends the instances.
       }

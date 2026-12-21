@@ -1,7 +1,9 @@
 package com.zheqiushui.tmuxweb
 
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -68,6 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -88,9 +91,12 @@ import kotlinx.coroutines.delay
 
 /** The whole window: the page underneath (kept loaded), the servers or a server's settings over it. */
 @Composable
-fun AppScreen(m: AppModel, a: Actions, web: WebView) {
+fun AppScreen(m: AppModel, a: Actions) {
+  // which page is in front: its alerts are shown by the page, the other servers' as notifications
+  val shownId = m.activeId.takeIf { m.screen == Screen.Page }
+  SideEffect { Hub.shownId = shownId }
   Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-    PageScreen(m, a, web, visible = m.screen == Screen.Page)
+    PageScreen(m, a, visible = m.screen == Screen.Page)
     AnimatedContent(
       targetState = m.screen.takeIf { it != Screen.Page },
       transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -117,10 +123,11 @@ fun AppScreen(m: AppModel, a: Actions, web: WebView) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun PageScreen(m: AppModel, a: Actions, web: WebView, visible: Boolean) {
+fun PageScreen(m: AppModel, a: Actions, visible: Boolean) {
   val p = m.active
   var switcher by remember { mutableStateOf(false) }
-  BackHandler(enabled = visible) { if (web.canGoBack()) web.goBack() else a.home() }
+  // back in the shown page's history, else to the list
+  BackHandler(enabled = visible) { val web = m.web; if (web != null && web.canGoBack()) web.goBack() else a.home() }
   val shown = m.page is PageLoad.Loaded && (m.tunnel is TunnelState.Ready || m.tunnel is TunnelState.Reconnecting)
 
   Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
@@ -139,6 +146,11 @@ fun PageScreen(m: AppModel, a: Actions, web: WebView, visible: Boolean) {
             p?.title ?: "tmux-web", Modifier.weight(1f, fill = false),
             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
           )
+          // more than one open: how many, a tap away in the switcher
+          if (m.openIds.size > 1) {
+            Spacer(Modifier.size(6.dp))
+            Pill("${m.openIds.size} 台")
+          }
           Icon(Icons.Filled.ArrowDropDown, "切换服务器", Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         } }
         IconButton(onClick = { a.reload() }, enabled = shown) { Icon(Icons.Filled.Refresh, "刷新") }
@@ -147,7 +159,7 @@ fun PageScreen(m: AppModel, a: Actions, web: WebView, visible: Boolean) {
           IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "更多") }
           DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("编辑此服务器") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = { menu = false; p?.let { a.edit(Screen.Editor(id = it.id)) } })
-            DropdownMenuItem(text = { Text("断开连接") }, leadingIcon = { Icon(LinkOffIcon, null) }, onClick = { menu = false; a.disconnect() })
+            DropdownMenuItem(text = { Text(if (m.openIds.size > 1) "断开此服务器" else "断开连接") }, leadingIcon = { Icon(LinkOffIcon, null) }, onClick = { menu = false; a.disconnect() })
             HorizontalDivider()
             DropdownMenuItem(text = { Text("检查更新") }, leadingIcon = { Icon(UpdateIcon, null) }, onClick = { menu = false; a.checkUpdates() })
           }
@@ -170,14 +182,16 @@ fun PageScreen(m: AppModel, a: Actions, web: WebView, visible: Boolean) {
     // the keyboard's final height, at once: following its animation frame by frame made the page
     // lay itself out again on every frame, and the keyboard crawled up in slow motion
     Box(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.imeAnimationTarget))) {
-      // never hidden, only covered (the page keeps running); MATCH_PARENT matters: a web view
-      // left wrap_content (AndroidView's default) sizes to its content and gets 0 for 100vh
+      // never hidden, only covered (the page keeps running); every open server's web view is in
+      // there, the shown one visible: the others keep their size and state (switching back shows
+      // them as they were, nothing reloads). MATCH_PARENT matters: a web view left wrap_content
+      // sizes to its content and gets 0 for 100vh
+      val webs = m.webs.toMap()
+      val shownWeb = m.web
       AndroidView(
         modifier = Modifier.fillMaxSize(),
-        factory = {
-          (web.parent as? ViewGroup)?.removeView(web)
-          web.apply { layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT) }
-        },
+        factory = { FrameLayout(it) },
+        update = { box -> holdWebs(box, webs.values, shownWeb) },
       )
       if (!shown && p != null) Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
         ConnectingScreen(m, a, p)
@@ -187,6 +201,20 @@ fun PageScreen(m: AppModel, a: Actions, web: WebView, visible: Boolean) {
   if (switcher) ServerSwitcher(m, a) { switcher = false }
 }
 
+/** [box] holds exactly [webs]; only [shown] is visible (and keeps the focus, so typing goes there) */
+private fun holdWebs(box: FrameLayout, webs: Collection<WebView>, shown: WebView?) {
+  for (i in box.childCount - 1 downTo 0) if (box.getChildAt(i) !in webs) box.removeViewAt(i)
+  for (w in webs) {
+    if (w.parent !== box) {
+      (w.parent as? ViewGroup)?.removeView(w)
+      box.addView(w, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+    val visible = w === shown
+    if (!visible && w.hasFocus()) w.clearFocus()
+    w.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+  }
+}
+
 fun stateColor(t: TunnelState, page: PageLoad): Color = when {
   t is TunnelState.Failed || page is PageLoad.Failed -> StateColor.bad
   t is TunnelState.Ready && page is PageLoad.Loaded -> StateColor.ok
@@ -194,21 +222,33 @@ fun stateColor(t: TunnelState, page: PageLoad): Color = when {
   else -> StateColor.busy
 }
 
-/** every server, the one in use checked: another one is a tap away */
+/** every server, the open ones first and marked, the one shown checked: another one is a tap away */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ServerSwitcher(m: AppModel, a: Actions, close: () -> Unit) {
   ModalBottomSheet(onDismissRequest = close) {
     Text("切换服务器", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium)
     Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp)) {
-      for (p in m.profiles.sortedByDescending { it.lastUsed }) {
+      for (p in m.profiles.sortedWith(compareByDescending<Profile> { m.isOpen(it.id) }.thenByDescending { it.lastUsed })) {
         val current = p.id == m.activeId
+        val open = m.isOpen(p.id)
         ListItem(
           modifier = Modifier.clickable { close(); a.connect(p) },
           leadingContent = { ServerAvatar(p, 40.dp) },
           headlineContent = { Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (current) FontWeight.SemiBold else null) },
-          supportingContent = { Text(middleEllipsis(p.address), maxLines = 1) },
-          trailingContent = { if (current) Icon(Icons.Filled.Check, "当前", tint = MaterialTheme.colorScheme.primary) else ReachPill(m.probes[p.id]) },
+          supportingContent = {
+            if (open) Row(verticalAlignment = Alignment.CenterVertically) {
+              Dot(stateColor(m.tunnelOf(p.id), m.pageOf(p.id)))
+              Spacer(Modifier.size(6.dp))
+              Text(openLabel(m.tunnelOf(p.id), m.pageOf(p.id)), maxLines = 1)
+            } else Text(middleEllipsis(p.address), maxLines = 1)
+          },
+          trailingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              if (open) TextButton(onClick = { a.close(p) }) { Text("断开") }
+              if (current) Icon(Icons.Filled.Check, "当前", tint = MaterialTheme.colorScheme.primary) else if (!open) ReachPill(m.probes[p.id])
+            }
+          },
           colors = ListItemDefaults.colors(containerColor = if (current) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f) else Color.Transparent),
         )
       }
@@ -221,6 +261,14 @@ fun ServerSwitcher(m: AppModel, a: Actions, close: () -> Unit) {
       )
     }
   }
+}
+
+/** an open server's connection in a few words */
+fun openLabel(t: TunnelState, page: PageLoad) = when {
+  t is TunnelState.Failed || page is PageLoad.Failed -> "连接失败"
+  t is TunnelState.Reconnecting -> "正在重新连接"
+  t is TunnelState.Ready && page is PageLoad.Loaded -> "已连接"
+  else -> "正在连接…"
 }
 
 // ---- connecting ----
@@ -394,7 +442,7 @@ fun QuestionDialog(q: Hub.Question, a: Actions) {
   var text by remember(q) { mutableStateOf("") }
   androidx.compose.material3.AlertDialog(
     onDismissRequest = {},
-    title = { Text("SSH 验证") },
+    title = { Text(if (q.server.isEmpty()) "SSH 验证" else "SSH 验证 · ${q.server}") },
     text = {
       Column {
         Text(q.prompt, style = MaterialTheme.typography.bodyMedium)

@@ -175,8 +175,8 @@ fun HomeScreen(m: AppModel, a: Actions) {
       ) {
         items(list, key = { it.id }) { p ->
           ServerCard(
-            p, m.probes[p.id], if (p.id == m.activeId) m.tunnel to m.page else null,
-            onOpen = { a.connect(p) }, onMore = { sheet = p }, onDisconnect = { a.disconnect() },
+            p, m.probes[p.id], if (m.isOpen(p.id)) m.tunnelOf(p.id) to m.pageOf(p.id) else null,
+            onOpen = { a.connect(p) }, onMore = { sheet = p }, onDisconnect = { a.close(p) },
           )
         }
         if (list.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
@@ -188,7 +188,7 @@ fun HomeScreen(m: AppModel, a: Actions) {
   }
 
   sheet?.let { p ->
-    ServerActionsSheet(p, close = { sheet = null }, a = a, onDelete = { sheet = null; deleting = p })
+    ServerActionsSheet(p, m.isOpen(p.id), close = { sheet = null }, a = a, onDelete = { sheet = null; deleting = p })
   }
   deleting?.let { p ->
     ConfirmDelete(p, onDismiss = { deleting = null }) { deleting = null; a.remove(p) }
@@ -235,12 +235,7 @@ private fun ServerCard(
           Dot(stateColor(t, page))
           Spacer(Modifier.size(8.dp))
           Text(
-            when {
-              t is TunnelState.Failed || page is PageLoad.Failed -> "连接失败"
-              t is TunnelState.Reconnecting -> "正在重新连接"
-              t is TunnelState.Ready && page is PageLoad.Loaded -> "已连接 · 点卡片回到页面"
-              else -> "正在连接…"
-            },
+            openLabel(t, page).let { if (it == "已连接") "已连接 · 点卡片回到页面" else it },
             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.weight(1f),
           )
           TextButton(onClick = onDisconnect) { Text("断开") }
@@ -263,7 +258,7 @@ fun ReachPill(r: Probe.Result?) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ServerActionsSheet(p: Profile, close: () -> Unit, a: Actions, onDelete: () -> Unit) {
+private fun ServerActionsSheet(p: Profile, open: Boolean, close: () -> Unit, a: Actions, onDelete: () -> Unit) {
   ModalBottomSheet(onDismissRequest = close) {
     Row(Modifier.padding(horizontal = 24.dp).padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
       ServerAvatar(p, 48.dp)
@@ -283,7 +278,8 @@ private fun ServerActionsSheet(p: Profile, close: () -> Unit, a: Actions, onDele
       )
     }
     Column(Modifier.navigationBarsPadding().padding(vertical = 8.dp).padding(bottom = 16.dp)) {
-      item(Icons.Filled.PlayArrow, "连接", null) { close(); a.connect(p) }
+      item(Icons.Filled.PlayArrow, if (open) "打开页面" else "连接", null) { close(); a.connect(p) }
+      if (open) item(LinkOffIcon, "断开", null) { close(); a.close(p) }
       item(Icons.Filled.Edit, "编辑", null) { close(); a.edit(Screen.Editor(id = p.id)) }
       item(CopyIcon, "复制一份", null) { close(); a.edit(Screen.Editor(copyOf = p.id)) }
       item(Icons.Filled.Delete, "删除", MaterialTheme.colorScheme.error) { onDelete() }

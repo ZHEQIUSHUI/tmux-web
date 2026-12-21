@@ -32,7 +32,7 @@ data class Profile(
   val sshPort: Int = 22,
   val remoteHost: String = "127.0.0.1",
   val remotePort: Int = 8080,
-  /** fixed, so the page keeps its login and settings (they belong to http://127.0.0.1:<port>) */
+  /** fixed, so the page keeps its settings (they belong to http://<its loopback address>:<port>, see [Logins]) */
   val localPort: Int = 18080,
   /** the private key it logs in with, one of the key list's ([SshKey]); empty = none */
   val keyId: String = "",
@@ -278,43 +278,87 @@ object Crypto {
 }
 
 /**
- * Each server keeps its own login. WebView has one cookie jar for the whole app, and cookies don't
- * tell ports apart: every forwarded server (127.0.0.1) shared one login, and a copy of a server was
- * logged in as the original's account (logging out of one logged out of both). So the jar is
- * swapped when another server opens: the leaving server's cookies are put away (sealed), the
- * opening one's put back.
+ * Each server keeps its own login, all of them at once (several can be open side by side).
+ *
+ * WebView has one cookie jar for the whole app, and cookies don't tell ports apart: every forwarded
+ * server (http://127.0.0.1:<its port>) would share one tmux-web login (tw_sid), each one pushing the
+ * other's out. So each forwarded server (SSH, EasyTier) gets a loopback address of its own,
+ * 127.0.x.y: Linux routes all of 127/8 to lo, so the forward binds there with no setup, and the jar
+ * keeps cookies apart by host. Like 127.0.0.1, all of 127/8 counts as a secure context.
+ *
+ * Why not separate WebView profiles (androidx.webkit MULTI_PROFILE, like the iOS app's separate
+ * data stores): a new dependency, only on recent WebViews (so a fallback is needed anyway), and the
+ * service would have to hop to the main thread for every server's cookie for the alerts and
+ * downloads. The loopback address works on every WebView, and everything just asks the one jar.
+ *
+ * Direct servers keep their own address (their host tells them apart already; two direct servers
+ * on one host but different ports still share a login, as in any browser).
+ *
+ * An address is never handed out twice (a deleted server's leftovers can't log in a new one).
  */
 object Logins {
   private const val OWNER = "owner"
+  private const val NEXT = "next"
+  private const val MIGRATED = "migrated"
 
-  private fun url(p: Profile) = if (p.isDirect) p.directBase ?: p.directUrl else "http://127.0.0.1"
+  /** the n-th loopback address: 1 is 127.0.0.1; .0 and .255 are skipped */
+  fun address(n: Int) = "127.0.${(n shr 8) and 255}.${n and 255}"
 
-  /** Make the jar [p]'s, then [then] (on the main thread). */
-  fun use(context: Context, p: Profile, all: List<Profile>, then: () -> Unit) {
-    val prefs = context.getSharedPreferences("logins", Context.MODE_PRIVATE)
-    val owner = prefs.getString(OWNER, null)
-    if (owner == p.id) return then()
-    // the first time: the logins so far stay with the server opened now
-    if (owner == null) {
-      prefs.edit().putString(OWNER, p.id).apply()
-      return then()
-    }
-    val cm = android.webkit.CookieManager.getInstance()
-    val e = prefs.edit().putString(OWNER, p.id)
-    all.firstOrNull { it.id == owner }?.let { o -> e.putString(o.id, Crypto.seal(cm.getCookie(url(o)) ?: "")) }
-    e.apply()
-    val saved = prefs.getString(p.id, null)?.let { runCatching { Crypto.open(it) }.getOrNull() } ?: ""
-    cm.removeAllCookies {
-      for (c in saved.split(';').map { it.trim() }.filter { it.contains('=') }) {
-        cm.setCookie(url(p), "$c; Path=/; HttpOnly; SameSite=Strict; Max-Age=${30 * 24 * 3600}")
-      }
-      cm.flush()
-      then()
-    }
+  /** the loopback address [p]'s forward listens on (a new server gets the next free one) */
+  @Synchronized fun host(context: Context, p: Profile): String {
+    val prefs = context.getSharedPreferences("loopback", Context.MODE_PRIVATE)
+    prefs.getInt(p.id, 0).takeIf { it > 0 }?.let { return address(it) }
+    var n = maxOf(2, prefs.getInt(NEXT, 2))
+    while ((n and 255) == 0 || (n and 255) == 255) n++
+    prefs.edit().putInt(p.id, n).putInt(NEXT, n + 1).commit()
+    return address(n)
   }
 
-  /** A deleted server's login goes with it. */
-  fun forget(context: Context, id: String) {
-    context.getSharedPreferences("logins", Context.MODE_PRIVATE).edit().remove(id).apply()
+  /** where [p]'s page is: its direct address, or its forward */
+  fun base(context: Context, p: Profile): String =
+    if (p.isDirect) p.directBase ?: p.directUrl else "http://${host(context, p)}:${p.localPort}"
+
+  private fun site(context: Context, p: Profile) = if (p.isDirect) p.directBase ?: p.directUrl else "http://${host(context, p)}"
+
+  /**
+   * Once, from the old scheme (one server at a time, its cookies in the jar, the others' put away
+   * sealed): the server that has the jar now keeps 127.0.0.1, so its login and its page settings
+   * (localStorage, which belongs to 127.0.0.1:<port>) stay; the others' logins go back into the jar
+   * on their new addresses (their page settings start over: those belonged to the old address).
+   */
+  @Synchronized fun migrate(context: Context, all: List<Profile>, current: String?) {
+    val loop = context.getSharedPreferences("loopback", Context.MODE_PRIVATE)
+    if (loop.getBoolean(MIGRATED, false)) return
+    val prefs = context.getSharedPreferences("logins", Context.MODE_PRIVATE)
+    // no owner yet (a version before the swapping): the jar is the server used last
+    val owner = prefs.getString(OWNER, null) ?: current
+    all.firstOrNull { it.id == owner && !it.isDirect }?.let { if (!loop.contains(it.id)) loop.edit().putInt(it.id, 1).commit() }
+    val cm = android.webkit.CookieManager.getInstance()
+    for (p in all) {
+      if (p.id == owner) continue
+      val saved = prefs.getString(p.id, null)?.let { runCatching { Crypto.open(it) }.getOrNull() } ?: continue
+      for (c in saved.split(';').map { it.trim() }.filter { it.contains('=') }) {
+        cm.setCookie(site(context, p), "$c; Path=/; HttpOnly; SameSite=Strict; Max-Age=${30 * 24 * 3600}")
+      }
+    }
+    cm.flush()
+    prefs.edit().clear().commit()
+    loop.edit().putBoolean(MIGRATED, true).commit()
+  }
+
+  /** A deleted server's login goes with it (its address is never used again). */
+  fun forget(context: Context, p: Profile) {
+    val loop = context.getSharedPreferences("loopback", Context.MODE_PRIVATE)
+    val n = loop.getInt(p.id, 0)
+    // a forwarded server never opened has no address and no login
+    if (!p.isDirect && n == 0) return
+    val url = if (p.isDirect) site(context, p) else "http://${address(n)}"
+    val cm = android.webkit.CookieManager.getInstance()
+    // no way to remove one host's cookies: expire each by name
+    cm.getCookie(url)?.split(';')?.map { it.substringBefore('=').trim() }?.filter { it.isNotEmpty() }?.forEach {
+      cm.setCookie(url, "$it=; Path=/; Max-Age=0")
+    }
+    cm.flush()
+    if (!p.isDirect) loop.edit().remove(p.id).apply()
   }
 }

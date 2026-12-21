@@ -38,7 +38,7 @@ sealed class TunnelState {
   object Idle : TunnelState()
   /** `step`: 0 = reaching the server (SSH: and logging in), 1 = the port forward (SSH only) */
   data class Connecting(val step: Int = 0) : TunnelState()
-  /** the page's address: the forward (http://127.0.0.1:<port>) or the direct one */
+  /** the page's address: the forward (http://<its loopback address>:<port>, see [Logins]) or the direct one */
   data class Ready(val base: String) : TunnelState()
   /** gone after it worked: trying again on its own */
   data class Reconnecting(val message: String) : TunnelState()
@@ -52,8 +52,9 @@ fun interface Asker {
 }
 
 /**
- * The SSH port forward to tmux-web (sshj): 127.0.0.1:<localPort> → <remoteHost>:<remotePort> on the
- * server. Keeps itself up: reconnects after the network goes away.
+ * The SSH port forward to tmux-web (sshj): 127.0.x.y:<localPort> → <remoteHost>:<remotePort> on the
+ * server (the loopback address is the server's own: [Logins]). Keeps itself up: reconnects after
+ * the network goes away. One per open server ([TunnelService]).
  */
 class Tunnel(private val context: Context, private val asker: Asker, private val onState: (TunnelState) -> Unit) {
   @Volatile private var wanted = false
@@ -62,6 +63,8 @@ class Tunnel(private val context: Context, private val asker: Asker, private val
   @Volatile private var client: SSHClient? = null
   @Volatile private var server: ServerSocket? = null
   @Volatile private var profile: Profile? = null
+  /** the EasyTier run going on: stopping stops its instance only */
+  @Volatile private var easyOwner: Any? = null
   private var thread: Thread? = null
   /** the wait before the next reconnect; nudge() cuts it short */
   private val pause = Object()
@@ -84,17 +87,18 @@ class Tunnel(private val context: Context, private val asker: Asker, private val
     stop()
     profile = p
     wanted = true
+    easyOwner = if (p.isEasyTier) Any() else null
     val gen = ++generation
     thread = Thread({ run(p, gen) }, "tunnel").apply { isDaemon = true; start() }
   }
 
   fun stop() {
     wanted = false
-    val wasEasyTier = profile?.isEasyTier == true
     profile = null
     try { server?.close() } catch (_: Exception) {}
     try { client?.disconnect() } catch (_: Exception) {}
-    if (wasEasyTier) EasyTierNative.stop()
+    easyOwner?.let { EasyTierNative.stop(it) }
+    easyOwner = null
     thread?.interrupt()
     thread = null
     generation++
@@ -118,10 +122,11 @@ class Tunnel(private val context: Context, private val asker: Asker, private val
   private fun runEasyTier(p: Profile, gen: Int) {
     var everReady = false
     var retry = 0
+    val owner = easyOwner ?: return
     while (wanted && gen == generation) {
       report(gen, if (everReady) TunnelState.Reconnecting("EasyTier 正在重新连接…") else TunnelState.Connecting(0))
       try {
-        easyTierConnection(p, gen) { everReady = true; retry = 0 }
+        easyTierConnection(p, gen, owner) { everReady = true; retry = 0 }
       } catch (e: Exception) {
         if (!wanted || gen != generation) return
         val msg = EasyTierLog.redact(describe(e), p.easyTierSecret)
@@ -141,25 +146,26 @@ class Tunnel(private val context: Context, private val asker: Asker, private val
           }
         } catch (_: InterruptedException) { return }
       } finally {
-        EasyTierNative.stop()
+        EasyTierNative.stop(owner)
       }
     }
   }
 
   /** Starts one instance, waits for tmux-web through the forward, then watches it until it breaks. */
-  private fun easyTierConnection(p: Profile, gen: Int, onReady: () -> Unit) {
+  private fun easyTierConnection(p: Profile, gen: Int, owner: Any, onReady: () -> Unit) {
     EasyTierConfig.problem(p)?.let { throw EasyTierException(it) }
+    val host = Logins.host(context, p)
     var waited = 0
-    while (waited < 1_000 && portInUse(p.localPort)) {
+    while (waited < 1_000 && portInUse(host, p.localPort)) {
       if (!sleep(100)) return
       waited += 100
     }
-    if (portInUse(p.localPort)) {
+    if (portInUse(host, p.localPort)) {
       throw IllegalStateException("本地端口 ${p.localPort} 已被占用，换一个本地端口试试。")
     }
 
-    EasyTierNative.start(EasyTierConfig.make(p), p.easyTierSecret)
-    val base = "http://127.0.0.1:${p.localPort}"
+    EasyTierNative.start(EasyTierConfig.make(p, host), p.easyTierSecret, owner, EasyTierConfig.instanceName(p))
+    val base = "http://$host:${p.localPort}"
     val deadline = System.currentTimeMillis() + 60_000
     var ready = false
     while (wanted && gen == generation && System.currentTimeMillis() < deadline) {
@@ -241,7 +247,8 @@ class Tunnel(private val context: Context, private val asker: Asker, private val
 
   /** Connects, logs in, forwards until the connection breaks (then throws). */
   private fun connect(p: Profile, gen: Int, first: Boolean, onReady: () -> Unit) {
-    if (portInUse(p.localPort)) throw IllegalStateException("本地端口 ${p.localPort} 已被占用，换一个本地端口试试。")
+    val host = Logins.host(context, p)
+    if (portInUse(host, p.localPort)) throw IllegalStateException("本地端口 ${p.localPort} 已被占用，换一个本地端口试试。")
     // keep-alives that expect an answer: a connection that died without a word (network switched,
     // the phone slept, a NAT forgot it) is noticed within ~40 s and replaced. The default kind only
     // sends and never notices; and it has to be on before connect() or it never starts.
@@ -286,12 +293,12 @@ class Tunnel(private val context: Context, private val asker: Asker, private val
 
     val ss = ServerSocket()
     ss.reuseAddress = true
-    ss.bind(InetSocketAddress("127.0.0.1", p.localPort))
+    ss.bind(InetSocketAddress(host, p.localPort))
     server = ss
-    report(gen, TunnelState.Ready("http://127.0.0.1:${p.localPort}"))
+    report(gen, TunnelState.Ready("http://$host:${p.localPort}"))
     onReady()
     // blocks while the forward runs; a broken connection ends it
-    val fwd = ssh.newLocalPortForwarder(Parameters("127.0.0.1", p.localPort, p.remoteHost, p.remotePort), ss)
+    val fwd = ssh.newLocalPortForwarder(Parameters(host, p.localPort, p.remoteHost, p.remotePort), ss)
     // the connection gone: end listen() with the forwarder's close(), which also interrupts it.
     // Closing just the socket isn't enough: sshj's listen() then spins on accept() forever, the
     // forward looks up but nothing gets through (and the phone runs hot).
@@ -330,7 +337,7 @@ class Tunnel(private val context: Context, private val asker: Asker, private val
       checking = true
       Thread({
         try {
-          if (!webAnswers("http://127.0.0.1:${easy.localPort}", 3_000)) {
+          if (!webAnswers(Logins.base(context, easy), 3_000)) {
             // Interrupt the monitor: its finally block stops the instance and the loop reconnects.
             thread?.interrupt()
           }
@@ -359,8 +366,8 @@ class Tunnel(private val context: Context, private val asker: Asker, private val
     }, "check").apply { isDaemon = true; start() }
   }
 
-  private fun portInUse(port: Int) = try {
-    Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 300) }
+  private fun portInUse(host: String, port: Int) = try {
+    Socket().use { it.connect(InetSocketAddress(host, port), 300) }
     true
   } catch (_: Exception) {
     false

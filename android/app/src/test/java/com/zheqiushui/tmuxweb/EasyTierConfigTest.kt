@@ -31,6 +31,20 @@ class EasyTierConfigTest {
   }
 
   @Test
+  fun forwardListensOnTheServersLoopbackAddress() {
+    val text = EasyTierConfig.make(profile(), Logins.address(258))
+    assertTrue(text.contains("bind_addr = \"127.0.1.2:18080\""))
+  }
+
+  @Test
+  fun loopbackAddresses() {
+    assertEquals("127.0.0.1", Logins.address(1))
+    assertEquals("127.0.0.2", Logins.address(2))
+    assertEquals("127.0.0.254", Logins.address(254))
+    assertEquals("127.0.1.1", Logins.address(257))
+  }
+
+  @Test
   fun tomlStringEscapesSecrets() {
     val p = profile().copy(easyTierSecret = "a\"b\\c\n\u0001")
     val text = EasyTierConfig.make(p)
