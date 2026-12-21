@@ -186,7 +186,9 @@ struct WebPageView: UIViewRepresentable {
     if page.web.superview !== box { attach(page.web, to: box) }
   }
 
+  /// (switching servers: the other server's page leaves the box, and lives on in Pages)
   private func attach(_ web: WKWebView, to box: UIView) {
+    box.subviews.forEach { $0.removeFromSuperview() }
     web.removeFromSuperview()
     web.translatesAutoresizingMaskIntoConstraints = false
     box.addSubview(web)

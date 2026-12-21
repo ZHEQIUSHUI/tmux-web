@@ -40,14 +40,15 @@ struct RootView: View {
       }
     }
     .animation(.easeOut(duration: 0.22), value: conn.showingPage)
-    .onChange(of: conn.pageURL) { _, url in
-      // load once the forward is up (and again if the page never loaded)
-      guard let url, let id = conn.profile?.id else { return }
-      let page = pages.page(for: id)
-      if page.loaded != url || page.web.url == nil { page.load(url) }
-    }
-    .onChange(of: conn.profile?.id) { _, id in
-      pages.keepOnly(id)
+    .onChange(of: conn.states) { _, states in
+      // each open server's page loads once its forward is up (and again if it never loaded);
+      // a closed server's page goes
+      for (id, state) in states {
+        guard let url = state.pageURL else { continue }
+        let page = pages.page(for: id)
+        if page.loaded != url || page.web.url == nil { page.load(url) }
+      }
+      pages.keepOnly(Set(states.keys))
     }
     .task {
       // the page's alerts become notifications while the app is in the background
@@ -56,7 +57,7 @@ struct RootView: View {
   }
 }
 
-/// The open server's page (only one kept: one server at a time, like the Android app).
+/// The open servers' pages, each kept while its server is open.
 @MainActor
 final class Pages: ObservableObject {
   private var pages: [UUID: WebPage] = [:]
@@ -68,7 +69,7 @@ final class Pages: ObservableObject {
     return p
   }
 
-  func keepOnly(_ id: UUID?) {
-    pages = pages.filter { $0.key == id }
+  func keepOnly(_ ids: Set<UUID>) {
+    pages = pages.filter { ids.contains($0.key) }
   }
 }

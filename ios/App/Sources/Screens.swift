@@ -34,8 +34,8 @@ struct HomeView: View {
               Button { conn.open(p) } label: { Label("连接", systemImage: "play") }
               Button { editing = p } label: { Label("编辑", systemImage: "pencil") }
               Button { duplicate(p) } label: { Label("复制一份", systemImage: "plus.square.on.square") }
-              if conn.profile?.id == p.id {
-                Button { conn.close() } label: { Label("断开", systemImage: "xmark.circle") }
+              if conn.states[p.id] != nil {
+                Button { conn.close(p.id) } label: { Label("断开", systemImage: "xmark.circle") }
               }
               Button(role: .destructive) { deleting = p } label: { Label("删除", systemImage: "trash") }
             }
@@ -62,7 +62,8 @@ struct HomeView: View {
           store.save(saved)
           editing = nil
           if connect {
-            if conn.profile?.id == saved.id { conn.retryNow() }
+            // new settings: reconnect it if it's open
+            if conn.states[saved.id] != nil { conn.retry(saved.id) }
             conn.open(saved)
           }
         }
@@ -70,7 +71,7 @@ struct HomeView: View {
       .confirmationDialog("删除「\(deleting?.title ?? "")」？", isPresented: .init(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
         Button("删除", role: .destructive) {
           if let p = deleting {
-            if conn.profile?.id == p.id { conn.close() }
+            conn.close(p.id)
             store.delete(p.id)
           }
           deleting = nil
@@ -91,7 +92,7 @@ struct HomeView: View {
         }
       }
       Spacer()
-      if conn.profile?.id == p.id, conn.pageURL != nil {
+      if conn.isConnected(p.id) {
         Text("已连接").font(.caption).padding(.horizontal, 8).padding(.vertical, 3)
           .background(Capsule().fill(Color.green.opacity(0.18))).foregroundStyle(.green)
       }
@@ -309,7 +310,13 @@ struct PageScreen: View {
           Button {
             conn.open(p)
           } label: {
-            if p.id == conn.profile?.id { Label(p.title, systemImage: "checkmark") } else { Text(p.title) }
+            if p.id == conn.profile?.id {
+              Label(p.title, systemImage: "checkmark")
+            } else if conn.isConnected(p.id) {
+              Label(p.title, systemImage: "circle.fill")
+            } else {
+              Text(p.title)
+            }
           }
         }
       } label: {
