@@ -39,9 +39,13 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: 直接访问局域网里的 tmux-web 服务器时需要
+        NSLocalNetworkUsageDescription: 直接访问局域网里的 tmux-web 服务器，以及在局域网里和其他设备共享配置时需要
         NSPhotoLibraryAddUsageDescription: 把下载的图片、视频存到相册
-        NSCameraUsageDescription: 拍照后上传到对话里
+        NSCameraUsageDescription: 扫描共享配置的二维码，以及拍照后上传到对话里
+        # tmuxweb://share?… scanned with the camera app opens the share screen
+        CFBundleURLTypes:
+          - CFBundleURLName: com.zheqiushui.tmuxweb.share
+            CFBundleURLSchemes: [tmuxweb]
         NSMicrophoneUsageDescription: 录视频上传到对话里时需要
         ITSAppUsesNonExemptEncryption: false
     settings:

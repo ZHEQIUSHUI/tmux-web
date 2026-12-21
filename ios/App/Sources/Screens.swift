@@ -8,6 +8,7 @@ struct HomeView: View {
   @EnvironmentObject var conn: Connection
   @State private var editing: Profile?
   @State private var deleting: Profile?
+  @State private var sharing: ShareRequest?
 
   var body: some View {
     NavigationStack {
@@ -16,7 +17,7 @@ struct HomeView: View {
           Section {
             VStack(alignment: .leading, spacing: 8) {
               Text("还没有服务器").font(.headline)
-              Text("点右上角 ＋ 添加。通过 SSH 端口转发访问 tmux-web，不需要另开 EasyTier 或浏览器。")
+              Text("点右上角 ＋ 添加；或者点左上角扫码，从电脑或另一台手机的 tmux-web App 导入。")
                 .font(.subheadline).foregroundStyle(.secondary)
             }
             .padding(.vertical, 6)
@@ -42,9 +43,19 @@ struct HomeView: View {
       }
       .navigationTitle("tmux-web")
       .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Button { sharing = ShareRequest() } label: { Image(systemName: "qrcode.viewfinder") }
+        }
         ToolbarItem(placement: .topBarTrailing) {
           Button { editing = Profile(localPort: store.nextLocalPort()) } label: { Image(systemName: "plus") }
         }
+      }
+      .sheet(item: $sharing) { request in
+        ShareView(incoming: request.link)
+      }
+      // the camera app scanned a share code
+      .onOpenURL { url in
+        if let link = ShareLink(url.absoluteString) { sharing = ShareRequest(link: link) }
       }
       .sheet(item: $editing) { p in
         EditorView(profile: p, isNew: store.profile(p.id) == nil) { saved, connect in
@@ -368,4 +379,10 @@ struct PageScreen: View {
       EmptyView()
     }
   }
+}
+
+/// opens the share screen, with a scanned code to act on
+struct ShareRequest: Identifiable {
+  let id = UUID()
+  var link: ShareLink?
 }
