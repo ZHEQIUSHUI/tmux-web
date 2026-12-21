@@ -73,15 +73,6 @@
       }
     },
     {
-      "identity" : "swift-nio-ssh",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Wellz26/swift-nio-ssh.git",
-      "state" : {
-        "revision" : "053c2aaa300c8c5bca0f3ed39b2eacfa6de07615",
-        "version" : "0.3.8"
-      }
-    },
-    {
       "identity" : "swift-system",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-system.git",

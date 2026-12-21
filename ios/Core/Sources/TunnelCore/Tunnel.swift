@@ -159,6 +159,7 @@ public final class Tunnel: @unchecked Sendable {
 
   /// Logs in and starts listening on 127.0.0.1:localPort. Throws a TunnelError (or a network error).
   public func start() async throws {
+    _ = RSAHostKey.registered
     let key = config.privateKey.isEmpty ? nil : try loadPrivateKey(config.privateKey, passphrase: config.keyPassphrase)
     let credentials = Credentials(user: config.user, key: key, password: config.password)
     let check = HostKeyCheck(known: config.knownHostKey)
