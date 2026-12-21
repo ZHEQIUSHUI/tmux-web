@@ -107,6 +107,7 @@ final class Store: ObservableObject {
     write()
     // its page's login and storage (kept per server, see WebPage)
     WKWebsiteDataStore.remove(forIdentifier: id) { _ in }
+    SavedLogin.forget(id)
   }
 
   func update(_ id: UUID, _ change: (inout Profile) -> Void) {

@@ -32,12 +32,28 @@ final class WebPage: NSObject, ObservableObject {
     // the page posts its alerts here (as in the Mac app); shown as notifications when you're not in the app
     config.userContentController.add(WeakHandler(self), name: "twNotify")
     if #available(iOS 16.4, *) { web.isInspectable = true }
+    config.websiteDataStore.httpCookieStore.add(self)
   }
 
+  /// The first load puts back the login saved by the app (WebKit writes cookies to disk only now
+  /// and then: an app closed soon after logging in came back logged out).
   func load(_ url: URL) {
     loaded = url
-    web.load(URLRequest(url: url))
+    let store = web.configuration.websiteDataStore.httpCookieStore
+    let saved = SavedLogin.read(serverID)
+    guard !restored, !saved.isEmpty else {
+      web.load(URLRequest(url: url))
+      return
+    }
+    restored = true
+    Task {
+      let have = Set(await store.allCookies().map(\.name))
+      for c in saved where !have.contains(c.name) { await store.setCookie(c) }
+      web.load(URLRequest(url: url))
+    }
   }
+
+  private var restored = false
 
   func reload() {
     if web.url == nil, let loaded { web.load(URLRequest(url: loaded)) } else { web.reload() }
@@ -53,6 +69,45 @@ final class WebPage: NSObject, ObservableObject {
     content.sound = (n["kind"] as? String) == "waiting" ? .default : nil
     UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
   }
+}
+
+extension WebPage: WKHTTPCookieStoreObserver {
+  /// logged in or out: keep the login in the app's own file right away
+  nonisolated func cookiesDidChange(in store: WKHTTPCookieStore) {
+    Task { @MainActor in
+      let cookies = await store.allCookies()
+      SavedLogin.write(serverID, cookies.filter { $0.expiresDate != nil })
+    }
+  }
+}
+
+/// A server's lasting cookies (the login, tw_sid), in a file only this app can read.
+enum SavedLogin {
+  private static func file(_ id: UUID) -> URL {
+    let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("logins")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir.appendingPathComponent(id.uuidString + ".plist")
+  }
+
+  static func read(_ id: UUID) -> [HTTPCookie] {
+    guard let data = try? Data(contentsOf: file(id)),
+          let list = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [[String: Any]] else { return [] }
+    return list.compactMap { HTTPCookie(properties: Dictionary(uniqueKeysWithValues: $0.map { (HTTPCookiePropertyKey($0.key), $0.value) })) }
+      .filter { ($0.expiresDate ?? .distantPast) > Date() }
+  }
+
+  static func write(_ id: UUID, _ cookies: [HTTPCookie]) {
+    let list = cookies.compactMap { c -> [String: Any]? in
+      guard var p = c.properties else { return nil }
+      // HttpOnly isn't one of the standard keys; HTTPCookie(properties:) reads it back from this
+      if c.isHTTPOnly { p[HTTPCookiePropertyKey("HttpOnly")] = "TRUE" }
+      return Dictionary(uniqueKeysWithValues: p.map { ($0.key.rawValue, $0.value) })
+    }
+    guard let data = try? PropertyListSerialization.data(fromPropertyList: list, format: .binary, options: 0) else { return }
+    try? data.write(to: file(id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  }
+
+  static func forget(_ id: UUID) { try? FileManager.default.removeItem(at: file(id)) }
 }
 
 /// WKUserContentController keeps its handlers strongly; this breaks the cycle.

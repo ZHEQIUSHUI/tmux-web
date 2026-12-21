@@ -194,6 +194,9 @@ class MainActivity : ComponentActivity(), Actions {
   override fun onPause() {
     Hub.foreground = false
     model.resumed = false
+    // WebView writes cookies to disk only now and then: a login just made would be lost if the app
+    // is closed from here (it came back logged out)
+    CookieManager.getInstance().flush()
     super.onPause()
   }
 
