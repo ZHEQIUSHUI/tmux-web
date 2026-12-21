@@ -153,7 +153,14 @@ private final class Link {
     guard let p = store.profile(id), let url = p.pageURL else { return }
     self.url = url
     if p.mode == .direct {
-      report(.ready(url))
+      // the page itself shows nothing useful when the address can't be reached (not on that LAN)
+      report(.connecting("正在连接 \(url.host ?? "")…"))
+      let g = generation
+      Task {
+        let why = await Self.probe(url)
+        guard g == generation, !stopped else { return }
+        report(why.map { .failed($0, hostKeyChanged: false) } ?? .ready(url))
+      }
       return
     }
     report(.connecting("正在登录 SSH…"))
@@ -180,6 +187,21 @@ private final class Link {
       if let t = tunnel, await t.check() { return }
       guard g == generation else { return }
       lost(g)
+    }
+  }
+
+  /// Whether a direct server answers: nil, or why not.
+  private static func probe(_ url: URL) async -> String? {
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+    request.httpMethod = "HEAD"
+    do {
+      // any HTTP answer will do (a login page, a redirect)
+      _ = try await URLSession.shared.data(for: request)
+      return nil
+    } catch let e as URLError where e.code == .timedOut {
+      return "\(url.host ?? "") 没有响应：不在这个局域网，或者服务器没开。"
+    } catch {
+      return "连不上 \(url.host ?? "")：\(error.localizedDescription)"
     }
   }
 
