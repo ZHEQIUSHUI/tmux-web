@@ -15,7 +15,9 @@ final class WebPage: NSObject, ObservableObject {
   init(serverID: UUID) {
     self.serverID = serverID
     let config = WKWebViewConfiguration()
-    config.websiteDataStore = .default() // the page's login stays
+    // Each server keeps its own login and settings: cookies don't tell ports apart, and every
+    // forwarded server is 127.0.0.1, so two tmux-webs would log each other out (both use tw_sid).
+    config.websiteDataStore = WKWebsiteDataStore(forIdentifier: serverID)
     config.allowsInlineMediaPlayback = true
     config.mediaTypesRequiringUserActionForPlayback = []
     config.defaultWebpagePreferences.preferredContentMode = .mobile

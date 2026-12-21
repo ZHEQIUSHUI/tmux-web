@@ -1,4 +1,5 @@
 import Foundation
+import WebKit
 
 /// One server: reached directly by URL, or through an SSH port forward (like `ssh -L`).
 struct Profile: Codable, Identifiable, Hashable {
@@ -104,6 +105,8 @@ final class Store: ObservableObject {
   func delete(_ id: UUID) {
     profiles.removeAll { $0.id == id }
     write()
+    // its page's login and storage (kept per server, see WebPage)
+    WKWebsiteDataStore.remove(forIdentifier: id) { _ in }
   }
 
   func update(_ id: UUID, _ change: (inout Profile) -> Void) {
