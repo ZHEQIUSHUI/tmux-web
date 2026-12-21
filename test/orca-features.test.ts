@@ -55,7 +55,9 @@ test('worktree: validates refs and creates, inspects, and safely removes a linke
   const repo = path.join(tmp, 'myrepo');
   try {
     fs.mkdirSync(repo);
-    execFileSync('git', ['init', '-b', 'main'], { cwd: repo });
+    // `git init -b` needs git 2.28; pointing HEAD at main works on older git too (Ubuntu 20.04 ships 2.25)
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    execFileSync('git', ['symbolic-ref', 'HEAD', 'refs/heads/main'], { cwd: repo });
     execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo });
     execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo });
     fs.writeFileSync(path.join(repo, 'README.md'), 'hello\n');
