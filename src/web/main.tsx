@@ -36,7 +36,6 @@ function Login({ onLogin }: { onLogin: (m: Me) => void }) {
     <div class="login">
       <LoginScene />
       <div class="login-box">
-        <img class="login-logo" src="/_tw/icon-192.png" alt="" width="64" height="64" />
         <h1>tmux-web</h1>
         <p class="login-sub">登录后管理你的 agent 会话</p>
         <form onSubmit={submit} class={`login-form ${shake ? 'shake' : ''}`} key={shake}>

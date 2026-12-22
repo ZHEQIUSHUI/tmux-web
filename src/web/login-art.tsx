@@ -213,12 +213,13 @@ function paint(t: Tree, L: Look) {
       H1.push(`${f(x + side * nx * w * 0.45)} ${f(y + side * ny * w * 0.45)}`);
     }
     const hw = f(Math.max(0.4, (w0 + w1) * 0.16));
-    return `<path d="M${L1.join('L')}L${R1.join('L')}Z"/><path d="M${H1.join('L')}" stroke="${hi}" stroke-width="${hw}" fill="none" opacity=".55"/>`;
+    return `<path d="M${L1.join('L')}L${R1.join('L')}Z"/><path d="M${H1.join('L')}" stroke="${hi}" stroke-width="${hw}" fill="none" stroke-linecap="round" opacity=".4"/>`;
   });
   // Flared roots where the trunk meets the ground.
   const w = t.twigs[0].w0;
   const bx = t.twigs[0].pts[0];
-  const roots = `<path d="M${f(bx - w * 1.6)} ${f(t.by + 4)}Q${f(bx - w * 0.6)} ${f(t.by - w * 0.2)} ${f(bx - w * 0.5)} ${f(t.by - w * 1.4)}L${f(bx + w * 0.5)} ${f(t.by - w * 1.4)}Q${f(bx + w * 0.6)} ${f(t.by - w * 0.2)} ${f(bx + w * 1.7)} ${f(t.by + 4)}Z"/>`;
+  const top = f(t.by - w * 1.1);
+  const roots = `<path d="M${f(bx - w * 1.5)} ${f(t.by + 4)}C${f(bx - w * 0.6)} ${f(t.by - w * 0.1)} ${f(bx - w * 0.4)} ${f(t.by - w * 0.5)} ${f(bx - w * 0.36)} ${top}L${f(bx + w * 0.36)} ${top}C${f(bx + w * 0.4)} ${f(t.by - w * 0.5)} ${f(bx + w * 0.6)} ${f(t.by - w * 0.1)} ${f(bx + w * 1.6)} ${f(t.by + 4)}Z"/>`;
   return `<defs><path id="lf" d="M0 0C.3-.36.72-.4 1 0C.72.4.3.36 0 0Z"/></defs><g>${back.join('')}</g><g fill="${bark}">${roots}${limbs.join('')}</g><g>${front.join('')}</g>`;
 }
 
@@ -254,28 +255,32 @@ const hourNow = () => {
   const d = new Date();
   return d.getHours() + d.getMinutes() / 60;
 };
-const screen = () => ({ W: Math.round((1000 * innerWidth) / Math.max(1, innerHeight)), H: 1000 });
 
 export function LoginScene() {
   const sky = useRef<SVGSVGElement>(null);
+  const host = useRef<HTMLDivElement>(null);
   const [hour, setHour] = useState(hourNow);
-  const [size, setSize] = useState(screen);
+  // Drawn to the shape of its own box (height fixed at 1000 units), regrown when the box changes shape.
+  const [W, setW] = useState(1600);
+  const H = 1000;
   useEffect(() => {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) sky.current?.pauseAnimations();
     const t = setInterval(() => setHour(hourNow()), 60_000);
+    const el = host.current!;
     let pend = 0;
-    const re = () => {
+    const fit = () => setW(Math.round((1000 * el.clientWidth) / Math.max(1, el.clientHeight)));
+    fit();
+    const ro = new ResizeObserver(() => {
       clearTimeout(pend);
-      pend = window.setTimeout(() => setSize(screen()), 200);
-    };
-    addEventListener('resize', re);
+      pend = window.setTimeout(fit, 150);
+    });
+    ro.observe(el);
     return () => {
       clearInterval(t);
       clearTimeout(pend);
-      removeEventListener('resize', re);
+      ro.disconnect();
     };
   }, []);
-  const { W, H } = size;
   const step = Math.round(hour * 4) / 4;
   const L = useMemo(() => lookAt(step), [step]);
   const tree = useMemo(() => grow(W, H), [W, H]);
@@ -290,7 +295,7 @@ export function LoginScene() {
   const k = L.blaze;
   const box = `0 0 ${W} ${H}`;
   return (
-    <div class="login-scene" aria-hidden="true">
+    <div ref={host} class="login-scene" aria-hidden="true">
       <svg ref={sky} viewBox={box} preserveAspectRatio="none">
         <defs>
           <linearGradient id="tw-sky" x2="0" y2="1">

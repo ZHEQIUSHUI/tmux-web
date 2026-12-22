@@ -147,18 +147,22 @@ select:focus {
 
 /* login */
 .login {
-  position: relative;
   min-height: 100%;
-  display: grid;
-  place-items: center;
-  padding: 24px 16px;
-  background: #070d26;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 32px;
+  background: var(--bg);
 }
-/* the tree and the three suns behind the login card, see login-art.tsx */
+/* the tree and the three suns above the form, fading into the page at the bottom; see login-art.tsx */
 .login-scene {
-  position: fixed;
-  inset: 0;
+  position: relative;
+  flex: none;
+  width: 100%;
+  height: min(50vh, 520px);
   overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 82%, transparent);
+  mask-image: linear-gradient(#000 82%, transparent);
 }
 .login-scene svg {
   position: absolute;
@@ -205,27 +209,13 @@ select:focus {
   }
 }
 .login-box {
-  position: relative;
-  width: min(360px, 100%);
+  width: min(360px, 100% - 32px);
   display: grid;
   justify-items: center;
   text-align: center;
-  padding: 32px 28px;
-  border: 1px solid rgb(255 255 255 / 0.18);
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--panel) 78%, transparent);
-  backdrop-filter: blur(14px) saturate(1.2);
-  -webkit-backdrop-filter: blur(14px) saturate(1.2);
-  box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
-}
-.login-logo {
-  width: 64px;
-  height: 64px;
-  border-radius: 16px;
-  box-shadow: 0 6px 20px rgb(47 111 222 / 0.3);
 }
 .login h1 {
-  margin: 16px 0 4px;
+  margin: 8px 0 4px;
   font-size: 24px;
 }
 .login-sub {
@@ -304,17 +294,8 @@ select:focus {
   }
 }
 @media (max-width: 760px) {
-  .login {
-    align-items: start;
-    padding-top: calc(12vh + env(safe-area-inset-top));
-  }
-  .login-box {
-    padding: 28px 20px;
-  }
-  .login-logo {
-    width: 76px;
-    height: 76px;
-    border-radius: 20px;
+  .login-scene {
+    height: 44vh;
   }
   .login h1 {
     font-size: 28px;
