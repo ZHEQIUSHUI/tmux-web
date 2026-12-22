@@ -9,6 +9,7 @@ import { clearChats, loadChats } from './chat-store';
 import { clearSessionSnapshot } from './session-store';
 import './style.css';
 import { Lightbox } from './lightbox';
+import { LoginArt } from './login-art';
 
 // ---------------- login ----------------
 
@@ -34,7 +35,7 @@ function Login({ onLogin }: { onLogin: (m: Me) => void }) {
   return (
     <div class="login">
       <div class="login-box">
-        <img class="login-logo" src="/_tw/icon-192.png" alt="" width="64" height="64" />
+        <LoginArt />
         <h1>tmux-web</h1>
         <p class="login-sub">登录后管理你的 agent 会话</p>
         <form onSubmit={submit} class={`login-form ${shake ? 'shake' : ''}`} key={shake}>

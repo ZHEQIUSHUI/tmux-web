@@ -164,10 +164,10 @@ select:focus {
   background: var(--panel);
 }
 .login-logo {
-  width: 64px;
-  height: 64px;
-  border-radius: 16px;
-  box-shadow: 0 6px 20px rgb(47 111 222 / 0.3);
+  width: 96px;
+  height: 96px;
+  border-radius: 22%;
+  box-shadow: 0 8px 28px rgb(255 200 87 / 0.22), 0 4px 14px rgb(24 32 74 / 0.35);
 }
 .login h1 {
   margin: 16px 0 4px;
@@ -259,9 +259,8 @@ select:focus {
     padding: 0 8px;
   }
   .login-logo {
-    width: 76px;
-    height: 76px;
-    border-radius: 20px;
+    width: 112px;
+    height: 112px;
   }
   .login h1 {
     font-size: 28px;
