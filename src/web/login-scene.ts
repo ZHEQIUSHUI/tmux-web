@@ -32,7 +32,7 @@ const DAY: Key[] = [
   [5.4, '#101b44', '#46457c', '#c77d78', '#ff9a78', 1.3, '#5a608f', 0.4, -0.85, 0.12, 0.62],
   [6.6, '#2f5490', '#a58ba6', '#ffbd84', '#ffa45c', 2.7, '#8089a8', 0, -0.72, 0.24, 0.95],
   [9, '#2f73b8', '#7db4dc', '#dcebee', '#ffe2b0', 3, '#8fb0d0', 0, -0.5, 0.62, 0.9],
-  [12, '#1f66b4', '#66a8dc', '#cfe6f0', '#fff6e2', 3.4, '#9cc0e0', 0, 0.2, 0.8, 0.85],
+  [12, '#1f66b4', '#66a8dc', '#cfe6f0', '#fff6e2', 3.4, '#9cc0e0', 0, 0.08, 0.8, 0.66],
   [15.5, '#2f6fb0', '#84b2d2', '#efe3c8', '#ffe6b4', 3.1, '#94acc6', 0, 0.52, 0.64, 0.9],
   [17.6, '#33487f', '#b7788a', '#ffac68', '#ff9448', 2.8, '#7f7c9c', 0, 0.72, 0.24, 1],
   [18.7, '#161d4a', '#563f77', '#d26a5c', '#ff7a4c', 1.5, '#555683', 0.35, 0.85, 0.1, 0.7],
@@ -451,7 +451,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() =>
     const dpr = Math.min(devicePixelRatio || 1, 2, QUALITY[level][0]);
     w = canvas.width = Math.max(2, Math.round(canvas.clientWidth * dpr));
     h = canvas.height = Math.max(2, Math.round(canvas.clientHeight * dpr));
-    S = Math.min(h * 0.67, w * 0.7);
+    S = Math.min(h * 0.6, w * 0.7);
     V[0] = (2 * S) / w;
     V[1] = (2 * S) / h;
     V[3] = -1 + 0.3;
@@ -486,7 +486,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() =>
   let sys: Body[] = spawn();
   let shine = still ? 1 : 0;
   let leaving = false;
-  const past: number[][] = [];
+  const past: number[][][] = [];
   let sinceMark = 0;
   const sunPos = new Float32Array(9);
   const sunCol = new Float32Array(9);
@@ -505,17 +505,25 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() =>
     sinceMark += dt;
     if (sinceMark > 0.05) {
       sinceMark = 0;
-      past.push(sys.flatMap((b) => project(b.p)));
+      past.push(sys.map((b) => [...b.p]));
       if (past.length > TRAIL_LEN) past.shift();
     }
   };
 
   const place = () => {
     const topY = (1 - V[3]) / V[1];
-    const k = Math.min(half * 0.42, topY * 0.46);
-    const [ox, oy] = [day.x * Math.min(half * 0.62, 1.25), day.y * topY];
+    // Low in the sky they roam beside the tree. High up they keep to the open air over the crown: a tighter
+    // system, seen more nearly edge-on, so it stays clear of the leaves.
+    const high = Math.min(1, Math.max(0, (day.y - 0.3) / 0.4));
+    const room = topY - 1;
+    const wide = Math.min(half * 0.42, topY * 0.46);
+    const k = wide + (Math.min(wide, room * 0.95) - wide) * high;
+    const tilt = 0.52 - 0.3 * high;
+    const ox = day.x * Math.min(half * 0.62, 1.25);
+    const oy = day.y * topY + (1 + room * 0.52 - day.y * topY) * high;
+    const seen = past.map((at) => at.map((q) => project(q, tilt)));
     sys.forEach((b, i) => {
-      const [x, y, z] = project(b.p);
+      const [x, y, z] = project(b.p, tilt);
       sunPos.set([ox + x * k, oy + y * k, -0.5 + z * 0.25], i * 3);
       sunSize[i] = 0.034 * WEIGHT[i] * day.size * (1 + z * 0.16);
       const power = day.power * 0.42 * WEIGHT[i] * shine * (1 + z * 0.12);
@@ -526,18 +534,18 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() =>
     const n = past.length;
     for (let i = 0; i < 3; i++)
       for (let j = 0; j < TRAIL_LEN; j++) {
-        const a = past[Math.min(j, n - 1)];
-        const b = past[Math.min(j + 1, n - 1)];
+        const a = seen[Math.min(j, n - 1)];
+        const b = seen[Math.min(j + 1, n - 1)];
         const last = j >= n - 1;
-        const [x, y] = a && !last ? [ox + a[i * 3] * k, oy + a[i * 3 + 1] * k] : [sunPos[i * 3], sunPos[i * 3 + 1]];
-        const [x2, y2] = b && j < n - 2 ? [ox + b[i * 3] * k, oy + b[i * 3 + 1] * k] : [sunPos[i * 3], sunPos[i * 3 + 1]];
+        const [x, y] = a && !last ? [ox + a[i][0] * k, oy + a[i][1] * k] : [sunPos[i * 3], sunPos[i * 3 + 1]];
+        const [x2, y2] = b && j < n - 2 ? [ox + b[i][0] * k, oy + b[i][1] * k] : [sunPos[i * 3], sunPos[i * 3 + 1]];
         const l = Math.hypot(x2 - x, y2 - y) || 1;
         const age = Math.min(1, j / Math.max(1, n - 1));
-        const wide = 0.001 + 0.0055 * age * age * (0.5 + day.size / 2);
+        const thick = 0.001 + 0.0055 * age * age * (0.5 + day.size / 2);
         // Stops short of the sun's own disc.
         const clear = Math.min(1, Math.max(0, Math.hypot(sunPos[i * 3] - x, sunPos[i * 3 + 1] - y) / sunSize[i] - 1));
         for (const s of [-1, 1]) {
-          trailData.set([x - ((y2 - y) / l) * s * wide, y + ((x2 - x) / l) * s * wide, s, age * age * 0.34 * clear], o);
+          trailData.set([x - ((y2 - y) / l) * s * thick, y + ((x2 - x) / l) * s * thick, s, age * age * 0.34 * clear], o);
           trailData.set(sunCol.subarray(i * 3, i * 3 + 3), o + 4);
           o += 7;
         }

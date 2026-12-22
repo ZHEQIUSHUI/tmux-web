@@ -76,5 +76,8 @@ export function spawn(): Body[] {
   return best;
 }
 
-/** As seen from here: looking down about 30° on the plane they mostly move in. Returns right, up, toward us. */
-export const project = ([x, y, z]: number[]): [number, number, number] => [x, z * 0.87 - y * 0.5, y * 0.87 + z * 0.5];
+/** As seen looking down by `tilt` radians on the plane they mostly move in. Returns right, up, toward us. */
+export function project([x, y, z]: number[], tilt: number): [number, number, number] {
+  const [s, c] = [Math.sin(tilt), Math.cos(tilt)];
+  return [x, z * c - y * s, y * c + z * s];
+}
