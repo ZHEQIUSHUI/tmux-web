@@ -1,0 +1,689 @@
+// The scene above the login form, drawn live with WebGL: an old tree in a meadow, and three suns that are both
+// a true three-body system and the scene's only sunlight. Nothing is downloaded but this code — the tree is
+// grown here, and every leaf is lit by where the suns are and turns in the wind on its own.
+//
+// World units: the tree's foot is the origin, its height is 1, y is up and z comes toward the viewer.
+
+import { advance, LOST, project, spawn, type Body } from './three-body';
+
+type V3 = [number, number, number];
+
+const seeded = (s: number) => () => {
+  s = (s + 0x6d2b79f5) | 0;
+  let t = Math.imul(s ^ (s >>> 15), 1 | s);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const norm = (x: number, y: number, z: number): V3 => {
+  const l = Math.hypot(x, y, z) || 1;
+  return [x / l, y / l, z / l];
+};
+
+// ---------------- the day ----------------
+
+// Key moments, blended in between: sky top / middle / horizon, sunlight and its strength, skylight, stars,
+// where the three suns' common centre stands (-1 east … 1 west, 0 horizon … 1 top) and how large they blaze.
+// By night they are the novel's 飞星: three small cold stars, high up.
+type Key = [number, string, string, string, string, number, string, number, number, number, number];
+const NIGHT = (h: number): Key => [h, '#03060f', '#0a1230', '#1b2547', '#a9c0ff', 0.5, '#3c4f86', 1, 0.05, 0.76, 0.34];
+const DAY: Key[] = [
+  NIGHT(0),
+  NIGHT(4.3),
+  [5.4, '#101b44', '#46457c', '#c77d78', '#ff9a78', 1.3, '#5a608f', 0.4, -0.85, 0.12, 0.62],
+  [6.6, '#2f5490', '#a58ba6', '#ffbd84', '#ffa45c', 2.7, '#8089a8', 0, -0.72, 0.24, 0.95],
+  [9, '#2f73b8', '#7db4dc', '#dcebee', '#ffe2b0', 3, '#8fb0d0', 0, -0.5, 0.62, 0.9],
+  [12, '#1f66b4', '#66a8dc', '#cfe6f0', '#fff6e2', 3.4, '#9cc0e0', 0, 0.2, 0.8, 0.85],
+  [15.5, '#2f6fb0', '#84b2d2', '#efe3c8', '#ffe6b4', 3.1, '#94acc6', 0, 0.52, 0.64, 0.9],
+  [17.6, '#33487f', '#b7788a', '#ffac68', '#ff9448', 2.8, '#7f7c9c', 0, 0.72, 0.24, 1],
+  [18.7, '#161d4a', '#563f77', '#d26a5c', '#ff7a4c', 1.5, '#555683', 0.35, 0.85, 0.1, 0.7],
+  NIGHT(20),
+  NIGHT(24),
+];
+const linear = (hex: string) => [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2);
+
+function dayAt(h: number) {
+  let i = 0;
+  while (i < DAY.length - 2 && DAY[i + 1][0] <= h) i++;
+  const [a, b] = [DAY[i], DAY[i + 1]];
+  let t = (h - a[0]) / (b[0] - a[0]);
+  t = t * t * (3 - 2 * t);
+  const n = (k: number) => (a[k] as number) + ((b[k] as number) - (a[k] as number)) * t;
+  const c = (k: number) => {
+    const y = linear(b[k] as string);
+    return linear(a[k] as string).map((v, j) => v + (y[j] - v) * t);
+  };
+  return { top: c(1), mid: c(2), low: c(3), sun: c(4), power: n(5), amb: c(6), stars: n(7), x: n(8), y: n(9), size: n(10) };
+}
+
+// ---------------- the tree ----------------
+
+/** Limbs and leaves as vertex data. Limbs grow the way real ones do, each toward the open space nearest it. */
+function growTree(leafCount: number) {
+  const r = seeded(20261222);
+  // The crown is a cluster of rounded masses; points scattered in them are the light the twigs compete for.
+  const LOBES = [
+    [0, 0.62, 0, 0.4, 0.26, 0.36],
+    [-0.42, 0.47, 0.04, 0.25, 0.14, 0.24],
+    [0.44, 0.5, -0.04, 0.25, 0.15, 0.24],
+    [-0.12, 0.81, 0, 0.26, 0.17, 0.25],
+    [0.2, 0.76, 0.06, 0.24, 0.16, 0.22],
+    [-0.34, 0.66, -0.08, 0.21, 0.14, 0.2],
+    [0.4, 0.67, 0.02, 0.17, 0.12, 0.18],
+    [0.06, 0.52, 0.3, 0.27, 0.13, 0.17],
+    [-0.02, 0.55, -0.3, 0.3, 0.17, 0.18],
+  ];
+  const goal: number[][] = [];
+  for (let i = 0; i < 2300; i++) {
+    const [x, y, z, a, b, c] = LOBES[i % 5 === 0 ? 0 : (r() * LOBES.length) | 0];
+    const d = norm(r() - 0.5, r() - 0.5, r() - 0.5);
+    const k = Math.cbrt(0.15 + 0.85 * r());
+    goal.push([x + d[0] * a * k, y + d[1] * b * k, z + d[2] * c * k, 0, 9]);
+  }
+  const FORK = 9; // steps up the bare trunk before the first limbs
+  const P: V3[] = [];
+  const parent: number[] = [];
+  const add = (p: V3, from: number) => {
+    P.push(p);
+    parent.push(from);
+    const n = P.length - 1;
+    for (let i = goal.length - 1; i >= 0; i--) {
+      const g = goal[i];
+      const [x, y, z] = [g[0] - p[0], g[1] - p[1], g[2] - p[2]];
+      const d = x * x + y * y + z * z;
+      if (d < 0.034 ** 2) {
+        goal[i] = goal[goal.length - 1];
+        goal.pop();
+      } else if (d < g[4]) {
+        g[4] = d;
+        g[3] = n;
+      }
+    }
+  };
+  for (let i = 0; i <= FORK; i++) add([Math.sin(i * 0.34 + 0.2) * 0.014, i * 0.019, Math.sin(i * 0.5) * 0.01], i - 1);
+  for (let round = 0; round < 110 && goal.length > 20; round++) {
+    const pull = new Map<number, V3>();
+    for (const g of goal) {
+      const p = P[g[3]];
+      const s = pull.get(g[3]) ?? [0, 0, 0];
+      for (let k = 0; k < 3; k++) s[k] += (g[k] - p[k]) / Math.sqrt(g[4]);
+      pull.set(g[3], s);
+    }
+    for (const [n, s] of pull) {
+      const u = norm(...s);
+      const d = norm(u[0] + (r() - 0.5) * 0.7, u[1] + 0.08 + (r() - 0.5) * 0.7, u[2] + (r() - 0.5) * 0.7);
+      add([P[n][0] + d[0] * 0.018, P[n][1] + d[1] * 0.018, P[n][2] + d[2] * 0.018], n);
+    }
+  }
+  // Thickness by da Vinci's rule: a limb carries the combined section of everything it feeds.
+  const N = P.length;
+  const thick = new Float64Array(N);
+  const main = new Int32Array(N).fill(-1);
+  const POW = 2.05;
+  for (let i = N - 1; i >= 0; i--) {
+    thick[i] = thick[i] ? thick[i] ** (1 / POW) : 0.0014;
+    const p = parent[i];
+    if (p < 0) continue;
+    thick[p] += thick[i] ** POW;
+    if (main[p] < 0 || thick[i] > thick[main[p]]) main[p] = i;
+  }
+  for (let pass = 0; pass < 2; pass++)
+    for (let i = FORK + 1; i < N; i++) {
+      const m = main[i];
+      if (m > 0) for (let k = 0; k < 3; k++) P[i][k] = P[i][k] * 0.5 + (P[parent[i]][k] + P[m][k]) * 0.25;
+    }
+  for (let i = 0; i < N; i++) thick[i] *= 1 + 0.9 * Math.exp(-P[i][1] / 0.03);
+
+  // Leaves on the thin twigs.
+  const twigs: number[] = [];
+  for (let i = FORK + 1; i < N; i++) if (thick[i] < 0.0042) twigs.push(i);
+  const leaves: { p: V3; axis: V3; n: V3; size: number; fall: number }[] = [];
+  for (let i = 0; i < leafCount; i++) {
+    const t = P[twigs[(r() * twigs.length) | 0]];
+    const o = norm(r() - 0.5, r() - 0.5, r() - 0.5);
+    const far = 0.006 + r() * 0.034;
+    const p: V3 = [t[0] + o[0] * far, t[1] + o[1] * far, t[2] + o[2] * far];
+    const out = norm(p[0], (p[1] - 0.55) * 1.3, p[2]);
+    leaves.push({
+      p,
+      axis: norm(out[0] * 0.5 + o[0], o[1] * 0.8 - 0.35, out[2] * 0.5 + o[2]),
+      n: norm(out[0] * 0.8 + (r() - 0.5) * 1.3, out[1] * 0.8 + 0.45 + (r() - 0.5) * 1.3, out[2] * 0.8 + 0.3 + (r() - 0.5) * 1.3),
+      size: 0.014 + r() * 0.011,
+      fall: i < 16 ? 1 : 0,
+    });
+  }
+
+  // How much foliage lies between a point and the open air, along each of the six axes; the shader blends
+  // these by the direction of each sun, which gives the crown real depth and shade as the suns move.
+  const G = 32;
+  const cell = 1.6 / G;
+  const at = (x: number, y: number, z: number) => {
+    const i = Math.floor((x + 0.8) / cell);
+    const j = Math.floor((y + 0.2) / cell);
+    const k = Math.floor((z + 0.8) / cell);
+    return i < 0 || j < 0 || k < 0 || i >= G || j >= G || k >= G ? -1 : i + G * (j + G * k);
+  };
+  const dens = new Float32Array(G * G * G);
+  for (const l of leaves) {
+    const c = at(...l.p);
+    if (c >= 0) dens[c] += 20000 / leafCount;
+  }
+  // For each cell, the foliage beyond it toward +x -x +y -y +z -z, summed in one sweep per direction.
+  const beyond = [1, G, G * G].flatMap((stride) =>
+    [1, -1].map((way) => {
+      const sum = new Float32Array(dens.length);
+      for (let n = 0; n < dens.length; n++) {
+        const c = way > 0 ? dens.length - 1 - n : n;
+        const on = Math.floor(c / stride) % G;
+        if (way > 0 ? on < G - 1 : on > 0) sum[c] = sum[c + way * stride] + dens[c + way * stride];
+      }
+      return sum.map((v) => Math.exp(-v * 0.042));
+    }),
+  );
+  const open = (p: V3) => {
+    const c = at(...p);
+    return beyond.map((b) => (c < 0 ? 1 : b[c]));
+  };
+
+  const leafData: number[] = [];
+  for (const l of leaves) leafData.push(...l.p, ...l.axis, ...l.n, l.size, r(), l.fall, ...open(l.p));
+
+  // Limbs as ribbons turned to the viewer and shaded round; along a limb the ribbon runs on unbroken.
+  const limb: number[] = [];
+  const along = new Float64Array(N);
+  const dir = (a: number, b: number) => {
+    const x = P[b][0] - P[a][0];
+    const y = P[b][1] - P[a][1];
+    const l = Math.hypot(x, y) || 1;
+    return [-y / l, x / l];
+  };
+  for (let i = 1; i < N; i++) {
+    const p = parent[i];
+    along[i] = along[p] + 0.018;
+    const lead = main[p] === i;
+    const s0 = lead && parent[p] >= 0 ? dir(parent[p], i) : dir(p, i);
+    const s1 = main[i] >= 0 ? dir(p, main[i]) : dir(p, i);
+    const [o0, o1] = [open(P[p]), open(P[i])];
+    const v = (n: number, s: number[], w: number, rad: number, o: number[]) => limb.push(...P[n], s[0], s[1], w, rad, along[n], ...o);
+    const r0 = lead ? thick[p] : Math.min(thick[p], thick[i] * 1.25);
+    v(p, s0, -1, r0, o0);
+    v(p, s0, 1, r0, o0);
+    v(i, s1, -1, thick[i], o1);
+    v(i, s1, -1, thick[i], o1);
+    v(p, s0, 1, r0, o0);
+    v(i, s1, 1, thick[i], o1);
+  }
+  return { leaves: new Float32Array(leafData), limbs: new Float32Array(limb) };
+}
+
+// ---------------- shaders ----------------
+
+const COMMON = `#version 300 es
+precision highp float;
+uniform vec4 uV;            // world -> clip: scale, offset
+uniform float uT, uMask, uBot, uTopY, uPx, uStars;
+uniform vec3 uSun[3], uCol[3];
+uniform float uSize[3];
+uniform vec3 uSkyT, uSkyM, uSkyL, uAmb, uBg;
+float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
+float fbm(vec2 p){ float a=.5,s=0.; for(int i=0;i<5;i++){ s+=a*noise(p); p=p*2.03+7.1; a*=.5; } return s; }
+// Gusts roll across from the left; lulls between them.
+float gust(float x){ float t=uT*.55-x*.9; return .45+.35*sin(t)+.25*sin(t*2.3+1.7)*sin(t*.37)+.15*sin(t*4.1); }
+vec3 sway(vec3 p){ float g=gust(p.x), h=max(p.y,0.), r=length(p.xz);
+  p.x+=h*h*.03*g + r*.012*sin(uT*1.3+p.y*7.+p.z*5.)*g;
+  p.y+=r*.012*sin(uT*1.7+p.x*6.+p.z*4.)*g; return p; }
+float meadow(float x){ return .012+.02*sin(x*1.3+.4)-.012*x*x*.3+.006*sin(x*4.1); }
+vec3 skyAt(float y){ float e=clamp(y/uTopY,0.,1.); return mix(mix(uSkyL,uSkyM,smoothstep(0.,.45,e)),uSkyT,smoothstep(.3,1.05,e)); }
+// The near ground melts into the page below it.
+vec4 done(vec3 c, float y){
+  if(uMask>.5) return vec4(0,0,0,1);
+  c=c/(1.+max(max(c.r,max(c.g,c.b))-.75,0.)*.8);
+  c=pow(max(c,0.),vec3(1./2.2));
+  return vec4(mix(c,uBg,smoothstep(uBot*.12,uBot*.92,y)),1);
+}
+vec3 sunAt(int i, vec3 p, out vec3 L){ vec3 s=uSun[i]; s.y=max(s.y,.12); L=s-p; float d=length(L); L/=d; return uCol[i]/(.55+.55*d*d); }
+float openTo(vec3 L, vec3 a, vec3 b){ vec3 w=L*L; return dot(w,vec3(L.x>0.?a.x:a.y, L.y>0.?a.z:b.x, L.z>0.?b.y:b.z)); }
+`;
+const FULL = `in vec2 a0; out vec2 v; void main(){ v=(a0-uV.zw)/uV.xy; gl_Position=vec4(a0,0,1); }`;
+
+const SKY = `in vec2 v; out vec4 o; void main(){
+  vec3 c=skyAt(v.y), glow=vec3(0), lit=vec3(0); vec4 disc=vec4(0);
+  for(int i=0;i<3;i++){ float d=length(v-uSun[i].xy), r=uSize[i];
+    float core=smoothstep(r,r*.82,d);
+    glow+=uCol[i]*(.5*exp(-d/(r*.9))+.07*exp(-d*2.6)); disc=max(disc,core*vec4(mix(uCol[i]/max(uCol[i].r,max(uCol[i].g,uCol[i].b)),vec3(1),.55)*1.6,1)*min(1.,length(uCol[i])*6.));
+    lit+=uCol[i]*exp(-d*2.2); if(uMask>.5) { lit*=0.; glow+=uCol[i]*core*3.; } }
+  if(uMask>.5){ o=vec4(min(glow*.35,1.),1); return; }
+  vec2 g=v*58.; vec2 id=floor(g); float h=hash(id), big=pow(hash(id+5.),6.);
+  float st=smoothstep(.05+.12*big,.0,length(fract(g)-.5-.6*vec2(hash(id+3.)-.5,hash(id+9.)-.5)))*step(.84,h)*(.3+.9*big)*(.75+.25*sin(uT*(1.+h*2.)+h*90.));
+  c+=uStars*st*vec3(.8,.9,1.1)*smoothstep(0.,.5,v.y);
+  vec2 q=vec2(v.x*1.1-uT*.006,v.y*3.2); float f=fbm(q+fbm(q*1.7)*.6);
+  float cl=smoothstep(.5,.85,f)*smoothstep(.12,.45,v.y);
+  c=mix(c,skyAt(v.y*.45)*.75+uAmb*.25+lit*.1,cl*.6);
+  o=done(mix(c+glow,disc.rgb,disc.a),v.y); }`;
+
+const LAND = `in vec2 v; out vec4 o; void main(){
+  vec3 c=vec3(0), s=vec3(0); float a=0.;
+  for(int i=0;i<3;i++) s+=uCol[i]*exp(-abs(v.x-uSun[i].x)*.7);
+  for(int i=0;i<3;i++){ float k=float(i);
+    float b=.17-.05*k+(.09-.02*k)*(fbm(vec2(v.x*(.9+k*.5)+k*17.,k))-.5)*2.;
+    float h=b+k*(.02*fbm(vec2(v.x*16.,k*5.))+.007*sqrt(noise(vec2(v.x*48.,k))));
+    float e=smoothstep(h,h-uPx*1.5,v.y);
+    vec3 l=mix(uSkyL*.8+uAmb*.15,vec3(.05,.085,.045)*(uAmb*1.6+s*.22),.38+.26*k);
+    l=mix(l,uSkyL*.85,.45*smoothstep(b,b-.13,v.y));
+    c=a>0.?mix(c,l,e):l; a=max(a,e); }
+  float h=meadow(v.x), e=smoothstep(h,h-uPx*1.5,v.y);
+  c=mix(c,vec3(.05,.085,.02)*(uAmb*.9+s*.35)*(.75+.5*noise(v*vec2(14.,60.))),e); a=max(a,e);
+  if(a<.01) discard; o=done(c,v.y); o.a=a; }`;
+
+const TRAIL_V = `in vec4 a0; in vec3 a1; out vec4 v; void main(){ v=vec4(a1*a0.w,a0.z); gl_Position=vec4(a0.xy*uV.xy+uV.zw,0,1); }`;
+const TRAIL = `in vec4 v; out vec4 o; void main(){ float e=1.-v.a*v.a; o=vec4(pow(v.rgb*e,vec3(1./1.6)),1); }`;
+
+const LIMB_V = `in vec3 a0; in vec4 a1; in float a2; in vec3 a3; in vec3 a4;
+out vec3 p,A,B; out vec4 q; void main(){
+  p=sway(a0); p.xy+=a1.xy*a1.z*max(a1.w,uPx*.45); q=vec4(a1.xy*1.,a1.z,a2); A=a3;B=a4;
+  gl_Position=vec4(p.xy*uV.xy+uV.zw,-p.z*.4,1); }`;
+const LIMB = `in vec3 p,A,B; in vec4 q; out vec4 o; void main(){
+  float w=q.z, bark=noise(vec2(w*5.+q.w*6.,q.w*34.))*.6+noise(vec2(w*13.,q.w*90.))*.4;
+  w=clamp(w+(bark-.5)*.55,-1.,1.);
+  vec3 n=vec3(q.xy*w,sqrt(1.-w*w*.96));
+  vec3 alb=mix(vec3(.07,.048,.034),vec3(.21,.16,.12),bark);
+  vec3 c=alb*uAmb*(.3+.8*B.y)*(.7+.3*n.y);
+  for(int i=0;i<3;i++){ vec3 L,I=sunAt(i,p,L); c+=alb*I*max(dot(n,L)*.8+.2,0.)*openTo(L,A,B); }
+  c*=.55+.45*smoothstep(-.01,.09,p.y);
+  o=done(c,p.y); }`;
+
+const LEAF_V = `in vec2 a0; in vec3 a1,a2,a3,a4,a5,a6; out vec2 u; out vec3 p,n,A,B; out float hue;
+void main(){
+  float s=a4.x, id=a4.y, g=gust(a1.x), turn;
+  p=sway(a1); vec3 ax=a2, N=a3;
+  // Every leaf turns on its stalk at its own pace, harder when the gust reaches it.
+  turn=(sin(uT*(3.+id*5.)+id*60.)*.55+sin(uT*(1.1+id)+id*30.)*.35)*(.25+g*.9);
+  if(a4.z>.5){ float T=11.+id*13., c=fract(uT/T+id*7.), k=clamp((c-.35)/.5,0.,1.);
+    p.x+=k*(.45+id*.7)+sin(k*17.+id*9.)*.035*k; p.y=mix(p.y,-.015-.03*id,k*(.55+.45*k)); p.z=mix(p.z,.75,k);
+    turn+=k*24.; ax=normalize(ax+vec3(sin(k*21.),cos(k*16.),0.)*step(.001,k));
+    s*=(1.+k*.5)*(1.-smoothstep(.93,1.,c))*smoothstep(0.,.05,c); }
+  vec3 side=normalize(cross(N,ax)); N=cross(ax,side);
+  float cs=cos(turn), sn=sin(turn); vec3 S=side*cs+N*sn; n=N*cs-side*sn;
+  p+=ax*(a0.x*.5+.5)*s+S*a0.y*s*.34; u=a0; A=a5;B=a6; hue=id;
+  gl_Position=vec4(p.xy*uV.xy+uV.zw,-p.z*.4,1); }`;
+const LEAF = `in vec2 u; in vec3 p,n,A,B; in float hue; out vec4 o; void main(){
+  float x=u.x*.5+.5, w=sqrt(x)*(1.-x)*2.6*(1.-.15*x), e=w-abs(u.y), fw=fwidth(u.y)+.02;
+  float cov=clamp(e/fw+.5,0.,1.); if(cov<.3) discard;
+  vec3 N=normalize(n); if(N.z<0.) N=-N;
+  vec3 alb=mix(vec3(.03,.1,.022),vec3(.085,.17,.028),fract(hue*7.3)); alb=mix(alb,vec3(.24,.2,.03),step(.985,fract(hue*31.7))*.6);
+  alb*=1.-.25*smoothstep(.12,.0,abs(u.y));
+  float up=A.z, face=B.y;
+  vec3 c=alb*uAmb*(.05+.8*up+.75*face*face)*(.7+.3*N.y)*1.55;
+  for(int i=0;i<3;i++){ vec3 L,I=sunAt(i,p,L); float d=dot(N,L), op=openTo(L,A,B);
+    vec3 H=normalize(L+vec3(0,0,1));
+    c+=I*op*(alb*max(d,0.)*2.1 + alb*vec3(1.9,1.5,.4)*max(-d,0.)*1.15 + .06*pow(max(dot(N,H),0.),24.)); }
+  o=done(c,p.y); o.a=cov; }`;
+
+const GRASS_V = `in vec4 a0; in float a1; out vec3 p; out vec2 q; void main(){
+  float x=a0.x, dep=a0.y; p=vec3(x,meadow(x)-dep*.24,dep*.9-.06);
+  float H=(.016+.026*a0.z)*(.6+1.3*dep);
+  p.x+=a1*(.0016+.002*dep)+a0.w*H*((a0.z-.5)*.9+gust(x)*.5+.12*sin(uT*3.+x*30.+a0.z*9.)); p.y+=a0.w*H; q=vec2(a0.w,a0.z);
+  gl_Position=vec4(p.xy*uV.xy+uV.zw,-p.z*.4,1); }`;
+const GRASS = `in vec3 p; in vec2 q; out vec4 o; void main(){
+  vec3 alb=mix(vec3(.03,.055,.012),mix(vec3(.12,.2,.035),vec3(.24,.25,.07),q.y*q.y),q.x), s=vec3(0);
+  for(int i=0;i<3;i++){ vec3 L,I=sunAt(i,p,L); s+=I*(.35+.65*abs(L.x)); }
+  float shade=1.-.55*exp(-p.x*p.x*5.);
+  o=done(alb*(uAmb*1.1+s*.5*shade),p.y); }`;
+
+const POST_V = `in vec2 a0; out vec2 v; void main(){ v=a0; gl_Position=vec4(a0,0,1); }`;
+// Shafts of light: smear the suns' glare, as cut out by the crown, away from each sun.
+const RAYS = `in vec2 v; uniform sampler2D uTex; out vec4 o; void main(){ vec3 c=vec3(0);
+  float j=hash(gl_FragCoord.xy*.37);
+  for(int i=0;i<3;i++){ vec2 s=uSun[i].xy*uV.xy+uV.zw, d=s-v; float far=length(d/uV.xy); vec3 a=vec3(0);
+    for(int k=0;k<22;k++){ float t=(float(k)+j)/22.; a+=texture(uTex,(v+d*t)*.5+.5).rgb*(.35+.65*t); }
+    c+=a/22.*exp(-far*1.7); }
+  o=vec4(c,1); }`;
+const GLOW = `in vec2 v; uniform sampler2D uTex; uniform float uGain; out vec4 o; void main(){ vec2 u=v*.5+.5; vec2 e=.7/vec2(textureSize(uTex,0));
+  vec3 c=(texture(uTex,u+e).rgb+texture(uTex,u-e).rgb+texture(uTex,u+vec2(e.x,-e.y)).rgb+texture(uTex,u+vec2(-e.x,e.y)).rgb)*.25;
+  float y=(v.y-uV.w)/uV.y; o=vec4(c*uGain*(1.-smoothstep(uBot*.05,uBot*.6,y)),1); }`;
+
+// ---------------- running it ----------------
+
+const TINT = [
+  [1.08, 0.98, 0.78],
+  [0.9, 1, 1.22],
+  [1.14, 0.86, 0.68],
+];
+const WEIGHT = [1.15, 1, 0.82];
+const TRAIL_LEN = 170;
+
+/** Draw into `canvas` until the returned function is called. Returns null where WebGL 2 is missing. */
+export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() => void) | null {
+  const ctx = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'low-power' });
+  if (!ctx) return null;
+  const gl = ctx;
+  const small = Math.min(innerWidth, innerHeight) < 600;
+  let still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Where frames come too slowly, step down: fewer pixels and leaves, and at the very end a still picture.
+  const QUALITY = [
+    [2, 1],
+    [1.4, 0.75],
+    [1, 0.55],
+    [0.7, 0.4],
+  ];
+  let level = 0;
+  let slow = 0;
+  let seen = 0;
+
+  const shader = (type: number, src: string) => {
+    const s = gl.createShader(type)!;
+    gl.shaderSource(s, COMMON + src);
+    gl.compileShader(s);
+    return s;
+  };
+  const program = (vs: string, fs: string) => {
+    const p = gl.createProgram()!;
+    const [a, b] = [shader(gl.VERTEX_SHADER, vs), shader(gl.FRAGMENT_SHADER, fs)];
+    gl.attachShader(p, a);
+    gl.attachShader(p, b);
+    for (let i = 0; i < 7; i++) gl.bindAttribLocation(p, i, `a${i}`);
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost())
+      throw new Error([gl.getShaderInfoLog(a), gl.getShaderInfoLog(b), gl.getProgramInfoLog(p)].join('\n'));
+    const at = new Map<string, WebGLUniformLocation | null>();
+    return { p, u: (n: string) => (at.has(n) ? at.get(n)! : (at.set(n, gl.getUniformLocation(p, n)), at.get(n)!)) };
+  };
+  type Prog = ReturnType<typeof program>;
+  /** A vertex array; each part is [buffer, sizes of its attributes, per instance?]. */
+  const mesh = (...parts: [WebGLBuffer, number[], boolean?][]) => {
+    const vao = gl.createVertexArray()!;
+    gl.bindVertexArray(vao);
+    let i = 0;
+    for (const [buf, sizes, each] of parts) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      const stride = sizes.reduce((a, b) => a + b, 0) * 4;
+      let off = 0;
+      for (const n of sizes) {
+        gl.enableVertexAttribArray(i);
+        gl.vertexAttribPointer(i, n, gl.FLOAT, false, stride, off);
+        if (each) gl.vertexAttribDivisor(i, 1);
+        off += n * 4;
+        i++;
+      }
+    }
+    return vao;
+  };
+  const buffer = (data: Float32Array, use: number = gl.STATIC_DRAW) => {
+    const b = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, data, use);
+    return b;
+  };
+
+  const P = {
+    sky: program(FULL, SKY),
+    land: program(FULL, LAND),
+    trail: program(TRAIL_V, TRAIL),
+    limb: program(LIMB_V, LIMB),
+    leaf: program(LEAF_V, LEAF),
+    grass: program(GRASS_V, GRASS),
+    rays: program(POST_V, RAYS),
+    glow: program(POST_V, GLOW),
+  };
+  const tree = growTree(small ? 22000 : 34000);
+  const leafCount = tree.leaves.length / 18;
+  const quad = buffer(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
+  const full = mesh([quad, [2]]);
+  const limbs = mesh([buffer(tree.limbs), [3, 4, 1, 3, 3]]);
+  const leaves = mesh([quad, [2]], [buffer(tree.leaves), [3, 3, 3, 3, 3, 3], true]);
+  const trailData = new Float32Array(3 * TRAIL_LEN * 2 * 7);
+  const trailBuf = buffer(trailData, gl.DYNAMIC_DRAW);
+  const trails = mesh([trailBuf, [4, 3]]);
+  const r = seeded(5);
+  const blades: number[] = [];
+  let half = 1;
+  let grass: WebGLVertexArrayObject | null = null;
+  let grassBuf: WebGLBuffer | null = null;
+
+  // Two quarter-size targets for the light shafts.
+  const target = () => ({ tex: gl.createTexture()!, fb: gl.createFramebuffer()! });
+  const [cut, smear] = [target(), target()];
+
+  let [w, h, S, lw, lh] = [0, 0, 1, 1, 1];
+  const V = [1, 1, 0, 0];
+  const resize = () => {
+    const dpr = Math.min(devicePixelRatio || 1, 2, QUALITY[level][0]);
+    w = canvas.width = Math.max(2, Math.round(canvas.clientWidth * dpr));
+    h = canvas.height = Math.max(2, Math.round(canvas.clientHeight * dpr));
+    S = Math.min(h * 0.67, w * 0.7);
+    V[0] = (2 * S) / w;
+    V[1] = (2 * S) / h;
+    V[3] = -1 + 0.3;
+    half = 1 / V[0];
+    lw = Math.max(1, w >> 2);
+    lh = Math.max(1, h >> 2);
+    for (const t of [cut, smear]) {
+      gl.bindTexture(gl.TEXTURE_2D, t.tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, lw, lh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      for (const [k, v] of [
+        [gl.TEXTURE_MIN_FILTER, gl.LINEAR],
+        [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+        [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+        [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+      ])
+        gl.texParameteri(gl.TEXTURE_2D, k, v);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
+    }
+    blades.length = 0;
+    const n = Math.min(16000, Math.round(half * 2 * 4200));
+    for (let i = 0; i < n; i++) {
+      const [x, d, k] = [(r() * 2 - 1) * (half + 0.05), r() ** 1.3, r()];
+      blades.push(x, d, k, 0, -1, x, d, k, 0, 1, x, d, k, 1, 0);
+    }
+    if (grassBuf) gl.deleteBuffer(grassBuf);
+    if (grass) gl.deleteVertexArray(grass);
+    grass = mesh([(grassBuf = buffer(new Float32Array(blades))), [4, 1]]);
+  };
+
+  // ---- the suns ----
+  let sys: Body[] = spawn();
+  let shine = still ? 1 : 0;
+  let leaving = false;
+  const past: number[][] = [];
+  let sinceMark = 0;
+  const sunPos = new Float32Array(9);
+  const sunCol = new Float32Array(9);
+  const sunSize = new Float32Array(3);
+  let [bg, day, sinceDay] = [[1, 1, 1], dayAt(12), 9];
+
+  const step = (dt: number) => {
+    advance(sys, dt);
+    if (sys.some((b) => Math.hypot(...b.p) > LOST)) leaving = true;
+    shine = Math.min(1, Math.max(0, shine + (leaving ? -dt / 2 : dt / 1.6)));
+    if (leaving && !shine) {
+      sys = spawn();
+      past.length = 0;
+      leaving = false;
+    }
+    sinceMark += dt;
+    if (sinceMark > 0.05) {
+      sinceMark = 0;
+      past.push(sys.flatMap((b) => project(b.p)));
+      if (past.length > TRAIL_LEN) past.shift();
+    }
+  };
+
+  const place = () => {
+    const topY = (1 - V[3]) / V[1];
+    const k = Math.min(half * 0.42, topY * 0.46);
+    const [ox, oy] = [day.x * Math.min(half * 0.62, 1.25), day.y * topY];
+    sys.forEach((b, i) => {
+      const [x, y, z] = project(b.p);
+      sunPos.set([ox + x * k, oy + y * k, -0.5 + z * 0.25], i * 3);
+      sunSize[i] = 0.034 * WEIGHT[i] * day.size * (1 + z * 0.16);
+      const power = day.power * 0.42 * WEIGHT[i] * shine * (1 + z * 0.12);
+      sunCol.set(TINT[i].map((t, c) => t * day.sun[c] * power), i * 3);
+    });
+    // The path each sun has just come along, as a ribbon thinning into the past.
+    let o = 0;
+    const n = past.length;
+    for (let i = 0; i < 3; i++)
+      for (let j = 0; j < TRAIL_LEN; j++) {
+        const a = past[Math.min(j, n - 1)];
+        const b = past[Math.min(j + 1, n - 1)];
+        const last = j >= n - 1;
+        const [x, y] = a && !last ? [ox + a[i * 3] * k, oy + a[i * 3 + 1] * k] : [sunPos[i * 3], sunPos[i * 3 + 1]];
+        const [x2, y2] = b && j < n - 2 ? [ox + b[i * 3] * k, oy + b[i * 3 + 1] * k] : [sunPos[i * 3], sunPos[i * 3 + 1]];
+        const l = Math.hypot(x2 - x, y2 - y) || 1;
+        const age = Math.min(1, j / Math.max(1, n - 1));
+        const wide = 0.001 + 0.0055 * age * age * (0.5 + day.size / 2);
+        // Stops short of the sun's own disc.
+        const clear = Math.min(1, Math.max(0, Math.hypot(sunPos[i * 3] - x, sunPos[i * 3 + 1] - y) / sunSize[i] - 1));
+        for (const s of [-1, 1]) {
+          trailData.set([x - ((y2 - y) / l) * s * wide, y + ((x2 - x) / l) * s * wide, s, age * age * 0.34 * clear], o);
+          trailData.set(sunCol.subarray(i * 3, i * 3 + 3), o + 4);
+          o += 7;
+        }
+      }
+  };
+
+  const T0 = 40;
+  const draw = (time: number) => {
+    const use = (p: Prog, mask = 0) => {
+      gl.useProgram(p.p);
+      gl.uniform4fv(p.u('uV'), V);
+      gl.uniform1f(p.u('uT'), T0 + time);
+      gl.uniform1f(p.u('uMask'), mask);
+      gl.uniform1f(p.u('uBot'), (-1 - V[3]) / V[1]);
+      gl.uniform1f(p.u('uTopY'), (1 - V[3]) / V[1]);
+      gl.uniform1f(p.u('uPx'), 1 / S);
+      gl.uniform1f(p.u('uStars'), day.stars);
+      gl.uniform3fv(p.u('uSun'), sunPos);
+      gl.uniform3fv(p.u('uCol'), sunCol);
+      gl.uniform1fv(p.u('uSize'), sunSize);
+      gl.uniform3fv(p.u('uSkyT'), day.top);
+      gl.uniform3fv(p.u('uSkyM'), day.mid);
+      gl.uniform3fv(p.u('uSkyL'), day.low);
+      gl.uniform3fv(p.u('uAmb'), day.amb);
+      gl.uniform3fv(p.u('uBg'), bg);
+      return p;
+    };
+    const world = (mask: number) => {
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.BLEND);
+      gl.bindVertexArray(full);
+      use(P.sky, mask);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.enable(gl.BLEND);
+      if (!mask) {
+        gl.blendFunc(gl.ONE, gl.ONE);
+        gl.bindVertexArray(trails);
+        gl.bindBuffer(gl.ARRAY_BUFFER, trailBuf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, trailData);
+        use(P.trail);
+        for (let i = 0; i < 3; i++) gl.drawArrays(gl.TRIANGLE_STRIP, i * TRAIL_LEN * 2, TRAIL_LEN * 2);
+      }
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(full);
+      use(P.land, mask);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.disable(gl.BLEND);
+      if (!mask) {
+        gl.enable(gl.DEPTH_TEST);
+        gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      }
+      gl.bindVertexArray(limbs);
+      use(P.limb, mask);
+      gl.drawArrays(gl.TRIANGLES, 0, tree.limbs.length / 14);
+      gl.bindVertexArray(leaves);
+      use(P.leaf, mask);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Math.round(leafCount * QUALITY[level][1]));
+      gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      if (!mask) {
+        gl.bindVertexArray(grass);
+        use(P.grass);
+        gl.drawArrays(gl.TRIANGLES, 0, blades.length / 5);
+        gl.disable(gl.DEPTH_TEST);
+      }
+    };
+    gl.viewport(0, 0, lw, lh);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, cut.fb);
+    world(1);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, smear.fb);
+    gl.bindVertexArray(full);
+    gl.bindTexture(gl.TEXTURE_2D, cut.tex);
+    use(P.rays);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, w, h);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    world(0);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
+    gl.bindVertexArray(full);
+    gl.bindTexture(gl.TEXTURE_2D, smear.tex);
+    gl.uniform1f(use(P.glow).u('uGain'), 0.8);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  };
+
+  let raf = 0;
+  let last = performance.now();
+  let clock = 0;
+  const frame = (now: number) => {
+    const gap = now - last;
+    const dt = Math.min(0.05, gap / 1000);
+    last = now;
+    // The first few frames say nothing about speed.
+    if (!still && ++seen > 4) slow += gap;
+    if (seen === 40 || slow > 1500) {
+      const mean = slow / (seen - 4);
+      if (mean > 27 && level < QUALITY.length - 1) {
+        level = mean > 120 ? QUALITY.length - 1 : level + 1;
+        resize();
+      } else if (mean > 80) still = true;
+      seen = slow = 0;
+    }
+    clock += dt;
+    sinceDay += dt;
+    if (sinceDay > 1) {
+      sinceDay = 0;
+      const d = new Date();
+      day = dayAt(d.getHours() + d.getMinutes() / 60);
+      bg = (getComputedStyle(page).backgroundColor.match(/[\d.]+/g) ?? [255, 255, 255]).slice(0, 3).map((v) => +v / 255);
+    }
+    if (!still) step(dt);
+    place();
+    draw(clock);
+    // With reduced motion the picture stands still, but still follows the hour.
+    if (still) timer = window.setTimeout(() => frame(performance.now() + 1e4), 60_000);
+    else raf = requestAnimationFrame(frame);
+  };
+  let timer = 0;
+  // Begin with some history, so the suns arrive with their paths already behind them.
+  for (let i = 0; i < 160; i++) step(0.05);
+  shine = still ? 1 : 0;
+  const ro = new ResizeObserver(() => {
+    resize();
+    place();
+    draw(clock);
+  });
+  resize();
+  ro.observe(canvas);
+  frame(last);
+  const lost = (e: Event) => {
+    e.preventDefault();
+    cancelAnimationFrame(raf);
+  };
+  canvas.addEventListener('webglcontextlost', lost);
+  // No frames come while the tab is hidden; don't mistake that for slowness.
+  const shown = () => {
+    last = performance.now();
+    seen = slow = 0;
+  };
+  document.addEventListener('visibilitychange', shown);
+  return () => {
+    cancelAnimationFrame(raf);
+    clearTimeout(timer);
+    ro.disconnect();
+    canvas.removeEventListener('webglcontextlost', lost);
+    document.removeEventListener('visibilitychange', shown);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+  };
+}
