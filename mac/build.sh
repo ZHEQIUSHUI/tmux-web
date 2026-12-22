@@ -14,6 +14,8 @@ BIN="$(swift build -c release $ARCHS --show-bin-path)/TmuxWeb"
 APP=build/tmux-web.app
 rm -rf build && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/TmuxWeb"
+# the tree under the server list (made by the web build, committed)
+cp ../app-scene/scene.html "$APP/Contents/Resources/scene.html"
 
 # EasyTier Core, pinned by version and checksum. Both slices are kept so the universal app works
 # on Apple silicon and Intel without downloading anything at runtime.

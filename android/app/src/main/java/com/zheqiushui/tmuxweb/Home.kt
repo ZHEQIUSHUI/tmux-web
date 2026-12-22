@@ -168,11 +168,11 @@ fun HomeScreen(m: AppModel, a: Actions) {
     var pulled by remember { mutableStateOf(false) }
     LaunchedEffect(m.probing) { if (m.probing == 0) pulled = false }
     BoxWithConstraints(Modifier.padding(pad).fillMaxSize()) {
-      // (88 dp under it: the button for a new server)
+      // (80 dp under it: the button for a new server)
       // The tree gets what the servers leave free, within limits; none on a screen too low for both, or while searching.
       val columns = maxOf(1, ((maxWidth - 20.dp) / 332.dp).toInt())
       val servers = 70.dp + 128.dp * ((list.size + columns - 1) / columns)
-      val scene = if (searching || maxHeight < 480.dp) null else (maxHeight - 96.dp - servers).coerceIn(220.dp, minOf(maxHeight * 0.55f, maxWidth * 1.1f).coerceAtLeast(220.dp))
+      val scene = if (searching || maxHeight < 480.dp) null else (maxHeight - 80.dp - servers).coerceIn(260.dp, minOf(maxHeight * 0.6f, maxWidth * 1.2f).coerceAtLeast(260.dp))
       Column(Modifier.fillMaxSize()) {
         PullToRefreshBox(isRefreshing = pulled && m.probing > 0, onRefresh = { pulled = true; a.probeAll() }, modifier = Modifier.weight(1f).fillMaxWidth()) {
           LazyVerticalGrid(
@@ -194,7 +194,7 @@ fun HomeScreen(m: AppModel, a: Actions) {
             item(span = { GridItemSpan(maxLineSpan) }) { Footer(a) }
           }
         }
-        if (scene != null) SceneView(playing = m.resumed, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp).fillMaxWidth().height(scene).clip(RoundedCornerShape(22.dp)))
+        if (scene != null) SceneView(playing = m.resumed, MaterialTheme.colorScheme.background, Modifier.padding(bottom = 80.dp).fillMaxWidth().height(scene))
       }
     }
   }

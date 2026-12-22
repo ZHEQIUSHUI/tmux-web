@@ -7,6 +7,7 @@ struct HomeView: View {
   @ObservedObject var store = ProfileStore.shared
   @ObservedObject var model: AppModel
   @State private var query = ""
+  @Environment(\.colorScheme) private var scheme
 
   private var shown: [Profile] {
     let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -16,25 +17,37 @@ struct HomeView: View {
 
   var body: some View {
     ZStack {
-      Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
+      SceneView.backgroundColor(scheme).ignoresSafeArea()
       if store.profiles.isEmpty {
         Welcome(model: model)
       } else {
-        VStack(spacing: 0) {
-          header
-          ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300, maximum: 420), spacing: 18)], spacing: 18) {
-              ForEach(shown) { p in
-                ServerCard(profile: p, conn: model.conns[p.id], probe: model.probes[p.id], actions: model.actions)
+        GeometryReader { geo in
+          VStack(spacing: 0) {
+            header
+            ScrollView {
+              LazyVGrid(columns: [GridItem(.adaptive(minimum: 300, maximum: 420), spacing: 18)], spacing: 18) {
+                ForEach(shown) { p in
+                  ServerCard(profile: p, conn: model.conns[p.id], probe: model.probes[p.id], actions: model.actions)
+                }
               }
+              .padding(.horizontal, 32).padding(.top, 4).padding(.bottom, 24)
+              if shown.isEmpty { Text("没有找到「\(query)」").foregroundStyle(.secondary).padding(.top, 40) }
             }
-            .padding(.horizontal, 32).padding(.top, 4).padding(.bottom, 24)
-            if shown.isEmpty { Text("没有找到「\(query)」").foregroundStyle(.secondary).padding(.top, 40) }
+            if let height = sceneHeight(geo.size) { SceneView().frame(height: height) }
+            footer
           }
-          footer
         }
       }
     }
+  }
+
+  /// The tree gets what the servers leave free, within limits; none in a window too low for both, or while searching.
+  private func sceneHeight(_ size: CGSize) -> CGFloat? {
+    let room = size.height - 130
+    guard query.isEmpty, SceneView.page != nil, room >= 400 else { return nil }
+    let columns = max(1, Int((size.width - 64 + 18) / 318))
+    let servers = CGFloat((store.profiles.count + columns - 1) / columns) * 126 + 10
+    return min(max(room - servers, 240), room * 0.72)
   }
 
   private var header: some View {

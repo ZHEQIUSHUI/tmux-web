@@ -19,6 +19,10 @@ button {
 }
 button[aria-pressed='true'] { color: #1c1c1e; }
 @media (prefers-color-scheme: dark) { button[aria-pressed='true'] { color: #fff; } }
+[data-theme='dark'] { color-scheme: dark; }
+[data-theme='light'] { color-scheme: light; }
+[data-theme='dark'] button[aria-pressed='true'] { color: #fff; }
+[data-theme='light'] button[aria-pressed='true'] { color: #1c1c1e; }
 @media (hover: hover) { nav { transition: opacity 0.2s; } nav:hover { opacity: 1; } }
 </style>
 </head>

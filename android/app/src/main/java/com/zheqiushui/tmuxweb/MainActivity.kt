@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.Intent
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
@@ -171,6 +172,12 @@ class MainActivity : ComponentActivity(), Actions {
     val sid = intent.getIntExtra("sessionId", -1)
     if (sid >= 0) openSession(intent.getStringExtra("serverId"), sid)
     setContent { TmuxTheme { AppScreen(model, this) } }
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    // light or dark changed while open: the system bars' icons too
+    enableEdgeToEdge()
   }
 
   override fun onDestroy() {

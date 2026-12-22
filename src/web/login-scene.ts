@@ -345,7 +345,7 @@ float gone(float y){
   if(uRes.x<.5) return smoothstep(uBot*.12,uBot*.92,y);
   vec2 e=gl_FragCoord.xy/uRes*2.-1.; float asp=uRes.x/uRes.y;
   float m=fbm(e*vec2(asp,1.)*1.7+vec2(uT*.02,3.))-.5;
-  vec2 q=pow(abs(e),vec2(2.4)); float d=pow(q.x+q.y,1./2.4)+m*.26;
+  vec2 q=pow(abs(e),vec2(2.4)); float d=pow(q.x+q.y,1./2.4)+m*.26*min(1.,1.15/asp);
   float a=clamp((d-.2)/.8,0.,1.); a=a*a*a*(a*(a*6.-15.)+10.); return max(a,smoothstep(.9,1.,max(abs(e.x),abs(e.y)))); }
 // Straight from a night sky to a white page leads through grey; go by way of the colour's own bright hue.
 vec3 leave(vec3 c, float a){
@@ -892,11 +892,16 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
     moment = m;
     goal = sceneAt(m);
     drift = 2;
+    sinceDay = 2; // the page's background may be another one by now
     if (!still) return;
     clearTimeout(timer);
     frame(performance.now());
   };
+  const scheme = matchMedia('(prefers-color-scheme: dark)');
+  const relit = () => show(moment);
+  scheme.addEventListener('change', relit);
   const stop = () => {
+    scheme.removeEventListener('change', relit);
     cancelAnimationFrame(raf);
     clearTimeout(timer);
     ro.disconnect();

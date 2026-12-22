@@ -132,6 +132,8 @@ foreach ($rid in 'win-x64', 'win-arm64', 'win-x86') {
   Copy-Item (Join-Path $wv "runtimes\$rid\native\WebView2Loader.dll") $d
 }
 Copy-Item -Recurse (Join-Path $PSScriptRoot 'ui') (Join-Path $app 'ui')
+# the tree under the server list (made by the web build, committed)
+Copy-Item (Join-Path $PSScriptRoot '..\app-scene\scene.html') (Join-Path $app 'ui')
 Copy-Item (Join-Path $PSScriptRoot '..\src\web\public\icon-192.png') (Join-Path $app 'ui\icon.png')
 New-Item -ItemType Directory -Force (Join-Path $app 'EasyTier') | Out-Null
 Copy-Item (Join-Path $et '*') (Join-Path $app 'EasyTier')

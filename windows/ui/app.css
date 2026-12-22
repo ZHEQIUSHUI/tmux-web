@@ -144,6 +144,10 @@ svg { flex: none; }
 .scroll::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 6px; border: 3px solid transparent; background-clip: content-box; }
 
 .home { display: flex; flex-direction: column; height: 100%; }
+/* the tree under the servers: over .scene-space, outside #main so that a redraw there doesn't restart it */
+#scene { position: absolute; left: 0; width: 100%; border: 0; }
+#scene[hidden] { display: none; }
+.scene-space { flex: none; }
 .home-head { display: flex; align-items: flex-end; gap: 12px; padding: 26px 32px 18px; flex-wrap: wrap; }
 .home-head h1 { font-size: 26px; margin: 0; font-weight: 700; line-height: 1.1; }
 .home-head .sub { color: var(--dim); font-size: 13px; margin-top: 6px; }

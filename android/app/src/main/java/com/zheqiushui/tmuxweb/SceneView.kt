@@ -14,16 +14,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 
 /**
  * The tree and its three suns from the login page, under the server list: a page carried in the app
- * (app-scene/scene.html), so it needs no server. It draws only while [playing].
+ * (app-scene/scene.html), so it needs no server. Its edges dissolve into [background], and two small
+ * rows show it in another season or at another hour. It draws only while [playing].
  */
-@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun SceneView(playing: Boolean, modifier: Modifier) {
+fun SceneView(playing: Boolean, background: Color, modifier: Modifier) {
+  val color = "#%06x".format(background.toArgb() and 0xFFFFFF)
   // the servers first: starting a WebView holds up the screen for a moment
   var ready by remember { mutableStateOf(false) }
   LaunchedEffect(Unit) { delay(400); ready = true }
@@ -37,22 +41,20 @@ fun SceneView(playing: Boolean, modifier: Modifier) {
         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         setBackgroundColor(0)
         settings.javaScriptEnabled = true
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        isFocusable = false
         isVerticalScrollBarEnabled = false
-        setOnTouchListener { _, _ -> true }
+        overScrollMode = View.OVER_SCROLL_NEVER
         webViewClient = object : WebViewClient() {
           override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             gone = true
             return true
           }
         }
-        loadUrl("file:///android_asset/scene.html")
+        loadUrl("file:///android_asset/scene.html$color")
       }
     },
     update = { web ->
       if (playing) web.onResume() else web.onPause()
-      web.evaluateJavascript("window.scenePause && scenePause(${!playing})", null)
+      web.evaluateJavascript("window.scenePause && (scenePause(${!playing}), sceneBackground('$color'))", null)
     },
     onRelease = { it.destroy() },
   )

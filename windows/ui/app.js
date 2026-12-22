@@ -189,6 +189,11 @@ $('#bar').addEventListener('contextmenu', (e) => {
 let elapsedTimer = null;
 
 function renderMain() {
+  drawMain();
+  placeScene();
+}
+
+function drawMain() {
   clearInterval(elapsedTimer);
   const m = $('#main');
   if (S.showHome) return renderHome(m);
@@ -227,6 +232,7 @@ function renderHome(m) {
       <button class="btn primary" data-new="">${I.plus}新建服务器</button>
     </div>
     <div class="scroll" style="flex:1"><div class="grid">${shown.map(card).join('')}</div>${shown.length ? '' : `<div class="empty-search">没有找到「${esc(query)}」</div>`}</div>
+    <div class="scene-space"></div>
     <div class="foot">tmux-web ${esc(S.version)} · <button class="link" data-act="checkUpdates">检查更新</button><span class="hint">关掉窗口后连接和通知照常，点右下角托盘图标回来</span></div>
   </div>`);
   if (keepFocus && changed) {
@@ -235,6 +241,45 @@ function renderHome(m) {
     i.setSelectionRange(caret, caret);
   }
 }
+
+// ---------- the tree and its three suns under the servers (app-scene/scene.html, the login page's)
+
+const darkMq = matchMedia('(prefers-color-scheme: dark)');
+const pageColor = () => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+let asleep = false; // the window is minimized or in the tray
+
+/** It gets what the servers leave free, within limits; none in a window too low for both, or while searching. */
+function placeScene() {
+  const el = $('#scene');
+  const space = $('.scene-space');
+  let height = 0;
+  if (space && !query.trim()) {
+    const room = $('#main').clientHeight - $('.home-head').offsetHeight - $('.foot').offsetHeight;
+    if (room >= 400) height = Math.floor(Math.min(Math.max(room - $('.grid').offsetHeight - 2, 240), room * 0.72));
+  }
+  if (space) space.style.height = height + 'px';
+  el.hidden = !height;
+  if (height) {
+    el.style.height = height + 'px';
+    el.style.bottom = $('.foot').offsetHeight + 'px';
+    if (!el.src) el.src = 'scene.html' + pageColor();
+  }
+  tellScene();
+}
+function tellScene() {
+  const w = $('#scene').contentWindow;
+  if (w && w.scenePause) w.scenePause(asleep || $('#scene').hidden);
+}
+$('#scene').addEventListener('load', () => {
+  tellScene();
+  // the keys keep working after a click on its small rows
+  $('#scene').contentWindow.addEventListener('click', () => window.focus());
+});
+addEventListener('resize', placeScene);
+darkMq.addEventListener('change', () => {
+  const w = $('#scene').contentWindow;
+  if (w && w.sceneBackground) w.sceneBackground(pageColor());
+});
 
 function probeHtml(pr) {
   if (!pr || pr.kind === 'checking') return '<span class="probe"><span class="spin small"></span>检测中</span>';
@@ -1220,6 +1265,9 @@ if (host) {
     if (m.type === 'state') {
       S = m;
       render();
+    } else if (m.type === 'asleep') {
+      asleep = m.on;
+      tellScene();
     } else if (m.type === 'reply') {
       const done = waiting.get(m.req);
       waiting.delete(m.req);

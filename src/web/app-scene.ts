@@ -1,16 +1,21 @@
 // The login page's scene on its own, for the apps' server list: build.mjs makes it one file, app-scene/scene.html,
 // which the apps carry with them (the build there doesn't run this one, so the file is committed).
-import { startScene, type Moment } from './login-scene';
+import { startScene, type Moment, type Scene } from './login-scene';
 import { HOURS, SEASONS } from './moments';
 
 const canvas = document.querySelector('canvas')!;
 const root = document.documentElement;
-/** the list's own background, which the picture dissolves into (else the page's CSS decides) */
-const setBackground = (color: string) => void (root.style.background = color);
-if (location.hash.length > 1) setBackground(location.hash);
+/** the list's own background (#rrggbb), which the picture dissolves into; else the page's CSS decides */
+function setBackground(color: string) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  root.style.background = color;
+  root.dataset.theme = r * 0.3 + g * 0.6 + b * 0.1 < 128 ? 'dark' : 'light';
+  scene?.show(moment);
+}
 
 let moment: Moment = {};
-const scene = startScene(canvas, root, moment, true);
+let scene: Scene | null = null;
+if (location.hash.length > 1) setBackground(location.hash);
 
 /** One of the two small rows to see another season or hour. */
 function row<K extends keyof Moment>(label: string, key: K, choices: [string, Moment[K]][]) {
@@ -33,10 +38,11 @@ function row<K extends keyof Moment>(label: string, key: K, choices: [string, Mo
   return el;
 }
 
-if (scene) {
-  document.querySelector('nav')!.append(row('季节', 'date', SEASONS), row('时间', 'hour', HOURS));
-  document.body.classList.add('on');
-}
+// (the rows first: they take their height from the picture's)
+const nav = document.querySelector('nav')!;
+nav.append(row('季节', 'date', SEASONS), row('时间', 'hour', HOURS));
+scene = startScene(canvas, root, moment, true);
+if (scene) document.body.classList.add('on');
 
 Object.assign(window, {
   /** the app calls this when the list goes out of sight, and when it's back */

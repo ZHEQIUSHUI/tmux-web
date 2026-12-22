@@ -75,6 +75,9 @@ namespace TmuxWeb
       Controls.Add(shell);
       shell.BringToFront();
       Resize += (s, e) => Layout2();
+      // out of sight (minimized, in the tray): the tree on the home screen stops drawing
+      Resize += (s, e) => TellAsleep();
+      VisibleChanged += (s, e) => TellAsleep();
       FormClosing += OnClosing;
       Load += async (s, e) => await Init();
       SystemEvents.UserPreferenceChanged += (s, e) => { if (IsHandleCreated) BeginInvoke((Action)ApplyTheme); };
@@ -185,6 +188,15 @@ namespace TmuxWeb
       }
       Bounds = r;
       if (max) WindowState = FormWindowState.Maximized;
+    }
+
+    bool asleep;
+    void TellAsleep()
+    {
+      var now = !Visible || WindowState == FormWindowState.Minimized;
+      if (now == asleep) return;
+      asleep = now;
+      Send(new { type = "asleep", on = now });
     }
 
     void SaveBounds()
@@ -652,7 +664,7 @@ namespace TmuxWeb
       {
         switch (op)
         {
-          case "ready": shellReady = true; Publish(); break;
+          case "ready": shellReady = true; Publish(); Send(new { type = "asleep", on = asleep }); break;
           case "connect": { var p = Store.Get(id); if (p != null) Open(p); break; }
           case "disconnect": Disconnect(id); break;
           case "home": GoHome(); break;
