@@ -1,178 +1,344 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
-// Three equal suns on the Chenciner–Montgomery figure-eight, the one known stable dance of three bodies:
-// each follows the same curve a third of a period apart. Points are body positions at equal time steps
-// (integrated offline), so the suns speed up through the crossing and linger at the loops as real orbits do.
-const ORBIT =
-  '0,0;-5,4.5;-10.2,8.6;-15.8,11.8;-21.6,13.8;-27.2,14.3;-32,13.5;-35.9,11.9;-38.8,9.7;-40.9,7.4;-42.2,4.9;-43,2.5;-43.2,0;-43,-2.5;-42.2,-4.9;-40.9,-7.4;-38.8,-9.7;-35.9,-11.9;-32,-13.5;-27.2,-14.3;-21.6,-13.8;-15.8,-11.8;-10.2,-8.6;-5,-4.5;0,0;5,4.5;10.2,8.6;15.8,11.8;21.6,13.8;27.2,14.3;32,13.5;35.9,11.9;38.8,9.7;40.9,7.4;42.2,4.9;43,2.5;43.2,0;43,-2.5;42.2,-4.9;40.9,-7.4;38.8,-9.7;35.9,-11.9;32,-13.5;27.2,-14.3;21.6,-13.8;15.8,-11.8;10.2,-8.6;5,-4.5;0,0';
-const TRACE = 'M' + ORBIT.split(';').join('L');
-const DUR = 12;
-const SUNS = [
-  { c: '#fff4c2', g: '#ffc857' },
-  { c: '#e8f1ff', g: '#8fb8ff' },
-  { c: '#ffe0cc', g: '#ff8a5c' },
+// The login page's backdrop: a full-grown tree under a sky lit by the local clock, with three suns behind it
+// dancing the Chenciner–Montgomery figure-eight — the one known stable orbit of three equal bodies, each a
+// third of a period behind the next. The tree is grown here from a seeded random walk instead of shipped as
+// drawing data, so the page only carries this code; its thousands of leaves are drawn once and shaded for
+// the hour, and only the suns move.
+
+// Body positions at equal time steps, integrated offline: the suns rush through the crossing and linger in the loops.
+const ORBIT = [
+  0, 0, -5, 4.5, -10.2, 8.6, -15.8, 11.8, -21.6, 13.8, -27.2, 14.3, -32, 13.5, -35.9, 11.9, -38.8, 9.7, -40.9, 7.4,
+  -42.2, 4.9, -43, 2.5, -43.2, 0,
+];
+const ORBIT_PTS = (() => {
+  const q: [number, number][] = [];
+  for (let i = 0; i < ORBIT.length; i += 2) q.push([ORBIT[i], ORBIT[i + 1]]);
+  // The other quarter-loops are mirror images of the one above.
+  const a = q.concat(q.slice(0, -1).reverse().map(([x, y]) => [x, -y] as [number, number]));
+  return a.concat(a.slice(1).map(([x, y]) => [-x, -y] as [number, number]));
+})();
+const DUR = 24;
+
+type RGB = [number, number, number];
+const rgb = (h: string): RGB => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as RGB;
+const hex = (c: RGB) => '#' + c.map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0')).join('');
+const mix = (a: RGB, b: RGB, t: number) => a.map((v, i) => v + (b[i] - v) * t) as RGB;
+
+// The day in key moments, blended in between: sky top / middle / horizon, sunlight, skylight (shadow fill),
+// star visibility, how much the three suns blaze (at night they shrink to the novel's 飞星).
+const DAY: [number, string, string, string, string, string, number, number][] = [
+  [0, '#02040e', '#070d26', '#121834', '#3a4a78', '#141c30', 1, 0.28],
+  [5, '#050a22', '#1c2150', '#563a62', '#9a7890', '#262842', 0.75, 0.4],
+  [6.5, '#22366c', '#bb6a7c', '#ffb274', '#ffad6a', '#4a4c6c', 0.05, 0.9],
+  [9, '#3874c4', '#84b8e8', '#d4eaf6', '#fff0d4', '#6a84a6', 0, 1],
+  [12, '#2a70d4', '#70b0ee', '#d8eeff', '#fffaf0', '#7890b4', 0, 1],
+  [16, '#3870bc', '#88b2dc', '#eed8b0', '#ffeac4', '#6c809a', 0, 1],
+  [18, '#28336c', '#bb5e78', '#ff9850', '#ff9048', '#48405e', 0.1, 0.9],
+  [19.5, '#0a1134', '#28285e', '#64385e', '#7a6898', '#20203c', 0.7, 0.4],
+  [24, '#02040e', '#070d26', '#121834', '#3a4a78', '#141c30', 1, 0.28],
 ];
 
-// The crown, drawn once and reused as the leaves' fill and as the clip for the suns' light on them.
-const CROWN = [
-  [60, 54, 24],
-  [41, 60, 16],
-  [79, 60, 16],
-  [47, 41, 15],
-  [73, 41, 15],
-  [60, 31, 15],
-  [35, 69, 10],
-  [85, 69, 10],
-  [60, 68, 18],
-];
-
-// Light by the local clock: key moments of the day, blended in between.
-// sky top/mid/bottom, leaf highlight, light the suns cast on the leaves (+ strength), star opacity, ground glow.
-type Look = [number, string, string, string, string, string, number, number, string];
-const DAY: Look[] = [
-  [0, '#03050f', '#0b1030', '#1a1836', '#2f7a50', '#c8d8ff', 0.5, 1, '#8fb8ff'],
-  [5, '#070b1f', '#1b2150', '#4a2f5c', '#3a8a5a', '#ffd0b0', 0.55, 0.8, '#ff9f7a'],
-  [6.5, '#1d2a5e', '#b0577a', '#ffb070', '#7fcf6a', '#ffc27a', 0.8, 0.15, '#ffb070'],
-  [9, '#3d7fd0', '#7ab4ea', '#cfe6f5', '#7fe08a', '#fff2c0', 0.6, 0, '#fff0b0'],
-  [12, '#2f7fe0', '#6fb6f5', '#d8f0ff', '#9af09a', '#ffffff', 0.55, 0, '#fffbe0'],
-  [16, '#3a78c8', '#86b4e0', '#f2dcb0', '#8ad87a', '#fff0b0', 0.6, 0, '#ffe2a0'],
-  [18, '#24306a', '#c0567a', '#ff9a50', '#d0b050', '#ffa860', 0.85, 0.2, '#ff8a40'],
-  [19.5, '#0c1236', '#2a2a62', '#6a3a62', '#4a8a5a', '#ffc0a0', 0.6, 0.7, '#c07090'],
-  [24, '#03050f', '#0b1030', '#1a1836', '#2f7a50', '#c8d8ff', 0.5, 1, '#8fb8ff'],
-];
-const mix = (a: string, b: string, t: number) =>
-  '#' +
-  [1, 3, 5]
-    .map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t))
-    .map((v) => v.toString(16).padStart(2, '0'))
-    .join('');
 function lookAt(h: number) {
   let i = 0;
   while (DAY[i + 1][0] <= h) i++;
   const a = DAY[i];
   const b = DAY[i + 1];
   const t = (h - a[0]) / (b[0] - a[0]);
-  const m = a.map((v, k) => (typeof v === 'number' ? v + ((b[k] as number) - v) * t : mix(v, b[k] as string, t))) as Look;
-  // Highlight follows the sun: low in the east at dawn, overhead at noon, west at dusk; at night it sits high.
-  const day = h >= 6 && h <= 18.5;
-  const sx = day ? 0.2 + ((h - 6) / 12.5) * 0.6 : 0.45;
-  const sy = day ? 0.15 + Math.abs(h - 12) / 6 * 0.25 : 0.25;
-  return { sky: m.slice(1, 4) as string[], leaf: m[4], lit: m[5], litA: m[6], stars: m[7], glow: m[8], sx, sy };
+  const c = (k: number) => mix(rgb(a[k] as string), rgb(b[k] as string), t);
+  const n = (k: number) => (a[k] as number) + ((b[k] as number) - (a[k] as number)) * t;
+  // Where the light comes from: the sun crosses from the east (left) at dawn to the west at dusk; at night
+  // a dim moon hangs high on the left.
+  const day = h > 5.5 && h < 19;
+  const p = (h - 5.5) / 13.5;
+  const lx = day ? -Math.cos(Math.PI * p) : -0.4;
+  const ly = day ? Math.max(0.12, Math.sin(Math.PI * p)) : 0.8;
+  return { top: c(1), mid: c(2), low: c(3), sun: c(4), amb: c(5), stars: n(6), blaze: n(7), lx, ly };
 }
+type Look = ReturnType<typeof lookAt>;
+
+const seeded = (s: number) => () => {
+  s = (s + 0x6d2b79f5) | 0;
+  let t = Math.imul(s ^ (s >>> 15), 1 | s);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const f = (v: number) => Math.round(v * 10) / 10;
+
+type Twig = { pts: number[]; w0: number; w1: number; a: number };
+type Leaf = { x: number; y: number; a: number; s: number; z: number; k: number };
+
+/** Grow the tree once per screen shape; it is the same tree every time. */
+function grow(W: number, H: number) {
+  const r = seeded(20261222);
+  const S = Math.min(W * 0.62, H * 0.42);
+  const bx = W / 2;
+  const by = H * 0.955;
+  const twigs: Twig[] = [];
+  const leaves: Leaf[] = [];
+  const cluster = (x: number, y: number, a: number, n: number) => {
+    const z = r() * 2 - 1;
+    for (let i = 0; i < n; i++) {
+      const d = Math.sqrt(r()) * S * 0.11;
+      const t = a + (r() - 0.5) * 2.6;
+      leaves.push({
+        x: x + Math.cos(t) * d,
+        y: y + Math.sin(t) * d + d * 0.25,
+        a: (a + (r() - 0.5) * 2.4 + 0.5) * 57.3,
+        s: S * (0.036 + r() * 0.026),
+        z: z + (r() - 0.5) * 0.3,
+        k: (r() * 5) | 0,
+      });
+    }
+  };
+  const branch = (x: number, y: number, a: number, len: number, w: number, depth: number) => {
+    // Bend the limb a little as it goes, and pull it back up when it starts to hang.
+    const pts = [x, y];
+    let px = x;
+    let py = y;
+    let pa = a;
+    for (let i = 0; i < 3; i++) {
+      pa += (r() - 0.5) * 0.35;
+      if (pa > -0.15 && pa < Math.PI / 2) pa -= 0.12;
+      if (pa > Math.PI / 2 && pa < Math.PI + 0.15) pa += 0.12;
+      px += (Math.cos(pa) * len) / 3;
+      py += (Math.sin(pa) * len) / 3;
+      pts.push(px, py);
+    }
+    const w1 = w * (depth ? 0.72 : 0.62);
+    twigs.push({ pts, w0: w, w1, a: pa });
+    if (depth >= 6) cluster(px, py, pa, 2 + ((r() * 3) | 0));
+    if (depth >= 9 || w1 < S * 0.003) {
+      cluster(px, py, pa, 7 + ((r() * 5) | 0));
+      return;
+    }
+    const n = depth === 0 ? 3 : r() < 0.35 ? 3 : 2;
+    const spread = depth === 0 ? 0.62 : 0.42 + r() * 0.25;
+    for (let i = 0; i < n; i++) {
+      const lead = n === 3 ? i === 1 : i === (r() < 0.5 ? 0 : 1);
+      let ca = pa + spread * (i - (n - 1) / 2) * (1 + (r() - 0.5) * 0.5);
+      ca += (-Math.PI / 2 - ca) * (depth < 2 ? 0.05 : 0.12);
+      branch(px, py, ca, len * (lead ? 0.78 : 0.6 + r() * 0.12), w1 * (lead ? 0.9 : 0.6 + r() * 0.12), depth + 1);
+    }
+    // Small side shoots along the bigger limbs fill the crown out.
+    if (depth >= 2 && depth <= 5 && r() < 0.7) {
+      const i = 1 + ((r() * 2) | 0);
+      branch(pts[i * 2], pts[i * 2 + 1], pa + (r() < 0.5 ? -1 : 1) * (0.7 + r() * 0.4), len * 0.5, w1 * 0.4, depth + 2);
+    }
+  };
+  branch(bx, by, -Math.PI / 2, S * 0.55, S * 0.16, 0);
+  // Fit the grown tree to the screen: crown top below the top edge, not much wider than the view.
+  let top = by;
+  let wide = 0;
+  for (const l of leaves) {
+    top = Math.min(top, l.y);
+    wide = Math.max(wide, Math.abs(l.x - bx));
+  }
+  const z = Math.min(1.25, (by - H * 0.05) / (by - top), Math.max(W * 0.62, H * 0.42) / wide);
+  // Lean the whole tree so its crown sits mid-screen.
+  let mx = 0;
+  for (const l of leaves) mx += l.x;
+  const dx = (bx - mx / leaves.length) * z * 0.8;
+  const sx = (x: number) => bx + dx + (x - bx) * z;
+  const sy = (y: number) => by + (y - by) * z;
+  for (const t of twigs) {
+    for (let i = 0; i < t.pts.length; i += 2) {
+      t.pts[i] = sx(t.pts[i]);
+      t.pts[i + 1] = sy(t.pts[i + 1]);
+    }
+    t.w0 *= z;
+    t.w1 *= z;
+  }
+  for (const l of leaves) {
+    l.x = sx(l.x);
+    l.y = sy(l.y);
+    l.s *= Math.sqrt(z);
+  }
+  // Crown centre and size from where the leaves ended up, for shading and for placing the suns.
+  let cx = 0;
+  let cy = 0;
+  for (const l of leaves) {
+    cx += l.x;
+    cy += l.y;
+  }
+  cx /= leaves.length;
+  cy /= leaves.length;
+  const ds = leaves.map((l) => Math.hypot(l.x - cx, l.y - cy)).sort((a, b) => a - b);
+  const R = ds[(ds.length * 0.92) | 0];
+  leaves.sort((a, b) => a.z - b.z);
+  return { twigs, leaves, cx, cy, R, S, by };
+}
+type Tree = ReturnType<typeof grow>;
+
+const LEAF = ['#4a7a2c', '#3e6e2a', '#5a8a30', '#36622a', '#6a9036'].map(rgb);
+const BARK = rgb('#6a5442');
+
+/** Shade every leaf and limb for the hour as one SVG string: a few thousand nodes, drawn once. */
+function paint(t: Tree, L: Look) {
+  const ln = Math.hypot(L.lx, L.ly, 0.7);
+  const lv = [L.lx / ln, -L.ly / ln, 0.7 / ln];
+  const lit = (alb: RGB, amb: number, sun: number) => alb.map((v, i) => v * (L.amb[i] * 2.2 * amb + L.sun[i] * 1.5 * sun)) as RGB;
+  const leaf = (l: Leaf) => {
+    let nx = (l.x - t.cx) / t.R;
+    let ny = (l.y - t.cy) / t.R;
+    const nz = l.z * Math.sqrt(Math.max(0.05, 1 - nx * nx - ny * ny));
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    nx /= nl;
+    ny /= nl;
+    const d = (nx * lv[0] + ny * lv[1] + (nz / nl) * lv[2]) * 0.8 + 0.2;
+    // Inside the crown is shaded by the leaves around it; leaves turned from the sun still glow a little through.
+    const ao = Math.min(1, 0.35 + (0.5 * Math.hypot(l.x - t.cx, l.y - t.cy)) / t.R + 0.25 * l.z);
+    const c = lit(LEAF[l.k], ao, d > 0 ? d * ao : -d * 0.12);
+    return `<use href="#lf" fill="${hex(c)}" transform="translate(${f(l.x)} ${f(l.y)})rotate(${f(l.a)})scale(${f(l.s)})"/>`;
+  };
+  const back: string[] = [];
+  const front: string[] = [];
+  for (const l of t.leaves) (l.z < 0 ? back : front).push(leaf(l));
+  const bark = hex(lit(BARK, 0.7, 0.15));
+  const hi = hex(lit(BARK, 0.6, 0.75));
+  const limbs = t.twigs.map(({ pts, w0, w1, a }) => {
+    // A tapered limb outline, then a strip of light along the side facing the sun.
+    const nx = -Math.sin(a);
+    const ny = Math.cos(a);
+    const L1: string[] = [];
+    const R1: string[] = [];
+    const H1: string[] = [];
+    const side = Math.sign(nx * L.lx - ny * L.ly) || 1;
+    for (let i = 0; i < 4; i++) {
+      const w = (w0 + (w1 - w0) * (i / 3)) / 2;
+      const x = pts[i * 2];
+      const y = pts[i * 2 + 1];
+      L1.push(`${f(x + nx * w)} ${f(y + ny * w)}`);
+      R1.unshift(`${f(x - nx * w)} ${f(y - ny * w)}`);
+      H1.push(`${f(x + side * nx * w * 0.45)} ${f(y + side * ny * w * 0.45)}`);
+    }
+    const hw = f(Math.max(0.4, (w0 + w1) * 0.16));
+    return `<path d="M${L1.join('L')}L${R1.join('L')}Z"/><path d="M${H1.join('L')}" stroke="${hi}" stroke-width="${hw}" fill="none" opacity=".55"/>`;
+  });
+  // Flared roots where the trunk meets the ground.
+  const w = t.twigs[0].w0;
+  const bx = t.twigs[0].pts[0];
+  const roots = `<path d="M${f(bx - w * 1.6)} ${f(t.by + 4)}Q${f(bx - w * 0.6)} ${f(t.by - w * 0.2)} ${f(bx - w * 0.5)} ${f(t.by - w * 1.4)}L${f(bx + w * 0.5)} ${f(t.by - w * 1.4)}Q${f(bx + w * 0.6)} ${f(t.by - w * 0.2)} ${f(bx + w * 1.7)} ${f(t.by + 4)}Z"/>`;
+  return `<defs><path id="lf" d="M0 0C.3-.36.72-.4 1 0C.72.4.3.36 0 0Z"/></defs><g>${back.join('')}</g><g fill="${bark}">${roots}${limbs.join('')}</g><g>${front.join('')}</g>`;
+}
+
+const lit2 = (alb: RGB, L: Look, sun: number) => alb.map((v, i) => v * (L.amb[i] * 1.6 + L.sun[i] * 1.2 * sun)) as RGB;
+
+/** Far hills in the haze, stars, and the grass in front: static, redrawn with the hour. */
+function land(W: number, H: number, L: Look) {
+  const r = seeded(7);
+  const ridge = (y0: number, amp: number, k: number) => {
+    let d = `M0 ${H}`;
+    for (let x = 0; x <= W + 20; x += 20) d += `L${x} ${f(y0 + Math.sin(x / (170 * k)) * amp + Math.sin(x / (61 * k) + 1) * amp * 0.35)}`;
+    return d + `L${W + 20} ${H}Z`;
+  };
+  const far = hex(mix(L.low, mix(L.amb, [0.1, 0.16, 0.2], 0.5), 0.55));
+  const near = hex(lit2(rgb('#2a4a2a'), L, 0.55));
+  const stars: string[] = ['', '', ''];
+  for (let i = 0; i < 150; i++) stars[i % 3] += `<circle cx="${f(r() * W)}" cy="${f(r() * H * 0.72)}" r="${f(0.5 + r() * r() * 1.4)}"/>`;
+  let grass = `M0 ${H}`;
+  for (let x = -4; x <= W + 8; x += 3 + r() * 4) grass += `L${f(x)} ${f(H * 0.965 + r() * 6)}L${f(x + 2 + r() * 4)} ${f(H * 0.93 - r() * r() * 26)}`;
+  return {
+    back: `<g fill="#fff" opacity="${f(L.stars)}">${stars.map((s, i) => `<g class="tw-twinkle tw-t${i}">${s}</g>`).join('')}</g><path d="${ridge(H * 0.8, 18, 1.3)}" fill="${far}"/><path d="${ridge(H * 0.88, 12, 0.8)}" fill="${near}"/>`,
+    front: `<path d="${grass}L${W + 10} ${H}Z" fill="${hex(lit2(rgb('#2c4a22'), L, 0.4))}"/>`,
+  };
+}
+
+const SUNS: [string, string][] = [
+  ['#fff6d6', '#ffc457'],
+  ['#eef4ff', '#8db6ff'],
+  ['#ffe6d4', '#ff8a5c'],
+];
+
 const hourNow = () => {
   const d = new Date();
   return d.getHours() + d.getMinutes() / 60;
 };
+const screen = () => ({ W: Math.round((1000 * innerWidth) / Math.max(1, innerHeight)), H: 1000 });
 
-const move = (i: number) => (
-  <animateMotion dur={`${DUR}s`} begin={`${(-DUR * i) / 3}s`} repeatCount="indefinite" values={ORBIT} />
-);
-
-export function LoginArt() {
-  const ref = useRef<SVGSVGElement>(null);
+export function LoginScene() {
+  const sky = useRef<SVGSVGElement>(null);
   const [hour, setHour] = useState(hourNow);
+  const [size, setSize] = useState(screen);
   useEffect(() => {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) ref.current?.pauseAnimations();
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) sky.current?.pauseAnimations();
     const t = setInterval(() => setHour(hourNow()), 60_000);
-    return () => clearInterval(t);
+    let pend = 0;
+    const re = () => {
+      clearTimeout(pend);
+      pend = window.setTimeout(() => setSize(screen()), 200);
+    };
+    addEventListener('resize', re);
+    return () => {
+      clearInterval(t);
+      clearTimeout(pend);
+      removeEventListener('resize', re);
+    };
   }, []);
-  const L = lookAt(hour);
+  const { W, H } = size;
+  const step = Math.round(hour * 4) / 4;
+  const L = useMemo(() => lookAt(step), [step]);
+  const tree = useMemo(() => grow(W, H), [W, H]);
+  const art = useMemo(() => paint(tree, L), [tree, L]);
+  const ground = useMemo(() => land(W, H, L), [W, H, L]);
+  // The suns weave in and out along the top of the crown.
+  const half = Math.min(tree.R * 1.3, W * 0.46);
+  const s = half / 43.2;
+  const ox = tree.cx;
+  const oy = Math.max(tree.cy - tree.R * 0.8, 15 * s + 40);
+  const values = ORBIT_PTS.map(([x, y]) => `${f(x * s)},${f(-y * s)}`).join(';');
+  const k = L.blaze;
+  const box = `0 0 ${W} ${H}`;
   return (
-    <svg ref={ref} class="login-logo" viewBox="0 0 120 120" role="img" aria-label="tmux-web">
-      <defs>
-        <clipPath id="tw-tile">
-          <rect width="120" height="120" rx="27" />
-        </clipPath>
-        <linearGradient id="tw-sky" x2="0" y2="1">
-          <stop offset="0" stop-color={L.sky[0]} />
-          <stop offset=".6" stop-color={L.sky[1]} />
-          <stop offset="1" stop-color={L.sky[2]} />
-        </linearGradient>
-        <radialGradient id="tw-leaf" cx={L.sx} cy={L.sy} r=".8">
-          <stop offset="0" stop-color={L.leaf} />
-          <stop offset=".55" stop-color="#1f6b42" />
-          <stop offset="1" stop-color="#0b2a1c" />
-        </radialGradient>
-        <linearGradient id="tw-bark" x2="1">
-          <stop offset="0" stop-color="#2a1a12" />
-          <stop offset=".5" stop-color="#6b4630" />
-          <stop offset="1" stop-color="#2a1a12" />
-        </linearGradient>
-        <radialGradient id="tw-lit">
-          <stop offset="0" stop-color={L.lit} stop-opacity={L.litA} />
-          <stop offset="1" stop-color={L.lit} stop-opacity="0" />
-        </radialGradient>
-        {SUNS.map((s, i) => (
-          <radialGradient id={`tw-sun${i}`} key={i}>
-            <stop offset="0" stop-color="#fff" />
-            <stop offset=".18" stop-color={s.c} />
-            <stop offset=".45" stop-color={s.g} stop-opacity=".45" />
-            <stop offset="1" stop-color={s.g} stop-opacity="0" />
-          </radialGradient>
-        ))}
-        <g id="tw-crown">
-          {CROWN.map(([x, y, r]) => (
-            <circle cx={x} cy={y} r={r} />
+    <div class="login-scene" aria-hidden="true">
+      <svg ref={sky} viewBox={box} preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="tw-sky" x2="0" y2="1">
+            <stop offset="0" stop-color={hex(L.top)} />
+            <stop offset=".62" stop-color={hex(L.mid)} />
+            <stop offset=".9" stop-color={hex(L.low)} />
+          </linearGradient>
+          {SUNS.map(([c, g], i) => (
+            <radialGradient id={`tw-sun${i}`} key={i}>
+              <stop offset="0" stop-color="#fff" />
+              <stop offset=".05" stop-color={c} />
+              <stop offset=".18" stop-color={g} stop-opacity=".5" />
+              <stop offset=".5" stop-color={g} stop-opacity=".12" />
+              <stop offset="1" stop-color={g} stop-opacity="0" />
+            </radialGradient>
+          ))}
+          {SUNS.map(([, g], i) => (
+            <radialGradient id={`tw-glow${i}`} key={i}>
+              <stop offset="0" stop-color={g} stop-opacity=".7" />
+              <stop offset=".4" stop-color={g} stop-opacity=".25" />
+              <stop offset="1" stop-color={g} stop-opacity="0" />
+            </radialGradient>
+          ))}
+        </defs>
+        <rect width={W} height={H} fill="url(#tw-sky)" />
+        <g transform={`translate(${f(ox)} ${f(oy)}) rotate(-10)`}>
+          {SUNS.map((_, i) => (
+            <g key={i}>
+              <animateMotion dur={`${DUR}s`} begin={`${(-DUR * i) / 3}s`} repeatCount="indefinite" values={values} />
+              <circle r={f(170 * k)} fill={`url(#tw-sun${i})`} opacity={f(0.35 + 0.65 * k)} />
+              <circle r={f(9 * k + 1.5)} fill="#fff" />
+            </g>
           ))}
         </g>
-        <clipPath id="tw-crown-clip">
-          <use href="#tw-crown" />
-        </clipPath>
-      </defs>
-      <g clip-path="url(#tw-tile)">
-        <rect width="120" height="120" fill="url(#tw-sky)" />
-        <g fill="#fff" opacity={L.stars}>
-          {[
-            [14, 16, 0.8, 3],
-            [100, 12, 0.7, 4.2],
-            [24, 38, 0.5, 5],
-            [106, 34, 0.6, 3.6],
-            [88, 22, 0.45, 4.6],
-            [10, 52, 0.5, 3.2],
-          ].map(([x, y, r, d]) => (
-            <circle cx={x} cy={y} r={r}>
-              <animate attributeName="opacity" values="1;.2;1" dur={`${d}s`} repeatCount="indefinite" />
+        <g dangerouslySetInnerHTML={{ __html: ground.back }} />
+      </svg>
+      <svg class="login-tree" viewBox={box} preserveAspectRatio="none" dangerouslySetInnerHTML={{ __html: art }} />
+      {/* The suns' light spilling over the leaves in front of them. */}
+      <svg class="login-glow" viewBox={box} preserveAspectRatio="none">
+        <g transform={`translate(${f(ox)} ${f(oy)}) rotate(-10)`} opacity={f(0.45 * k)}>
+          {SUNS.map((_, i) => (
+            <circle key={i} r="230" fill={`url(#tw-glow${i})`}>
+              <animateMotion dur={`${DUR}s`} begin={`${(-DUR * i) / 3}s`} repeatCount="indefinite" values={values} />
             </circle>
           ))}
         </g>
-        <path d="M0 104Q60 92 120 104V120H0Z" fill="#081a12" />
-        <ellipse cx="60" cy="102" rx="34" ry="4" fill={L.glow} opacity=".1" />
-        <path d="M54 104C57 92 57 80 57 64H63C63 80 63 92 66 104Z" fill="url(#tw-bark)" />
-        <path d="M58 82 46 70M62 78 75 66M60 70V56" stroke="#4a3022" stroke-width="2.4" stroke-linecap="round" />
-        <g>
-          <animateTransform attributeName="transform" type="rotate" values="-1.2 60 100;1.2 60 100;-1.2 60 100" dur="7s" repeatCount="indefinite" />
-          <use href="#tw-crown" fill="url(#tw-leaf)" />
-          <g fill="#0b2a1c" opacity=".45">
-            <circle cx="50" cy="74" r="9" />
-            <circle cx="72" cy="76" r="8" />
-            <circle cx="38" cy="58" r="6" />
-            <circle cx="84" cy="56" r="6" />
-          </g>
-          <g fill="#7ad99a" opacity=".35">
-            <circle cx="54" cy="28" r="6" />
-            <circle cx="44" cy="38" r="5" />
-            <circle cx="66" cy="40" r="7" />
-            <circle cx="36" cy="58" r="4" />
-          </g>
-          <g clip-path="url(#tw-crown-clip)">
-            <g transform="translate(60 50) rotate(-14)">
-              {SUNS.map((_, i) => (
-                <circle r="22" fill="url(#tw-lit)">{move(i)}</circle>
-              ))}
-            </g>
-          </g>
-        </g>
-        <g transform="translate(60 50) rotate(-14)">
-          <path d={TRACE} fill="none" stroke="#cfe0ff" stroke-opacity=".18" stroke-width=".6" stroke-dasharray="1.5 2" />
-          {SUNS.map((_, i) => (
-            <g>
-              {move(i)}
-              <circle r="11" fill={`url(#tw-sun${i})`} />
-              <circle r="2.2" fill="#fff" />
-            </g>
-          ))}
-        </g>
-      </g>
-    </svg>
+      </svg>
+      <svg viewBox={box} preserveAspectRatio="none" dangerouslySetInnerHTML={{ __html: ground.front }} />
+    </div>
   );
 }

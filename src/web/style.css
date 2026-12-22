@@ -147,27 +147,82 @@ select:focus {
 
 /* login */
 .login {
+  position: relative;
   min-height: 100%;
   display: grid;
   place-items: center;
   padding: 24px 16px;
-  background: var(--bg);
+  background: #070d26;
+}
+/* the tree and the three suns behind the login card, see login-art.tsx */
+.login-scene {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+.login-scene svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.login-tree {
+  transform-origin: 50% 96%;
+  animation: tw-sway 9s ease-in-out infinite alternate;
+  will-change: transform;
+}
+@keyframes tw-sway {
+  from {
+    transform: rotate(-0.35deg);
+  }
+  to {
+    transform: rotate(0.35deg);
+  }
+}
+.login-glow {
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+.tw-twinkle {
+  animation: tw-twinkle 3.2s ease-in-out infinite alternate;
+}
+.tw-t1 {
+  animation-duration: 4.4s;
+}
+.tw-t2 {
+  animation-duration: 5.6s;
+  animation-delay: -2s;
+}
+@keyframes tw-twinkle {
+  to {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-tree,
+  .tw-twinkle {
+    animation: none;
+  }
 }
 .login-box {
+  position: relative;
   width: min(360px, 100%);
   display: grid;
   justify-items: center;
   text-align: center;
   padding: 32px 28px;
-  border: 1px solid var(--line);
+  border: 1px solid rgb(255 255 255 / 0.18);
   border-radius: 18px;
-  background: var(--panel);
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
 }
 .login-logo {
-  width: 96px;
-  height: 96px;
-  border-radius: 22%;
-  box-shadow: 0 8px 28px rgb(255 200 87 / 0.22), 0 4px 14px rgb(24 32 74 / 0.35);
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  box-shadow: 0 6px 20px rgb(47 111 222 / 0.3);
 }
 .login h1 {
   margin: 16px 0 4px;
@@ -254,13 +309,12 @@ select:focus {
     padding-top: calc(12vh + env(safe-area-inset-top));
   }
   .login-box {
-    border: 0;
-    background: transparent;
-    padding: 0 8px;
+    padding: 28px 20px;
   }
   .login-logo {
-    width: 112px;
-    height: 112px;
+    width: 76px;
+    height: 76px;
+    border-radius: 20px;
   }
   .login h1 {
     font-size: 28px;
