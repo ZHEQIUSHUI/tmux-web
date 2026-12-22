@@ -9,6 +9,7 @@ struct HomeView: View {
   @State private var editing: Profile?
   @State private var deleting: Profile?
   @State private var sharing: ShareRequest?
+  @AppStorage(Look.key) private var look = Look.auto
   @Environment(\.scenePhase) private var phase
 
   /// The tree gets what the servers leave free, within limits; none on a screen too low for both.
@@ -54,10 +55,6 @@ struct HomeView: View {
       if let height = sceneHeight(area.size) {
         SceneView(playing: !conn.showingPage && phase != .background)
           .frame(height: height)
-          .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-          .padding(.horizontal, 16)
-          .padding(.top, 8)
-          .padding(.bottom, 12)
           .accessibilityHidden(true)
       }
       }
@@ -67,6 +64,14 @@ struct HomeView: View {
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
           Button { sharing = ShareRequest() } label: { Image(systemName: "qrcode.viewfinder") }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+          Menu {
+            Picker("外观", selection: $look) {
+              ForEach(Look.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+          } label: { Image(systemName: "circle.lefthalf.filled") }
+            .accessibilityLabel("外观")
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button { editing = Profile(localPort: store.nextLocalPort()) } label: { Image(systemName: "plus") }

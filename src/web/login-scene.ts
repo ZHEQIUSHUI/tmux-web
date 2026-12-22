@@ -316,10 +316,11 @@ function growTree(leafCount: number) {
 const COMMON = `#version 300 es
 precision highp float;
 uniform vec4 uV;            // world -> clip: scale, offset
-uniform float uT, uMask, uMelt, uBot, uTopY, uPx, uStars;
+uniform float uT, uMask, uBot, uTopY, uPx, uStars;
 uniform vec3 uSun[3], uCol[3];
 uniform float uSize[3];
 uniform vec3 uSkyT, uSkyM, uSkyL, uAmb, uBg;
+uniform vec2 uRes;          // the picture's size in pixels where it fades out all round, else 0
 uniform float uLeaf, uBloom, uFresh, uTurn, uLitter, uSnow, uDry, uFlow, uFall, uCloud, uFlies;
 const vec3 WHITE=vec3(.8,.82,.86);
 float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
@@ -333,15 +334,31 @@ vec3 sway(vec3 p){ float g=gust(p.x), h=max(p.y,0.), r=length(p.xz);
   p.y+=r*.012*sin(uT*1.7+p.x*6.+p.z*4.)*g; return p; }
 float meadow(float x){ return .012+.02*sin(x*1.3+.4)-.012*x*x*.3+.006*sin(x*4.1); }
 vec3 skyAt(float y){ float e=clamp(y/uTopY,0.,1.); return mix(mix(uSkyL,uSkyM,smoothstep(0.,.45,e)),uSkyT,smoothstep(.3,1.05,e)); }
-// The near ground melts into the page below it.
+vec3 sunAt(int i, vec3 p, out vec3 L){ vec3 s=uSun[i]; s.y=max(s.y,.12); L=s-p; float d=length(L); L/=d; return uCol[i]/(.55+.55*d*d); }
+float openTo(vec3 L, vec3 a, vec3 b){ vec3 w=L*L; return dot(w,vec3(L.x>0.?a.x:a.y, L.y>0.?a.z:b.x, L.z>0.?b.y:b.z)); }
+`;
+/** what only the fragment shaders share: the way out of the picture */
+const PAINT = `
+// How far a point has gone over into the page around the picture: the near ground melts into the page below it;
+// a picture on its own (uRes) dissolves on every side, unevenly, like mist.
+float gone(float y){
+  if(uRes.x<.5) return smoothstep(uBot*.12,uBot*.92,y);
+  vec2 e=gl_FragCoord.xy/uRes*2.-1.; float asp=uRes.x/uRes.y;
+  float m=fbm(e*vec2(asp,1.)*1.7+vec2(uT*.02,3.))-.5;
+  vec2 q=pow(abs(e),vec2(2.4)); float d=pow(q.x+q.y,1./2.4)+m*.26;
+  float a=smoothstep(.5,.96,d); return max(a,smoothstep(.9,1.,max(abs(e.x),abs(e.y)))); }
+// Straight from a night sky to a white page leads through grey; go by way of the colour's own bright hue.
+vec3 leave(vec3 c, float a){
+  if(uRes.x<.5) return mix(c,uBg,a);
+  const vec3 L=vec3(.3,.55,.15); float top=max(c.r,max(c.g,c.b))+.02;
+  vec3 via=mix(mix(c,vec3(1),.12)/top*.92,uBg,.55); via=mix(mix(c,uBg,.5),via,smoothstep(.1,.6,dot(uBg-c,L)));
+  return mix(mix(c,via,a),mix(via,uBg,a),a); }
 vec4 done(vec3 c, float y){
   if(uMask>.5) return vec4(0,0,0,1);
   c=c/(1.+max(max(c.r,max(c.g,c.b))-.75,0.)*.8);
   c=pow(max(c,0.),vec3(1./2.2));
-  return vec4(mix(c,uBg,uMelt*smoothstep(uBot*.12,uBot*.92,y)),1);
+  return vec4(leave(c,gone(y)),1);
 }
-vec3 sunAt(int i, vec3 p, out vec3 L){ vec3 s=uSun[i]; s.y=max(s.y,.12); L=s-p; float d=length(L); L/=d; return uCol[i]/(.55+.55*d*d); }
-float openTo(vec3 L, vec3 a, vec3 b){ vec3 w=L*L; return dot(w,vec3(L.x>0.?a.x:a.y, L.y>0.?a.z:b.x, L.z>0.?b.y:b.z)); }
 `;
 const FULL = `in vec2 a0; out vec2 v; void main(){ v=(a0-uV.zw)/uV.xy; gl_Position=vec4(a0,0,1); }`;
 
@@ -378,7 +395,7 @@ const LAND = `in vec2 v; out vec4 o; void main(){
   if(a<.01) discard; o=done(c,v.y); o.a=a; }`;
 
 const TRAIL_V = `in vec4 a0; in vec3 a1; out vec4 v; void main(){ v=vec4(a1*a0.w,a0.z); gl_Position=vec4(a0.xy*uV.xy+uV.zw,0,1); }`;
-const TRAIL = `in vec4 v; out vec4 o; void main(){ float e=1.-v.a*v.a; o=vec4(pow(v.rgb*e,vec3(1./1.6)),1); }`;
+const TRAIL = `in vec4 v; out vec4 o; void main(){ float e=1.-v.a*v.a; o=vec4(pow(v.rgb*e,vec3(1./1.6))*(uRes.x>.5?1.-gone(0.):1.),1); }`;
 
 const LIMB_V = `in vec3 a0; in vec4 a1; in float a2; in vec3 a3; in vec3 a4;
 out vec3 p,A,B; out vec4 q; void main(){
@@ -463,8 +480,9 @@ const MOTE_V = `in vec4 a0; uniform float uFly; out float a; out float d; void m
     a=uSnow*(.45+.5*d)*(1.-smoothstep(uBot*.15,uBot*.75,p.y)); gl_PointSize=max((.004+.011*d*d)/uPx,1.6); }
   gl_Position=vec4(p*uV.xy+uV.zw,0,1); }`;
 const MOTE = `in float a,d; uniform float uFly; out vec4 o; void main(){ float r=length(gl_PointCoord-.5)*2.;
-  if(uFly>.5){ o=vec4(vec3(.75,1.,.25)*(exp(-r*r*9.)*.45+smoothstep(.2,.05,r))*a*smoothstep(1.,.7,r),0); return; }
-  vec3 c=min(pow(uAmb+.2*(uCol[0]+uCol[1]+uCol[2]),vec3(1./2.2)),1.); o=vec4(c,1)*a*smoothstep(1.,.25,r); }`;
+  float in_=uRes.x>.5?1.-gone(0.):1.;
+  if(uFly>.5){ o=in_*vec4(vec3(.75,1.,.25)*(exp(-r*r*9.)*.45+smoothstep(.2,.05,r))*a*smoothstep(1.,.7,r),0); return; }
+  vec3 c=min(pow(uAmb+.2*(uCol[0]+uCol[1]+uCol[2]),vec3(1./2.2)),1.); o=in_*vec4(c,1)*a*smoothstep(1.,.25,r); }`;
 
 const POST_V = `in vec2 a0; out vec2 v; void main(){ v=a0; gl_Position=vec4(a0,0,1); }`;
 // Shafts of light: smear the suns' glare, as cut out by the crown, away from each sun.
@@ -476,7 +494,7 @@ const RAYS = `in vec2 v; uniform sampler2D uTex; out vec4 o; void main(){ vec3 c
   o=vec4(c,1); }`;
 const GLOW = `in vec2 v; uniform sampler2D uTex; uniform float uGain; out vec4 o; void main(){ vec2 u=v*.5+.5; vec2 e=.7/vec2(textureSize(uTex,0));
   vec3 c=(texture(uTex,u+e).rgb+texture(uTex,u-e).rgb+texture(uTex,u+vec2(e.x,-e.y)).rgb+texture(uTex,u+vec2(-e.x,e.y)).rgb)*.25;
-  float y=(v.y-uV.w)/uV.y; o=vec4(c*uGain*(1.-smoothstep(uBot*.05,uBot*.6,y)),1); }`;
+  float y=(v.y-uV.w)/uV.y; o=vec4(c*uGain*(uRes.x>.5?1.-gone(y):1.-smoothstep(uBot*.05,uBot*.6,y)),1); }`;
 
 // ---------------- running it ----------------
 
@@ -496,9 +514,10 @@ export interface Scene {
   stop(): void;
 }
 
-/** Draw into `canvas` until stopped; the meadow melts into the background of `page` below it, if there is one.
+/** Draw into `canvas` until stopped. The meadow melts into the background of `page` below it; `alone`: the
+ *  picture melts into it on every side.
  *  Returns null where WebGL 2 is missing. */
-export function startScene(canvas: HTMLCanvasElement, page: HTMLElement | null, moment: Moment): Scene | null {
+export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment: Moment, alone = false): Scene | null {
   const ctx = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'low-power' });
   if (!ctx) return null;
   const gl = ctx;
@@ -517,7 +536,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement | null, 
 
   const shader = (type: number, src: string) => {
     const s = gl.createShader(type)!;
-    gl.shaderSource(s, COMMON + src);
+    gl.shaderSource(s, COMMON + (type === gl.FRAGMENT_SHADER ? PAINT : '') + src);
     gl.compileShader(s);
     return s;
   };
@@ -598,7 +617,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement | null, 
     const dpr = Math.min(devicePixelRatio || 1, 2, QUALITY[level][0]);
     w = canvas.width = Math.max(2, Math.round(canvas.clientWidth * dpr));
     h = canvas.height = Math.max(2, Math.round(canvas.clientHeight * dpr));
-    S = Math.min(h * 0.6, w * 0.7);
+    S = alone ? Math.min(h * 0.54, w * 0.6) : Math.min(h * 0.6, w * 0.7);
     V[0] = (2 * S) / w;
     V[1] = (2 * S) / h;
     V[3] = -1 + 0.3;
@@ -661,7 +680,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement | null, 
   };
 
   const place = () => {
-    const topY = (1 - V[3]) / V[1];
+    const topY = ((1 - V[3]) / V[1]) * (alone ? 0.93 : 1);
     // Low in the sky they roam beside the tree. High up they keep to the open air over the crown: a tighter
     // system, seen more nearly edge-on, so it stays clear of the leaves.
     const high = Math.min(1, Math.max(0, (day.y - 0.3) / 0.4));
@@ -709,7 +728,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement | null, 
       gl.uniform4fv(p.u('uV'), V);
       gl.uniform1f(p.u('uT'), T0 + time);
       gl.uniform1f(p.u('uMask'), mask);
-      gl.uniform1f(p.u('uMelt'), page ? 1 : 0);
+      gl.uniform2f(p.u('uRes'), alone ? w : 0, h);
       gl.uniform1f(p.u('uBot'), (-1 - V[3]) / V[1]);
       gl.uniform1f(p.u('uTopY'), (1 - V[3]) / V[1]);
       gl.uniform1f(p.u('uPx'), 1 / S);
@@ -831,7 +850,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement | null, 
       sinceDay = 0;
       goal = sceneAt(moment);
       if (!drift) ({ season, day } = goal);
-      if (page) bg = (getComputedStyle(page).backgroundColor.match(/[\d.]+/g) ?? [255, 255, 255]).slice(0, 3).map((v) => +v / 255);
+      bg = (getComputedStyle(page).backgroundColor.match(/[\d.]+/g) ?? [255, 255, 255]).slice(0, 3).map((v) => +v / 255);
     }
     if (drift) {
       drift = still ? 0 : Math.max(0, drift - dt);

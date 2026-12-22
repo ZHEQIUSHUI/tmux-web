@@ -6,6 +6,7 @@ struct TmuxWebApp: App {
   @StateObject private var store: Store
   @StateObject private var conn: Connection
   @Environment(\.scenePhase) private var phase
+  @AppStorage(Look.key) private var look = Look.auto
 
   init() {
     let store = Store()
@@ -15,9 +16,13 @@ struct TmuxWebApp: App {
 
   var body: some Scene {
     WindowGroup {
-      RootView()
-        .environmentObject(store)
-        .environmentObject(conn)
+      // (every minute: dusk may have come meanwhile)
+      TimelineView(.everyMinute) { now in
+        RootView()
+          .environmentObject(store)
+          .environmentObject(conn)
+          .preferredColorScheme(look.scheme(at: now.date))
+      }
     }
     .onChange(of: phase) { _, now in
       conn.setActive(now == .active)
