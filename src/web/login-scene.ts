@@ -346,12 +346,12 @@ float gone(float y){
   vec2 e=gl_FragCoord.xy/uRes*2.-1.; float asp=uRes.x/uRes.y;
   float m=fbm(e*vec2(asp,1.)*1.7+vec2(uT*.02,3.))-.5;
   vec2 q=pow(abs(e),vec2(2.4)); float d=pow(q.x+q.y,1./2.4)+m*.26;
-  float a=smoothstep(.5,.96,d); return max(a,smoothstep(.9,1.,max(abs(e.x),abs(e.y)))); }
+  float a=clamp((d-.2)/.8,0.,1.); a=a*a*a*(a*(a*6.-15.)+10.); return max(a,smoothstep(.9,1.,max(abs(e.x),abs(e.y)))); }
 // Straight from a night sky to a white page leads through grey; go by way of the colour's own bright hue.
 vec3 leave(vec3 c, float a){
   if(uRes.x<.5) return mix(c,uBg,a);
   const vec3 L=vec3(.3,.55,.15); float top=max(c.r,max(c.g,c.b))+.02;
-  vec3 via=mix(mix(c,vec3(1),.12)/top*.92,uBg,.55); via=mix(mix(c,uBg,.5),via,smoothstep(.1,.6,dot(uBg-c,L)));
+  vec3 via=mix(mix(c,vec3(1),.06)*min(.92/top,3.),uBg,.55); via=mix(mix(c,uBg,.5),via,smoothstep(.1,.6,dot(uBg-c,L)));
   return mix(mix(c,via,a),mix(via,uBg,a),a); }
 vec4 done(vec3 c, float y){
   if(uMask>.5) return vec4(0,0,0,1);

@@ -2,18 +2,29 @@
 <html lang="zh">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
 <style>
 /* iOS's own list background; the other apps pass theirs */
 html { background: #f2f2f7; color-scheme: light dark; }
-body { margin: 0; overflow: hidden; }
 @media (prefers-color-scheme: dark) { html { background: #000; } }
-canvas { display: block; width: 100vw; height: 100vh; opacity: 0; transition: opacity 0.9s ease; }
-canvas.on { opacity: 1; }
+body { margin: 0; height: 100vh; overflow: hidden; display: flex; flex-direction: column; opacity: 0; transition: opacity 0.9s ease; }
+body.on { opacity: 1; }
+canvas { display: block; width: 100%; flex: 1; min-height: 0; }
+nav { flex: none; padding-bottom: 6px; opacity: 0.6; user-select: none; -webkit-user-select: none; }
+nav div { display: flex; justify-content: center; }
+/* small to look at; the padding keeps them easy to tap */
+button {
+  padding: 4px 8px; border: 0; background: none; color: #85858b; cursor: pointer;
+  font: 11px/16px system-ui, sans-serif; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+button[aria-pressed='true'] { color: #1c1c1e; }
+@media (prefers-color-scheme: dark) { button[aria-pressed='true'] { color: #fff; } }
+@media (hover: hover) { nav { transition: opacity 0.2s; } nav:hover { opacity: 1; } }
 </style>
 </head>
 <body>
 <canvas></canvas>
+<nav></nav>
 <script><!--JS--></script>
 </body>
 </html>

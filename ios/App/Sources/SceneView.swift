@@ -2,7 +2,8 @@ import SwiftUI
 import WebKit
 
 /// The tree and its three suns from the login page, under the server list: a page carried in the
-/// app (app-scene/scene.html), so it needs no server. It draws only while `playing`.
+/// app (app-scene/scene.html), so it needs no server,
+/// with two small rows to see it in another season or at another hour. It draws only while `playing`.
 struct SceneView: UIViewRepresentable {
   let playing: Bool
 
@@ -16,7 +17,8 @@ struct SceneView: UIViewRepresentable {
     web.backgroundColor = .clear
     web.scrollView.isScrollEnabled = false
     web.scrollView.contentInsetAdjustmentBehavior = .never
-    web.isUserInteractionEnabled = false
+    web.scrollView.bounces = false
+    web.scrollView.pinchGestureRecognizer?.isEnabled = false
     web.navigationDelegate = context.coordinator
     context.coordinator.load(web)
     return web

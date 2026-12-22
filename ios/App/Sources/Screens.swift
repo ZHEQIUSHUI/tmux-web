@@ -16,7 +16,7 @@ struct HomeView: View {
   private func sceneHeight(_ size: CGSize) -> CGFloat? {
     guard size.height > 480 else { return nil }
     let servers = 50 + CGFloat(max(1, store.profiles.count)) * 84
-    return min(max(size.height - servers, 250), size.height * 0.62, size.width * 1.1)
+    return min(max(size.height - servers, 290), size.height * 0.62, size.width * 1.1)
   }
 
   var body: some View {
@@ -55,7 +55,6 @@ struct HomeView: View {
       if let height = sceneHeight(area.size) {
         SceneView(playing: !conn.showingPage && phase != .background)
           .frame(height: height)
-          .accessibilityHidden(true)
       }
       }
       .background(Color(.systemGroupedBackground))

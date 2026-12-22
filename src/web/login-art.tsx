@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 import type { Moment, Scene } from './login-scene';
+import { HOURS, SEASONS } from './moments';
 
 /** The tree and its three suns above the login form. Loaded on its own, so a signed-in visit never fetches it. */
 export function LoginScene({ moment }: { moment: Moment }) {
@@ -28,21 +29,6 @@ export function LoginScene({ moment }: { moment: Moment }) {
   }, [moment]);
   return <canvas ref={ref} class="login-scene" aria-hidden="true" />;
 }
-
-const SEASONS: [string, Moment['date']][] = [
-  ['自动', undefined],
-  ['春', [4, 3]],
-  ['夏', [7, 15]],
-  ['秋', [11, 10]],
-  ['冬', [1, 15]],
-];
-const HOURS: [string, Moment['hour']][] = [
-  ['自动', undefined],
-  ['日出', 6.6],
-  ['正午', 12],
-  ['日落', 17.6],
-  ['夜晚', 23],
-];
 
 /** Two small rows to see the scene in another season or at another hour; 自动 is the real one. */
 export function MomentPicker({ moment, onPick }: { moment: Moment; onPick: (m: Moment) => void }) {
