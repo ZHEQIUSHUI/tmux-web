@@ -1,6 +1,7 @@
 // The scene above the login form, drawn live with WebGL: an old tree in a meadow, and three suns that are both
 // a true three-body system and the scene's only sunlight. Nothing is downloaded but this code — the tree is
-// grown here, and every leaf is lit by where the suns are and turns in the wind on its own.
+// grown here, and every leaf is lit by where the suns are and turns in the wind on its own. The light follows
+// the local hour, and the tree and meadow follow the date.
 //
 // World units: the tree's foot is the origin, its height is 1, y is up and z comes toward the viewer.
 
@@ -53,6 +54,55 @@ function dayAt(h: number) {
     return linear(a[k] as string).map((v, j) => v + (y[j] - v) * t);
   };
   return { top: c(1), mid: c(2), low: c(3), sun: c(4), power: n(5), amb: c(6), stars: n(7), x: n(8), y: n(9), size: n(10) };
+}
+
+// ---------------- the year ----------------
+
+// Day of the year, then how much there is of: leaves on the tree, blossom among them, fresh spring green,
+// autumn colour, litter on the ground, snow, dry grass, meadow flowers, things drifting down from the crown,
+// cloud, fireflies by night. Northern, temperate; blended in between.
+const YEAR = [
+  [15, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0.7, 0],
+  [48, 0, 0, 0, 1, 0, 0.5, 1, 0, 0, 0.5, 0],
+  [66, 0.02, 1, 1, 0, 0, 0, 0.7, 0.1, 0, 0.3, 0],
+  [80, 0.3, 0.95, 1, 0, 0, 0, 0.4, 0.5, 0.1, 0.3, 0],
+  [92, 0.85, 0.93, 1, 0, 0.25, 0, 0.15, 0.9, 0.7, 0.2, 0],
+  [106, 0.8, 0.5, 1, 0, 0.8, 0, 0, 1, 1, 0.2, 0],
+  [122, 0.9, 0, 1, 0, 0, 0, 0, 1, 0.1, 0.2, 0],
+  [160, 1, 0, 0.35, 0, 0, 0, 0, 0.5, 0.15, 0.35, 0.7],
+  [196, 1, 0, 0, 0, 0, 0, 0, 0.25, 0.2, 0.45, 1],
+  [250, 1, 0, 0, 0, 0, 0, 0.1, 0.15, 0.25, 0.2, 0.2],
+  [288, 1, 0, 0, 0.4, 0.12, 0, 0.35, 0, 0.4, 0.1, 0],
+  [314, 0.92, 0, 0, 0.95, 0.55, 0, 0.6, 0, 1, 0.1, 0],
+  [334, 0.45, 0, 0, 1, 1, 0, 0.8, 0, 1, 0.25, 0],
+  [348, 0.06, 0, 0, 1, 0.7, 0.2, 1, 0, 0.2, 0.5, 0],
+  [356, 0.012, 0, 0, 1, 0.03, 0.85, 1, 0, 0, 0.65, 0],
+];
+function seasonAt(d: Date) {
+  const n = Math.min(365, d.getMonth() * 30.44 + d.getDate());
+  // Before the first key we are still between the last one and it.
+  const i = (YEAR.filter((k) => k[0] <= n).length || YEAR.length) - 1;
+  const [a, b] = [YEAR[i], YEAR[(i + 1) % YEAR.length]];
+  const t = ((n - a[0] + 365) % 365) / ((b[0] - a[0] + 365) % 365);
+  const [leaf, bloom, fresh, turn, litter, snow, dry, flowers, fall, cloud, flies] = a.slice(1).map((v, k) => v + (b[k + 1] - v) * t);
+  // Half the daylight, in hours: the table of the day is stretched so its dawn and dusk fall on the season's.
+  const halfDay = 6.1 + 1.1 * Math.cos(((n - 172) / 365) * 2 * Math.PI);
+  return { leaf, bloom, fresh, turn, litter, snow, dry, flowers, fall, cloud, flies, halfDay };
+}
+type Season = ReturnType<typeof seasonAt>;
+
+/** The light at this moment of this season. */
+function lightAt(d: Date, s: Season) {
+  const t = d.getHours() + d.getMinutes() / 60 - 12;
+  const far = Math.abs(t);
+  const m = far < s.halfDay ? (far * 6.1) / s.halfDay : 6.1 + ((far - s.halfDay) * 5.9) / (12 - s.halfDay);
+  const day = dayAt(12 + Math.sign(t) * m);
+  // Snow clouds take the colour out of the sky.
+  const pale = (c: number[], k: number) => {
+    const g = c[0] * 0.25 + c[1] * 0.55 + c[2] * 0.2;
+    return c.map((v, i) => v + (g * [1, 1.2, 1.3][i] - v) * k * s.snow);
+  };
+  return { ...day, top: pale(day.top, 0.6), mid: pale(day.mid, 0.6), low: pale(day.low, 0.4), amb: pale(day.amb, 0.7), power: day.power * (1 - 0.2 * s.snow) };
 }
 
 // ---------------- the tree ----------------
@@ -148,8 +198,28 @@ function growTree(leafCount: number) {
       axis: norm(out[0] * 0.5 + o[0], o[1] * 0.8 - 0.35, out[2] * 0.5 + o[2]),
       n: norm(out[0] * 0.8 + (r() - 0.5) * 1.3, out[1] * 0.8 + 0.45 + (r() - 0.5) * 1.3, out[2] * 0.8 + 0.3 + (r() - 0.5) * 1.3),
       size: 0.014 + r() * 0.011,
-      fall: i < 16 ? 1 : 0,
+      fall: i < 60 ? 1 : 0,
     });
+  }
+
+  // The finest twigs, which only show once the leaves are down.
+  const wood = N;
+  const girth = Array.from(thick);
+  const rt = seeded(9);
+  for (const t of twigs) {
+    if (rt() < 0.35) continue;
+    const q = P[t];
+    let d = norm(q[0] - P[parent[t]][0] + (rt() - 0.5) * 0.03, q[1] - P[parent[t]][1] + (rt() - 0.4) * 0.03, q[2] - P[parent[t]][2] + (rt() - 0.5) * 0.03);
+    let from = t;
+    const len = 2 + ((rt() * 3) | 0);
+    for (let k = 0; k < len; k++) {
+      const a = P[from];
+      P.push([a[0] + d[0] * 0.013, a[1] + d[1] * 0.013, a[2] + d[2] * 0.013]);
+      parent.push(from);
+      girth.push(0.0009 - 0.00015 * k);
+      from = P.length - 1;
+      d = norm(d[0] + (rt() - 0.5) * 0.7, d[1] + 0.12 + (rt() - 0.5) * 0.6, d[2] + (rt() - 0.5) * 0.7);
+    }
   }
 
   // How much foliage lies between a point and the open air, along each of the six axes; the shader blends
@@ -187,32 +257,42 @@ function growTree(leafCount: number) {
   const leafData: number[] = [];
   for (const l of leaves) leafData.push(...l.p, ...l.axis, ...l.n, l.size, r(), l.fall, ...open(l.p));
 
+  // What lies or stands in the meadow, drawn as leaves too: 2 = litter, thickest under the crown; 3 = a flower.
+  const ground: number[] = [];
+  for (let i = 0; i < 3600; i++) {
+    const flower = i >= 2900;
+    const x = flower ? (r() * 2 - 1) * 2.6 : (r() + r() + r() - 1.5) * 1.15;
+    const n = norm(r() - 0.5, flower ? 0.3 : 0.7, 0.9);
+    const size = flower ? 0.012 + r() * 0.008 : 0.015 + r() * 0.009;
+    ground.push(x, 0, r(), ...norm(r() - 0.5, (r() - 0.5) * 0.5, r() - 0.5), ...n, size, r(), flower ? 3 : 2, 0.7, 0.7, 0.6, 0.8, 0.9, 0.9);
+  }
+
   // Limbs as ribbons turned to the viewer and shaded round; along a limb the ribbon runs on unbroken.
   const limb: number[] = [];
-  const along = new Float64Array(N);
+  const along = new Float64Array(P.length);
   const dir = (a: number, b: number) => {
     const x = P[b][0] - P[a][0];
     const y = P[b][1] - P[a][1];
     const l = Math.hypot(x, y) || 1;
     return [-y / l, x / l];
   };
-  for (let i = 1; i < N; i++) {
+  for (let i = 1; i < P.length; i++) {
     const p = parent[i];
     along[i] = along[p] + 0.018;
     const lead = main[p] === i;
     const s0 = lead && parent[p] >= 0 ? dir(parent[p], i) : dir(p, i);
-    const s1 = main[i] >= 0 ? dir(p, main[i]) : dir(p, i);
+    const s1 = i < N && main[i] >= 0 ? dir(p, main[i]) : dir(p, i);
     const [o0, o1] = [open(P[p]), open(P[i])];
     const v = (n: number, s: number[], w: number, rad: number, o: number[]) => limb.push(...P[n], s[0], s[1], w, rad, along[n], ...o);
-    const r0 = lead ? thick[p] : Math.min(thick[p], thick[i] * 1.25);
+    const r0 = lead ? girth[p] : Math.min(girth[p], girth[i] * 1.25);
     v(p, s0, -1, r0, o0);
     v(p, s0, 1, r0, o0);
-    v(i, s1, -1, thick[i], o1);
-    v(i, s1, -1, thick[i], o1);
+    v(i, s1, -1, girth[i], o1);
+    v(i, s1, -1, girth[i], o1);
     v(p, s0, 1, r0, o0);
-    v(i, s1, 1, thick[i], o1);
+    v(i, s1, 1, girth[i], o1);
   }
-  return { leaves: new Float32Array(leafData), limbs: new Float32Array(limb) };
+  return { leaves: new Float32Array(leafData), ground: new Float32Array(ground), limbs: new Float32Array(limb), wood: (wood - 1) * 6 };
 }
 
 // ---------------- shaders ----------------
@@ -224,6 +304,8 @@ uniform float uT, uMask, uBot, uTopY, uPx, uStars;
 uniform vec3 uSun[3], uCol[3];
 uniform float uSize[3];
 uniform vec3 uSkyT, uSkyM, uSkyL, uAmb, uBg;
+uniform float uLeaf, uBloom, uFresh, uTurn, uLitter, uSnow, uDry, uFlow, uFall, uCloud, uFlies;
+const vec3 WHITE=vec3(.8,.82,.86);
 float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 float noise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
@@ -258,7 +340,7 @@ const SKY = `in vec2 v; out vec4 o; void main(){
   float st=smoothstep(.05+.12*big,.0,length(fract(g)-.5-.6*vec2(hash(id+3.)-.5,hash(id+9.)-.5)))*step(.84,h)*(.3+.9*big)*(.75+.25*sin(uT*(1.+h*2.)+h*90.));
   c+=uStars*st*vec3(.8,.9,1.1)*smoothstep(0.,.5,v.y);
   vec2 q=vec2(v.x*1.1-uT*.006,v.y*3.2); float f=fbm(q+fbm(q*1.7)*.6);
-  float cl=smoothstep(.5,.85,f)*smoothstep(.12,.45,v.y);
+  float cl=smoothstep(.56-.2*uCloud,.88-.2*uCloud,f)*smoothstep(.12,.45,v.y);
   c=mix(c,skyAt(v.y*.45)*.75+uAmb*.25+lit*.1,cl*.6);
   o=done(mix(c+glow,disc.rgb,disc.a),v.y); }`;
 
@@ -270,10 +352,13 @@ const LAND = `in vec2 v; out vec4 o; void main(){
     float h=b+k*(.02*fbm(vec2(v.x*16.,k*5.))+.007*sqrt(noise(vec2(v.x*48.,k))));
     float e=smoothstep(h,h-uPx*1.5,v.y);
     vec3 l=mix(uSkyL*.8+uAmb*.15,vec3(.05,.085,.045)*(uAmb*1.6+s*.22),.38+.26*k);
+    l=mix(l,WHITE*(uAmb*.8+s*.12),uSnow*(.4+.45*noise(vec2(v.x*30.,v.y*60.+k*9.))));
     l=mix(l,uSkyL*.85,.45*smoothstep(b,b-.13,v.y));
     c=a>0.?mix(c,l,e):l; a=max(a,e); }
   float h=meadow(v.x), e=smoothstep(h,h-uPx*1.5,v.y);
-  c=mix(c,vec3(.05,.085,.02)*(uAmb*.9+s*.35)*(.75+.5*noise(v*vec2(14.,60.))),e); a=max(a,e);
+  vec3 g=mix(vec3(.05,.085,.02),vec3(.12,.095,.045),uDry)*(uAmb*.9+s*.35)*(.75+.5*noise(v*vec2(14.,60.)));
+  g=mix(g,WHITE*(uAmb*.85+s*.17)*(.86+.2*fbm(v*vec2(5.,26.)))*(1.-.2*exp(-v.x*v.x*7.)),smoothstep(0.,.6,uSnow));
+  c=mix(c,g,e); a=max(a,e);
   if(a<.01) discard; o=done(c,v.y); o.a=a; }`;
 
 const TRAIL_V = `in vec4 a0; in vec3 a1; out vec4 v; void main(){ v=vec4(a1*a0.w,a0.z); gl_Position=vec4(a0.xy*uV.xy+uV.zw,0,1); }`;
@@ -281,55 +366,89 @@ const TRAIL = `in vec4 v; out vec4 o; void main(){ float e=1.-v.a*v.a; o=vec4(po
 
 const LIMB_V = `in vec3 a0; in vec4 a1; in float a2; in vec3 a3; in vec3 a4;
 out vec3 p,A,B; out vec4 q; void main(){
-  p=sway(a0); p.xy+=a1.xy*a1.z*max(a1.w,uPx*.45); q=vec4(a1.xy*1.,a1.z,a2); A=a3;B=a4;
+  p=sway(a0); p.xy+=a1.xy*a1.z*(max(a1.w,uPx*(a1.w<.001?.3:.45))+uSnow*min(.0022,a1.w*1.5)*max(a1.y*a1.z,0.)); q=vec4(a1.xy*1.,a1.z,a2); A=pow(a3,vec3(uLeaf));B=pow(a4,vec3(uLeaf));
   gl_Position=vec4(p.xy*uV.xy+uV.zw,-p.z*.4,1); }`;
 const LIMB = `in vec3 p,A,B; in vec4 q; out vec4 o; void main(){
   float w=q.z, bark=noise(vec2(w*5.+q.w*6.,q.w*34.))*.6+noise(vec2(w*13.,q.w*90.))*.4;
   w=clamp(w+(bark-.5)*.55,-1.,1.);
   vec3 n=vec3(q.xy*w,sqrt(1.-w*w*.96));
   vec3 alb=mix(vec3(.07,.048,.034),vec3(.21,.16,.12),bark);
+  alb=mix(alb,WHITE,uSnow*smoothstep(.12,.5,n.y+(bark-.5)*.5));
   vec3 c=alb*uAmb*(.3+.8*B.y)*(.7+.3*n.y);
   for(int i=0;i<3;i++){ vec3 L,I=sunAt(i,p,L); c+=alb*I*max(dot(n,L)*.8+.2,0.)*openTo(L,A,B); }
   c*=.55+.45*smoothstep(-.01,.09,p.y);
   o=done(c,p.y); }`;
 
-const LEAF_V = `in vec2 a0; in vec3 a1,a2,a3,a4,a5,a6; out vec2 u; out vec3 p,n,A,B; out float hue;
+const LEAF_V = `in vec2 a0; in vec3 a1,a2,a3,a4,a5,a6; out vec2 u; out vec3 p,n,A,B; out float hue, kind, tint;
 void main(){
   float s=a4.x, id=a4.y, g=gust(a1.x), turn;
-  p=sway(a1); vec3 ax=a2, N=a3;
+  p=sway(a1); vec3 ax=a2, N=a3; kind=0.;
+  bool pink=fract(id*17.3)<uBloom;
+  // Colour starts at the top and the outside, in patches, and reaches the shade last.
+  tint=smoothstep(0.,.4,uTurn*1.4-.35*fract(id*23.1)-.4*(1.-a5.z)-.25*noise(a1.xy*4.+a1.z*3.));
+  s*=1.-.3*uFresh;
+  if(pink) kind=1.;
   // Every leaf turns on its stalk at its own pace, harder when the gust reaches it.
   turn=(sin(uT*(3.+id*5.)+id*60.)*.55+sin(uT*(1.1+id)+id*30.)*.35)*(.25+g*.9);
-  if(a4.z>.5){ float T=11.+id*13., c=fract(uT/T+id*7.), k=clamp((c-.35)/.5,0.,1.);
+  if(a4.z>1.5){ bool fl=a4.z>2.5; float dep=a1.z;
+    p=vec3(a1.x,meadow(a1.x)-dep*.24+(fl?.03+.02*dep:.006+.012*fract(id*9.)),dep*.9-.04); turn*=fl?.3:.04;
+    s*=(.7+.6*dep)*step(fract(id*41.),fl?uFlow:uLitter); if(fl){ p.x+=.012*g; kind=2.; } else { kind=uTurn<.5?3.:0.; tint=1.; } }
+  else if(a4.z>.5){ s*=step(fract(id*5.3),uFall); if(pink) kind=3.; float T=11.+id*13., c=fract(uT/T+id*7.), k=clamp((c-.35)/.5,0.,1.);
     p.x+=k*(.45+id*.7)+sin(k*17.+id*9.)*.035*k; p.y=mix(p.y,-.015-.03*id,k*(.55+.45*k)); p.z=mix(p.z,.75,k);
     turn+=k*24.; ax=normalize(ax+vec3(sin(k*21.),cos(k*16.),0.)*step(.001,k));
     s*=(1.+k*.5)*(1.-smoothstep(.93,1.,c))*smoothstep(0.,.05,c); }
   vec3 side=normalize(cross(N,ax)); N=cross(ax,side);
   float cs=cos(turn), sn=sin(turn); vec3 S=side*cs+N*sn; n=N*cs-side*sn;
-  p+=ax*(a0.x*.5+.5)*s+S*a0.y*s*.34; u=a0; A=a5;B=a6; hue=id;
+  if(kind>.5&&kind<2.5) p+=(ax*a0.x+S*a0.y)*s*(kind<1.5?.95:.62); else { if(kind>2.5) s*=.7; p+=ax*(a0.x*.5+.5)*s+S*a0.y*s*.34; }
+  u=a0; A=pow(a5,vec3(uLeaf));B=pow(a6,vec3(uLeaf)); hue=id;
   gl_Position=vec4(p.xy*uV.xy+uV.zw,-p.z*.4,1); }`;
-const LEAF = `in vec2 u; in vec3 p,n,A,B; in float hue; out vec4 o; void main(){
-  float x=u.x*.5+.5, w=sqrt(x)*(1.-x)*2.6*(1.-.15*x), e=w-abs(u.y), fw=fwidth(u.y)+.02;
+const LEAF = `in vec2 u; in vec3 p,n,A,B; in float hue, kind, tint; out vec4 o; void main(){
+  bool flower=kind>.5&&kind<2.5; float x=u.x*.5+.5, w=sqrt(x)*(1.-x)*2.6*(1.-.15*x), e=w-abs(u.y), fw=fwidth(u.y)+.02, r=length(u);
+  if(flower) e=.72+.24*cos(atan(u.y,u.x)*5.+hue*40.)-r;
   float cov=clamp(e/fw+.5,0.,1.); if(cov<.3) discard;
   vec3 N=normalize(n); if(N.z<0.) N=-N;
   vec3 alb=mix(vec3(.03,.1,.022),vec3(.085,.17,.028),fract(hue*7.3)); alb=mix(alb,vec3(.24,.2,.03),step(.985,fract(hue*31.7))*.6);
+  alb=mix(alb,mix(vec3(.13,.23,.035),vec3(.2,.29,.05),fract(hue*7.3)),uFresh);
+  float f=fract(hue*11.9)*.55+.45*noise(p.xy*5.);
+  alb=mix(alb,f<.45?mix(vec3(.5,.33,.03),vec3(.55,.21,.02),f/.45):mix(vec3(.55,.21,.02),vec3(.36,.045,.02),(f-.45)/.55),tint);
   alb*=1.-.25*smoothstep(.12,.0,abs(u.y));
+  vec3 thru=mix(vec3(1.9,1.5,.4),vec3(1.5,1.1,.5),tint);
+  if(kind>.5){ float h=fract(hue*3.7); thru=vec3(.9);
+    alb=mix(vec3(.74,.42,.5),vec3(.82,.68,.71),h);
+    if(kind>1.5&&kind<2.5) alb=h<.4?vec3(.7,.7,.66):h<.75?vec3(.7,.48,.04):vec3(.36,.2,.6);
+    if(flower) alb=mix(kind>1.5?vec3(.6,.36,.03):vec3(.5,.1,.17),alb,smoothstep(.08,.34,r)); }
   float up=A.z, face=B.y;
   vec3 c=alb*uAmb*(.05+.8*up+.75*face*face)*(.7+.3*N.y)*1.55;
   for(int i=0;i<3;i++){ vec3 L,I=sunAt(i,p,L); float d=dot(N,L), op=openTo(L,A,B);
     vec3 H=normalize(L+vec3(0,0,1));
-    c+=I*op*(alb*max(d,0.)*2.1 + alb*vec3(1.9,1.5,.4)*max(-d,0.)*1.15 + .06*pow(max(dot(N,H),0.),24.)); }
+    c+=I*op*(alb*max(d,0.)*2.1 + alb*thru*max(-d,0.)*1.15 + .06*pow(max(dot(N,H),0.),24.)); }
+  if(kind>.5) c+=alb*uAmb*(kind>2.5?.6:.22);
   o=done(c,p.y); o.a=cov; }`;
 
 const GRASS_V = `in vec4 a0; in float a1; out vec3 p; out vec2 q; void main(){
   float x=a0.x, dep=a0.y; p=vec3(x,meadow(x)-dep*.24,dep*.9-.06);
-  float H=(.016+.026*a0.z)*(.6+1.3*dep);
+  float H=(.016+.026*a0.z)*(.6+1.3*dep)*(1.-.5*uSnow);
   p.x+=a1*(.0016+.002*dep)+a0.w*H*((a0.z-.5)*.9+gust(x)*.5+.12*sin(uT*3.+x*30.+a0.z*9.)); p.y+=a0.w*H; q=vec2(a0.w,a0.z);
   gl_Position=vec4(p.xy*uV.xy+uV.zw,-p.z*.4,1); }`;
 const GRASS = `in vec3 p; in vec2 q; out vec4 o; void main(){
   vec3 alb=mix(vec3(.03,.055,.012),mix(vec3(.12,.2,.035),vec3(.24,.25,.07),q.y*q.y),q.x), s=vec3(0);
+  alb=mix(alb,mix(vec3(.07,.05,.025),vec3(.3,.23,.11),q.x),uDry*(.6+.4*q.y));
+  alb=mix(alb,WHITE*.9,smoothstep(0.,.6,uSnow)*(1.-.75*q.x*step(.9,q.y)));
   for(int i=0;i<3;i++){ vec3 L,I=sunAt(i,p,L); s+=I*(.35+.65*abs(L.x)); }
-  float shade=1.-.55*exp(-p.x*p.x*5.);
+  float shade=1.-.55*exp(-p.x*p.x*5.)*(.3+.7*uLeaf); s*=mix(1.,.36,uSnow);
   o=done(alb*(uAmb*1.1+s*.5*shade),p.y); }`;
+
+// Snowflakes, or on a summer night fireflies over the grass.
+const MOTE_V = `in vec4 a0; uniform float uFly; out float a; out float d; void main(){ d=a0.z; vec2 p; float W=1./uV.x+.1;
+  if(uFly>.5){ p=vec2((a0.x*2.-1.)*W,.02+.3*a0.y*a0.y-.1*d)+.05*vec2(sin(uT*(.3+d*.3)+a0.w*40.),sin(uT*(.4+a0.x*.3)+a0.w*70.)*.6);
+    a=uFlies*uStars*pow(max(sin(uT*(.7+a0.w*.7)+a0.y*50.),0.),2.); gl_PointSize=.07/uPx*(.5+.5*d); }
+  else { float H=uTopY-uBot, k=fract(a0.y-uT*(.03+.035*d)); p=vec2(0,uBot+k*H);
+    p.x=(fract(a0.x+uT*(.006+.012*d)+.012*sin(uT*(.6+a0.w)+a0.w*50.))*2.-1.)*W;
+    a=uSnow*(.45+.5*d)*(1.-smoothstep(uBot*.15,uBot*.75,p.y)); gl_PointSize=max((.004+.011*d*d)/uPx,1.6); }
+  gl_Position=vec4(p*uV.xy+uV.zw,0,1); }`;
+const MOTE = `in float a,d; uniform float uFly; out vec4 o; void main(){ float r=length(gl_PointCoord-.5)*2.;
+  if(uFly>.5){ o=vec4(vec3(.75,1.,.25)*(exp(-r*r*9.)*.45+smoothstep(.2,.05,r))*a*smoothstep(1.,.7,r),0); return; }
+  vec3 c=min(pow(uAmb+.2*(uCol[0]+uCol[1]+uCol[2]),vec3(1./2.2)),1.); o=vec4(c,1)*a*smoothstep(1.,.25,r); }`;
 
 const POST_V = `in vec2 a0; out vec2 v; void main(){ v=a0; gl_Position=vec4(a0,0,1); }`;
 // Shafts of light: smear the suns' glare, as cut out by the crown, away from each sun.
@@ -423,6 +542,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() =>
     limb: program(LIMB_V, LIMB),
     leaf: program(LEAF_V, LEAF),
     grass: program(GRASS_V, GRASS),
+    mote: program(MOTE_V, MOTE),
     rays: program(POST_V, RAYS),
     glow: program(POST_V, GLOW),
   };
@@ -432,6 +552,8 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() =>
   const full = mesh([quad, [2]]);
   const limbs = mesh([buffer(tree.limbs), [3, 4, 1, 3, 3]]);
   const leaves = mesh([quad, [2]], [buffer(tree.leaves), [3, 3, 3, 3, 3, 3], true]);
+  const ground = mesh([quad, [2]], [buffer(tree.ground), [3, 3, 3, 3, 3, 3], true]);
+  const motes = mesh([buffer(Float32Array.from({ length: 4 * 700 }, Math.random)), [4]]);
   const trailData = new Float32Array(3 * TRAIL_LEN * 2 * 7);
   const trailBuf = buffer(trailData, gl.DYNAMIC_DRAW);
   const trails = mesh([trailBuf, [4, 3]]);
@@ -491,7 +613,9 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() =>
   const sunPos = new Float32Array(9);
   const sunCol = new Float32Array(9);
   const sunSize = new Float32Array(3);
-  let [bg, day, sinceDay] = [[1, 1, 1], dayAt(12), 9];
+  let [bg, sinceDay] = [[1, 1, 1], 9];
+  let season = seasonAt(new Date());
+  let day = lightAt(new Date(), season);
 
   const step = (dt: number) => {
     advance(sys, dt);
@@ -571,6 +695,20 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() =>
       gl.uniform3fv(p.u('uSkyL'), day.low);
       gl.uniform3fv(p.u('uAmb'), day.amb);
       gl.uniform3fv(p.u('uBg'), bg);
+      for (const [n, v] of [
+        ['uLeaf', season.leaf],
+        ['uBloom', season.bloom],
+        ['uFresh', season.fresh],
+        ['uTurn', season.turn],
+        ['uLitter', season.litter],
+        ['uSnow', season.snow],
+        ['uDry', season.dry],
+        ['uFlow', season.flowers],
+        ['uFall', season.fall],
+        ['uCloud', season.cloud],
+        ['uFlies', season.flies],
+      ] as const)
+        gl.uniform1f(p.u(n), v);
       return p;
     };
     const world = (mask: number) => {
@@ -599,16 +737,28 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() =>
       }
       gl.bindVertexArray(limbs);
       use(P.limb, mask);
-      gl.drawArrays(gl.TRIANGLES, 0, tree.limbs.length / 14);
+      gl.drawArrays(gl.TRIANGLES, 0, season.leaf < 0.7 ? tree.limbs.length / 14 : tree.wood);
       gl.bindVertexArray(leaves);
       use(P.leaf, mask);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Math.round(leafCount * QUALITY[level][1]));
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Math.round(leafCount * QUALITY[level][1] * season.leaf));
+      if (!mask && season.litter + season.flowers > 0) {
+        gl.bindVertexArray(ground);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, tree.ground.length / 18);
+      }
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
       if (!mask) {
         gl.bindVertexArray(grass);
         use(P.grass);
         gl.drawArrays(gl.TRIANGLES, 0, blades.length / 5);
         gl.disable(gl.DEPTH_TEST);
+        const flies = season.flies * day.stars > 0.01;
+        if (flies || season.snow > 0.01) {
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          gl.bindVertexArray(motes);
+          gl.uniform1f(use(P.mote).u('uFly'), flies ? 1 : 0);
+          gl.drawArrays(gl.POINTS, 0, Math.min(700, Math.round((flies ? 22 : 260) * half)));
+        }
       }
     };
     gl.viewport(0, 0, lw, lh);
@@ -653,7 +803,8 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() =>
     if (sinceDay > 1) {
       sinceDay = 0;
       const d = new Date();
-      day = dayAt(d.getHours() + d.getMinutes() / 60);
+      season = seasonAt(d);
+      day = lightAt(d, season);
       bg = (getComputedStyle(page).backgroundColor.match(/[\d.]+/g) ?? [255, 255, 255]).slice(0, 3).map((v) => +v / 255);
     }
     if (!still) step(dt);
