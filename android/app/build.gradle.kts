@@ -51,6 +51,8 @@ android {
   }
   // The full LGPL text is shared with the Mac app rather than duplicated in the repository.
   sourceSets.getByName("main").assets.srcDir(rootProject.file("../mac/ThirdParty"))
+  // the tree under the server list, made by the web build (build.mjs)
+  sourceSets.getByName("main").assets.srcDir(rootProject.file("../app-scene"))
 }
 
 dependencies {

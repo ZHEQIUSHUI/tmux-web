@@ -1,0 +1,47 @@
+import SwiftUI
+import WebKit
+
+/// The tree and its three suns from the login page, under the server list: a page carried in the
+/// app (app-scene/scene.html), so it needs no server. It draws only while `playing`.
+struct SceneView: UIViewRepresentable {
+  let playing: Bool
+
+  func makeCoordinator() -> Coordinator { Coordinator() }
+
+  func makeUIView(context: Context) -> WKWebView {
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    let web = WKWebView(frame: .zero, configuration: config)
+    web.isOpaque = false
+    web.backgroundColor = .clear
+    web.scrollView.isScrollEnabled = false
+    web.scrollView.contentInsetAdjustmentBehavior = .never
+    web.isUserInteractionEnabled = false
+    web.navigationDelegate = context.coordinator
+    context.coordinator.load(web)
+    return web
+  }
+
+  func updateUIView(_ web: WKWebView, context: Context) {
+    context.coordinator.playing = playing
+    context.coordinator.apply(web)
+  }
+
+  final class Coordinator: NSObject, WKNavigationDelegate {
+    var playing = true
+
+    func load(_ web: WKWebView) {
+      guard let page = Bundle.main.url(forResource: "scene", withExtension: "html") else { return }
+      web.loadFileURL(page, allowingReadAccessTo: page)
+    }
+
+    func apply(_ web: WKWebView) {
+      web.evaluateJavaScript("window.scenePause && scenePause(\(!playing))")
+    }
+
+    func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) { apply(web) }
+
+    // iOS ended its process while the app was in the background
+    func webViewWebContentProcessDidTerminate(_ web: WKWebView) { load(web) }
+  }
+}

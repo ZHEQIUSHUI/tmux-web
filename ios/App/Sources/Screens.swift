@@ -9,9 +9,19 @@ struct HomeView: View {
   @State private var editing: Profile?
   @State private var deleting: Profile?
   @State private var sharing: ShareRequest?
+  @Environment(\.scenePhase) private var phase
+
+  /// The tree gets what the servers leave free, within limits; none on a screen too low for both.
+  private func sceneHeight(_ size: CGSize) -> CGFloat? {
+    guard size.height > 480 else { return nil }
+    let servers = 50 + CGFloat(max(1, store.profiles.count)) * 84
+    return min(max(size.height - servers, 250), size.height * 0.62, size.width * 1.1)
+  }
 
   var body: some View {
     NavigationStack {
+      GeometryReader { area in
+      VStack(spacing: 0) {
       List {
         if store.profiles.isEmpty {
           Section {
@@ -40,6 +50,18 @@ struct HomeView: View {
               Button(role: .destructive) { deleting = p } label: { Label("删除", systemImage: "trash") }
             }
         }
+      }
+      if let height = sceneHeight(area.size) {
+        SceneView(playing: !conn.showingPage && phase != .background)
+          .frame(height: height)
+          .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+          .padding(.horizontal, 16)
+          .padding(.top, 8)
+          .padding(.bottom, 12)
+          .accessibilityHidden(true)
+      }
+      }
+      .background(Color(.systemGroupedBackground))
       }
       .navigationTitle("tmux-web")
       .toolbar {

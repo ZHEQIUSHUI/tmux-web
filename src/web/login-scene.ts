@@ -316,7 +316,7 @@ function growTree(leafCount: number) {
 const COMMON = `#version 300 es
 precision highp float;
 uniform vec4 uV;            // world -> clip: scale, offset
-uniform float uT, uMask, uBot, uTopY, uPx, uStars;
+uniform float uT, uMask, uMelt, uBot, uTopY, uPx, uStars;
 uniform vec3 uSun[3], uCol[3];
 uniform float uSize[3];
 uniform vec3 uSkyT, uSkyM, uSkyL, uAmb, uBg;
@@ -338,7 +338,7 @@ vec4 done(vec3 c, float y){
   if(uMask>.5) return vec4(0,0,0,1);
   c=c/(1.+max(max(c.r,max(c.g,c.b))-.75,0.)*.8);
   c=pow(max(c,0.),vec3(1./2.2));
-  return vec4(mix(c,uBg,smoothstep(uBot*.12,uBot*.92,y)),1);
+  return vec4(mix(c,uBg,uMelt*smoothstep(uBot*.12,uBot*.92,y)),1);
 }
 vec3 sunAt(int i, vec3 p, out vec3 L){ vec3 s=uSun[i]; s.y=max(s.y,.12); L=s-p; float d=length(L); L/=d; return uCol[i]/(.55+.55*d*d); }
 float openTo(vec3 L, vec3 a, vec3 b){ vec3 w=L*L; return dot(w,vec3(L.x>0.?a.x:a.y, L.y>0.?a.z:b.x, L.z>0.?b.y:b.z)); }
@@ -491,11 +491,14 @@ const TRAIL_LEN = 170;
 export interface Scene {
   /** show another season or hour; the picture drifts over to it */
   show(m: Moment): void;
+  /** hold still, drawing nothing, while it can't be seen */
+  pause(on: boolean): void;
   stop(): void;
 }
 
-/** Draw into `canvas` until stopped. Returns null where WebGL 2 is missing. */
-export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment: Moment): Scene | null {
+/** Draw into `canvas` until stopped; the meadow melts into the background of `page` below it, if there is one.
+ *  Returns null where WebGL 2 is missing. */
+export function startScene(canvas: HTMLCanvasElement, page: HTMLElement | null, moment: Moment): Scene | null {
   const ctx = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'low-power' });
   if (!ctx) return null;
   const gl = ctx;
@@ -706,6 +709,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
       gl.uniform4fv(p.u('uV'), V);
       gl.uniform1f(p.u('uT'), T0 + time);
       gl.uniform1f(p.u('uMask'), mask);
+      gl.uniform1f(p.u('uMelt'), page ? 1 : 0);
       gl.uniform1f(p.u('uBot'), (-1 - V[3]) / V[1]);
       gl.uniform1f(p.u('uTopY'), (1 - V[3]) / V[1]);
       gl.uniform1f(p.u('uPx'), 1 / S);
@@ -827,7 +831,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
       sinceDay = 0;
       goal = sceneAt(moment);
       if (!drift) ({ season, day } = goal);
-      bg = (getComputedStyle(page).backgroundColor.match(/[\d.]+/g) ?? [255, 255, 255]).slice(0, 3).map((v) => +v / 255);
+      if (page) bg = (getComputedStyle(page).backgroundColor.match(/[\d.]+/g) ?? [255, 255, 255]).slice(0, 3).map((v) => +v / 255);
     }
     if (drift) {
       drift = still ? 0 : Math.max(0, drift - dt);
@@ -881,5 +885,16 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
     document.removeEventListener('visibilitychange', shown);
     gl.getExtension('WEBGL_lose_context')?.loseContext();
   };
-  return { show, stop };
+  let paused = false;
+  const pause = (on: boolean) => {
+    if (on === paused) return;
+    paused = on;
+    cancelAnimationFrame(raf);
+    clearTimeout(timer);
+    if (on) return;
+    shown();
+    sinceDay = 9;
+    frame(last);
+  };
+  return { show, pause, stop };
 }

@@ -6,7 +6,7 @@ name: iOS
 on:
   push:
     branches: [main]
-    paths: ['ios/**', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'app-scene/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 
 permissions:

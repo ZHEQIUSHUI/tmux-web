@@ -48,6 +48,14 @@ function writeHtml(meta) {
   fs.writeFileSync(path.join(webOut, 'index.html'), html);
 }
 
+/** The login page's scene as one file for the iOS and Android apps' server list (see src/web/app-scene.ts). */
+async function buildAppScene() {
+  const r = await esbuild.build({ entryPoints: ['src/web/app-scene.ts'], bundle: true, format: 'iife', target: webOptions.target, minify: true, write: false, legalComments: 'none' });
+  const js = r.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
+  fs.mkdirSync('app-scene', { recursive: true });
+  fs.writeFileSync('app-scene/scene.html', fs.readFileSync('src/web/app-scene.html', 'utf8').replace('<!--JS-->', () => js.trim()));
+}
+
 function compressAll(dir) {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, ent.name);
@@ -105,6 +113,7 @@ if (watch) {
 } else {
   await esbuild.build(serverOptions);
   const r = await esbuild.build(webOptions);
+  await buildAppScene();
   writeHtml(r.metafile);
   compressAll(webOut);
   report();

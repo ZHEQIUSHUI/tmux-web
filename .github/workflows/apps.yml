@@ -6,7 +6,7 @@ name: Apps
 on:
   push:
     branches: [main]
-    paths: ['mac/**', 'android/**', 'windows/**', '.github/workflows/apps.yml']
+    paths: ['mac/**', 'android/**', 'app-scene/**', 'windows/**', '.github/workflows/apps.yml']
   workflow_dispatch:
     inputs:
       notes:

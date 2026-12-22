@@ -7,12 +7,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -165,24 +167,34 @@ fun HomeScreen(m: AppModel, a: Actions) {
     // the spinner only for a pull (the half-minute checks run quietly)
     var pulled by remember { mutableStateOf(false) }
     LaunchedEffect(m.probing) { if (m.probing == 0) pulled = false }
-    PullToRefreshBox(isRefreshing = pulled && m.probing > 0, onRefresh = { pulled = true; a.probeAll() }, modifier = Modifier.padding(pad).fillMaxSize()) {
-      LazyVerticalGrid(
-        columns = GridCells.Adaptive(320.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 104.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize(),
-      ) {
-        items(list, key = { it.id }) { p ->
-          ServerCard(
-            p, m.probes[p.id], if (m.isOpen(p.id)) m.tunnelOf(p.id) to m.pageOf(p.id) else null,
-            onOpen = { a.connect(p) }, onMore = { sheet = p }, onDisconnect = { a.close(p) },
-          )
+    BoxWithConstraints(Modifier.padding(pad).fillMaxSize()) {
+      // (88 dp under it: the button for a new server)
+      // The tree gets what the servers leave free, within limits; none on a screen too low for both, or while searching.
+      val columns = maxOf(1, ((maxWidth - 20.dp) / 332.dp).toInt())
+      val servers = 70.dp + 128.dp * ((list.size + columns - 1) / columns)
+      val scene = if (searching || maxHeight < 480.dp) null else (maxHeight - 96.dp - servers).coerceIn(220.dp, minOf(maxHeight * 0.55f, maxWidth * 1.1f).coerceAtLeast(220.dp))
+      Column(Modifier.fillMaxSize()) {
+        PullToRefreshBox(isRefreshing = pulled && m.probing > 0, onRefresh = { pulled = true; a.probeAll() }, modifier = Modifier.weight(1f).fillMaxWidth()) {
+          LazyVerticalGrid(
+            columns = GridCells.Adaptive(320.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (scene == null) 104.dp else 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize(),
+          ) {
+            items(list, key = { it.id }) { p ->
+              ServerCard(
+                p, m.probes[p.id], if (m.isOpen(p.id)) m.tunnelOf(p.id) to m.pageOf(p.id) else null,
+                onOpen = { a.connect(p) }, onMore = { sheet = p }, onDisconnect = { a.close(p) },
+              )
+            }
+            if (list.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+              Text("没有找到「$query」", Modifier.padding(32.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) { Footer(a) }
+          }
         }
-        if (list.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-          Text("没有找到「$query」", Modifier.padding(32.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        item(span = { GridItemSpan(maxLineSpan) }) { Footer(a) }
+        if (scene != null) SceneView(playing = m.resumed, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp).fillMaxWidth().height(scene).clip(RoundedCornerShape(22.dp)))
       }
     }
   }
