@@ -4,7 +4,7 @@ import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { config } from './config.js';
 import { db, groupIdsOf, q, type Agent, type FolderRow, type HostRow, type Role, type SessionRow, type Share, type UserRow } from './db.js';
-import { createApiToken, clientIp, currentUser, endSession, isSecureRequest, hashPassword, loginLockedFor, recordLogin, sameOrigin, startSession, verifyLogin, verifyPassword } from './auth.js';
+import { createApiToken, clientIp, currentUser, endSession, isSecureRequest, hashPassword, renewSession, loginLockedFor, recordLogin, sameOrigin, startSession, verifyLogin, verifyPassword } from './auth.js';
 import { HttpError, readJson, sendBody, sendJson, serveStatic, Sse } from './http.js';
 import { ensureSshKey, forgetHost, getHost, publicKey, type Host } from './host.js';
 import {
@@ -134,7 +134,9 @@ route('POST', '/_tw/api/logout', (req, res) => {
 });
 
 route('GET', '/_tw/api/me', (req, res) => {
-  sendJson(req, res, 200, publicUser(requireUser(req)));
+  const user = requireUser(req);
+  renewSession(req, res);
+  sendJson(req, res, 200, publicUser(user));
 });
 
 route('PUT', '/_tw/api/me/prefs', async (req, res) => {

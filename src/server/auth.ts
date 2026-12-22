@@ -1,9 +1,13 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { config } from './config.js';
-import { q, type UserRow } from './db.js';
+import { instanceId, q, type UserRow } from './db.js';
 
-const COOKIE = 'tw_sid';
+// Cookies don't tell ports apart: two tmux-webs forwarded to 127.0.0.1:18080 and :18090 get each other's.
+// With one shared name, logging in to one logged you out of the other, so each server has its own.
+const COOKIE = `tw_sid_${instanceId}`;
+/** the name every server used before; still accepted, and replaced on the next visit */
+const OLD_COOKIE = 'tw_sid';
 const TOKEN_TTL_MS = 30 * 24 * 3600 * 1000;
 
 // ---- passwords (scrypt, built into node: no native dependency) ----
@@ -76,7 +80,13 @@ function parseCookies(req: IncomingMessage): Record<string, string> {
   const out: Record<string, string> = {};
   for (const part of (req.headers.cookie || '').split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) continue;
+    const v = part.slice(i + 1).trim();
+    try {
+      out[part.slice(0, i).trim()] = decodeURIComponent(v);
+    } catch {
+      out[part.slice(0, i).trim()] = v; // some other app's cookie
+    }
   }
   return out;
 }
@@ -108,9 +118,24 @@ export function currentUser(req: IncomingMessage): UserRow | null {
     }
     return row;
   }
-  const token = parseCookies(req)[COOKIE];
-  if (!token) return null;
-  return q.tokenUser.get(sha256(token), Date.now()) ?? null;
+  return cookieLogin(req)?.user ?? null;
+}
+
+function cookieLogin(req: IncomingMessage): { token: string; user: UserRow } | null {
+  const cookies = parseCookies(req);
+  for (const token of [cookies[COOKIE], cookies[OLD_COOKIE]]) {
+    const user = token && q.tokenUser.get(sha256(token), Date.now());
+    if (user) return { token, user };
+  }
+  return null;
+}
+
+/** Opening the page keeps the login going: another 30 days from now, under this server's own name. */
+export function renewSession(req: IncomingMessage, res: ServerResponse) {
+  const login = req.headers.authorization ? null : cookieLogin(req);
+  if (!login) return;
+  q.renewToken.run(Date.now() + TOKEN_TTL_MS, sha256(login.token));
+  res.setHeader('Set-Cookie', cookie(req, login.token, TOKEN_TTL_MS / 1000));
 }
 const lastTouch = new Map<number, number>();
 
@@ -129,8 +154,9 @@ export function startSession(req: IncomingMessage, res: ServerResponse, user: Us
 }
 
 export function endSession(req: IncomingMessage, res: ServerResponse) {
-  const token = parseCookies(req)[COOKIE];
-  if (token) q.deleteToken.run(sha256(token));
+  const cookies = parseCookies(req);
+  // (the old name may hold another server's login: that one stays)
+  for (const token of [cookies[COOKIE], cookies[OLD_COOKIE]]) if (token) q.deleteToken.run(sha256(token));
   res.setHeader('Set-Cookie', cookie(req, '', 0));
 }
 

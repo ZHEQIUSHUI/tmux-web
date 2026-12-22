@@ -1,5 +1,6 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
+import { instanceId } from './db.js';
 import type { Host } from './host.js';
 
 /**
@@ -11,8 +12,10 @@ import type { Host } from './host.js';
  * itself (everything outside /_tw/ and /) goes there.
  */
 
-export const PREVIEW_COOKIE = 'tw_pv';
-const OWN_COOKIES = new Set(['tw_sid', PREVIEW_COOKIE]);
+// (named per server, like the login: see auth.ts)
+export const PREVIEW_COOKIE = `tw_pv_${instanceId}`;
+/** cookies of any tmux-web, this one or another on the same address: never passed on to an app */
+const OURS = /^tw_(sid|pv)(_|=)/;
 
 export interface ProxyTarget {
   host: Host;
@@ -61,7 +64,7 @@ function upstreamHeaders(req: IncomingMessage, port: number): http.OutgoingHttpH
   const cookies = (req.headers.cookie || '')
     .split(';')
     .map((c) => c.trim())
-    .filter((c) => c && !OWN_COOKIES.has(c.slice(0, c.indexOf('='))));
+    .filter((c) => c && !OURS.test(c));
   if (cookies.length) h.cookie = cookies.join('; ');
   else delete h.cookie;
   // dev servers (e.g. Vite) only accept localhost Host/Origin by default

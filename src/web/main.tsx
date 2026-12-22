@@ -1,6 +1,6 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { api, type Me } from './api';
+import { api, ApiError, type Me } from './api';
 import { applyLayout, coarsePointer, followTurns, layoutPref } from './lib';
 import { Shell } from './shell';
 import { applyRecentPref } from './lists';
@@ -88,7 +88,18 @@ function signedOut() {
 function App() {
   const [me, setMe] = useState<Me | null | false>(null);
   useEffect(() => {
-    api<Me>('GET', '/_tw/api/me').then(signedIn).then(setMe, () => setMe(false));
+    let gone = false;
+    let retry = 0;
+    // Only the server can say you're not logged in. If it can't be reached (a forward still coming up), ask again.
+    const start = () =>
+      api<Me>('GET', '/_tw/api/me', undefined, { timeoutMs: 10_000 })
+        .then(signedIn)
+        .then(setMe, (e) => {
+          if (gone) return;
+          if (e instanceof ApiError && e.status === 401) setMe(false);
+          else retry = window.setTimeout(start, 1500);
+        });
+    void start();
     const refreshMe = () => api<Me>('GET', '/_tw/api/me').then(setMe, () => {});
     const out = () => {
       signedOut();
@@ -97,6 +108,8 @@ function App() {
     addEventListener('tw:me', refreshMe);
     addEventListener('tw:logout', out);
     return () => {
+      gone = true;
+      clearTimeout(retry);
       removeEventListener('tw:me', refreshMe);
       removeEventListener('tw:logout', out);
     };

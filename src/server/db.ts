@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
@@ -156,7 +157,14 @@ create table if not exists auth_tokens (
   user_id integer not null references users(id) on delete cascade,
   expires_at integer not null
 );
+create table if not exists meta (key text primary key, value text not null);
 `);
+
+/** Tells this tmux-web apart from any other one; made up once, kept in the database. */
+export const instanceId: string = (() => {
+  db.prepare("insert or ignore into meta (key, value) values ('instance', ?)").run(crypto.randomBytes(4).toString('hex'));
+  return (db.prepare("select value from meta where key = 'instance'").get() as { value: string }).value;
+})();
 
 function addColumn(table: string, col: string, ddl: string) {
   const cols = (db.prepare(`pragma table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
@@ -252,6 +260,7 @@ export const q = {
      where t.token_hash = ? and t.expires_at > ? and u.disabled = 0`,
   ),
   insertToken: db.prepare('insert into auth_tokens (token_hash, user_id, expires_at) values (?, ?, ?)'),
+  renewToken: db.prepare('update auth_tokens set expires_at = ? where token_hash = ?'),
   deleteToken: db.prepare('delete from auth_tokens where token_hash = ?'),
   deleteUserTokens: db.prepare('delete from auth_tokens where user_id = ?'),
   purgeTokens: db.prepare('delete from auth_tokens where expires_at <= ?'),
