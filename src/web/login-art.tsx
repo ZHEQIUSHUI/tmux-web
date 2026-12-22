@@ -174,7 +174,7 @@ const LEAF = ['#4a7a2c', '#3e6e2a', '#5a8a30', '#36622a', '#6a9036'].map(rgb);
 const BARK = rgb('#6a5442');
 
 /** Shade every leaf and limb for the hour as one SVG string: a few thousand nodes, drawn once. */
-function paint(t: Tree, L: Look) {
+function paint(t: Tree, L: Look, W: number, H: number) {
   const ln = Math.hypot(L.lx, L.ly, 0.7);
   const lv = [L.lx / ln, -L.ly / ln, 0.7 / ln];
   const lit = (alb: RGB, amb: number, sun: number) => alb.map((v, i) => v * (L.amb[i] * 2.2 * amb + L.sun[i] * 1.5 * sun)) as RGB;
@@ -188,12 +188,24 @@ function paint(t: Tree, L: Look) {
     const d = (nx * lv[0] + ny * lv[1] + (nz / nl) * lv[2]) * 0.8 + 0.2;
     // Inside the crown is shaded by the leaves around it; leaves turned from the sun still glow a little through.
     const ao = Math.min(1, 0.35 + (0.5 * Math.hypot(l.x - t.cx, l.y - t.cy)) / t.R + 0.25 * l.z);
-    const c = lit(LEAF[l.k], ao, d > 0 ? d * ao : -d * 0.12);
-    return `<use href="#lf" fill="${hex(c)}" transform="translate(${f(l.x)} ${f(l.y)})rotate(${f(l.a)})scale(${f(l.s)})"/>`;
+    return hex(lit(LEAF[l.k], ao, d > 0 ? d * ao : -d * 0.12));
   };
-  const back: string[] = [];
-  const front: string[] = [];
-  for (const l of t.leaves) (l.z < 0 ? back : front).push(leaf(l));
+  // The crown is cut into slices by direction, front and back, each its own layer that the wind moves on
+  // its own; moving a whole layer costs nothing to redraw, where moving thousands of leaves would.
+  const SLICES = 5;
+  const back: string[] = Array(SLICES).fill('');
+  const front: string[] = Array(SLICES).fill('');
+  const color = new Map<Leaf, string>();
+  for (const l of t.leaves) {
+    const c = leaf(l);
+    color.set(l, c);
+    const k = Math.min(SLICES - 1, Math.floor(((Math.atan2(l.y - t.cy, l.x - t.cx) + Math.PI) / (2 * Math.PI)) * SLICES));
+    (l.z < 0 ? back : front)[k] += `<use href="#lf" fill="${c}" transform="translate(${f(l.x)} ${f(l.y)})rotate(${f(l.a)})scale(${f(l.s)})"/>`;
+  }
+  const origin = (k: number) => {
+    const a = -Math.PI + ((k + 0.5) * 2 * Math.PI) / SLICES;
+    return `${f(((t.cx + Math.cos(a) * t.R * 0.3) / W) * 100)}% ${f(((t.cy + Math.sin(a) * t.R * 0.3) / H) * 100)}%`;
+  };
   const bark = hex(lit(BARK, 0.7, 0.15));
   const hi = hex(lit(BARK, 0.6, 0.75));
   const limbs = t.twigs.map(({ pts, w0, w1, a }) => {
@@ -220,7 +232,35 @@ function paint(t: Tree, L: Look) {
   const bx = t.twigs[0].pts[0];
   const top = f(t.by - w * 1.1);
   const roots = `<path d="M${f(bx - w * 1.5)} ${f(t.by + 4)}C${f(bx - w * 0.6)} ${f(t.by - w * 0.1)} ${f(bx - w * 0.4)} ${f(t.by - w * 0.5)} ${f(bx - w * 0.36)} ${top}L${f(bx + w * 0.36)} ${top}C${f(bx + w * 0.4)} ${f(t.by - w * 0.5)} ${f(bx + w * 0.6)} ${f(t.by - w * 0.1)} ${f(bx + w * 1.6)} ${f(t.by + 4)}Z"/>`;
-  return `<defs><path id="lf" d="M0 0C.3-.36.72-.4 1 0C.72.4.3.36 0 0Z"/></defs><g>${back.join('')}</g><g fill="${bark}">${roots}${limbs.join('')}</g><g>${front.join('')}</g>`;
+  // A few leaves torn off the rim of the crown now and then, tumbling downwind to the grass.
+  const r = seeded(99);
+  const rim = t.leaves.filter((l) => l.z > 0 && Math.hypot(l.x - t.cx, l.y - t.cy) > t.R * 0.7);
+  let fall = '';
+  for (let i = 0; i < 8 && rim.length; i++) {
+    const l = rim[(r() * rim.length) | 0];
+    const dx = t.R * (0.5 + r() * 0.9);
+    const dy = t.by - 10 - r() * 20 - l.y;
+    const sw = t.R * (0.08 + r() * 0.1);
+    const path = `M${f(l.x)} ${f(l.y)}c${f(dx * 0.2 + sw)} ${f(dy * 0.15)} ${f(dx * 0.3 - sw)} ${f(dy * 0.35)} ${f(dx * 0.45)} ${f(dy * 0.5)}s${f(dx * 0.35 - sw)} ${f(dy * 0.3)} ${f(dx * 0.55)} ${f(dy * 0.5)}`;
+    const dur = f(14 + r() * 12);
+    const at = { dur: `${dur}s`, begin: `${f(-r() * dur)}s`, rep: 'repeatCount="indefinite"' };
+    const s = f(l.s * 1.5);
+    fall +=
+      `<g opacity="0"><animateMotion path="${path}" dur="${at.dur}" begin="${at.begin}" keyPoints="0;1;1" keyTimes="0;.5;1" calcMode="linear" ${at.rep}/>` +
+      `<animate attributeName="opacity" values="0;1;1;0;0" keyTimes="0;.03;.44;.5;1" dur="${at.dur}" begin="${at.begin}" ${at.rep}/>` +
+      `<g><animateTransform attributeName="transform" type="rotate" values="0;360" dur="${f(2.5 + r() * 2.5)}s" ${at.rep}/>` +
+      `<animateTransform attributeName="transform" type="scale" values="1 1;1 -.4;1 1" dur="${f(1.2 + r())}s" additive="sum" ${at.rep}/>` +
+      `<use href="#lf" fill="${color.get(l)}" transform="scale(${s})translate(-.5 0)"/></g></g>`;
+  }
+  const layer = (html: string, k = -1) => ({ html, k, origin: k < 0 ? '' : origin(k) });
+  return {
+    layers: [
+      ...back.map((h, k) => layer(h, k)),
+      layer(`<defs><path id="lf" d="M0 0C.3-.36.72-.4 1 0C.72.4.3.36 0 0Z"/></defs><g fill="${bark}">${roots}${limbs.join('')}</g>`),
+      ...front.map((h, k) => layer(h, k + SLICES)),
+    ],
+    fall,
+  };
 }
 
 const lit2 = (alb: RGB, L: Look, sun: number) => alb.map((v, i) => v * (L.amb[i] * 1.6 + L.sun[i] * 1.2 * sun)) as RGB;
@@ -284,7 +324,7 @@ export function LoginScene() {
   const step = Math.round(hour * 4) / 4;
   const L = useMemo(() => lookAt(step), [step]);
   const tree = useMemo(() => grow(W, H), [W, H]);
-  const art = useMemo(() => paint(tree, L), [tree, L]);
+  const art = useMemo(() => paint(tree, L, W, H), [tree, L, W, H]);
   const ground = useMemo(() => land(W, H, L), [W, H, L]);
   // The suns weave in and out along the top of the crown.
   const half = Math.min(tree.R * 1.3, W * 0.46);
@@ -332,7 +372,19 @@ export function LoginScene() {
         </g>
         <g dangerouslySetInnerHTML={{ __html: ground.back }} />
       </svg>
-      <svg class="login-tree" viewBox={box} preserveAspectRatio="none" dangerouslySetInnerHTML={{ __html: art }} />
+      <div class="login-tree">
+        {art.layers.map(({ html, k, origin }) => (
+          <svg
+            viewBox={box}
+            preserveAspectRatio="none"
+            class={k < 0 ? undefined : 'tw-wind'}
+            // Each slice gets its own rhythm, so gusts never move the crown in step.
+            style={k < 0 ? undefined : `transform-origin:${origin};animation-name:tw-wind-${k % 3};animation-duration:${f(4.3 + ((k * 7) % 10) * 0.53)}s;animation-delay:${f(-k * 1.7)}s`}
+            dangerouslySetInnerHTML={{ __html: html }}
+          />
+        ))}
+      </div>
+      <svg class="tw-falling" viewBox={box} preserveAspectRatio="none" dangerouslySetInnerHTML={{ __html: art.fall }} />
       {/* The suns' light spilling over the leaves in front of them. */}
       <svg class="login-glow" viewBox={box} preserveAspectRatio="none">
         <g transform={`translate(${f(ox)} ${f(oy)}) rotate(-10)`} opacity={f(0.45 * k)}>

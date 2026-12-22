@@ -171,6 +171,8 @@ select:focus {
   height: 100%;
 }
 .login-tree {
+  position: absolute;
+  inset: 0;
   transform-origin: 50% 96%;
   animation: tw-sway 9s ease-in-out infinite alternate;
   will-change: transform;
@@ -202,10 +204,79 @@ select:focus {
     opacity: 0.25;
   }
 }
+/* the wind in the crown: each slice leans downwind in uneven gusts with lulls between */
+.tw-wind {
+  animation: tw-wind-0 5s ease-in-out infinite;
+  will-change: transform;
+}
+@keyframes tw-wind-0 {
+  0%,
+  100% {
+    transform: none;
+  }
+  15% {
+    transform: rotate(0.9deg) translate(2px, 0);
+  }
+  30% {
+    transform: rotate(-0.2deg);
+  }
+  45% {
+    transform: rotate(1.4deg) translate(3px, -1px);
+  }
+  62% {
+    transform: rotate(0.3deg);
+  }
+  80% {
+    transform: rotate(0.8deg) translate(1px, 0);
+  }
+}
+@keyframes tw-wind-1 {
+  0%,
+  100% {
+    transform: none;
+  }
+  22% {
+    transform: rotate(-0.6deg) translate(-1px, 1px);
+  }
+  40% {
+    transform: rotate(1.1deg) translate(2px, 0);
+  }
+  58% {
+    transform: rotate(0.4deg);
+  }
+  74% {
+    transform: rotate(1.6deg) translate(3px, -1px);
+  }
+}
+@keyframes tw-wind-2 {
+  0%,
+  100% {
+    transform: none;
+  }
+  12% {
+    transform: rotate(0.5deg) translate(1px, 0);
+  }
+  35% {
+    transform: rotate(1.3deg) translate(2px, -1px);
+  }
+  50% {
+    transform: rotate(-0.4deg);
+  }
+  68% {
+    transform: rotate(0.7deg) translate(1px, 1px);
+  }
+  86% {
+    transform: rotate(-0.1deg);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .login-tree,
+  .tw-wind,
   .tw-twinkle {
     animation: none;
+  }
+  .tw-falling {
+    display: none;
   }
 }
 .login-box {
