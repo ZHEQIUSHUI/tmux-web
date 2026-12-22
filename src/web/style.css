@@ -159,7 +159,8 @@ select:focus {
   display: block;
   flex: none;
   width: 100%;
-  height: min(60vh, 640px);
+  /* leaves room for the form and the two rows under it */
+  height: min(60vh, 640px, max(45vh, 100vh - 390px));
   opacity: 0;
   transition: opacity 0.9s ease;
 }
@@ -224,6 +225,29 @@ select:focus {
   margin-top: 4px;
   display: grid;
   place-items: center;
+}
+.login-moment {
+  width: 100%;
+  margin-top: 22px;
+  display: grid;
+  gap: 6px;
+}
+.login-moment > div {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+}
+.login-moment button {
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dim);
+  font-size: 13px;
+}
+.login-moment button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
 }
 .shake {
   animation: shake 0.35s ease;

@@ -91,18 +91,34 @@ function seasonAt(d: Date) {
 }
 type Season = ReturnType<typeof seasonAt>;
 
-/** The light at this moment of this season. */
-function lightAt(d: Date, s: Season) {
+/** The light at this moment of this season; `fixed`: at this hour of the DAY table instead. */
+function lightAt(d: Date, s: Season, fixed?: number) {
   const t = d.getHours() + d.getMinutes() / 60 - 12;
   const far = Math.abs(t);
   const m = far < s.halfDay ? (far * 6.1) / s.halfDay : 6.1 + ((far - s.halfDay) * 5.9) / (12 - s.halfDay);
-  const day = dayAt(12 + Math.sign(t) * m);
+  const day = dayAt(fixed ?? 12 + Math.sign(t) * m);
   // Snow clouds take the colour out of the sky.
   const pale = (c: number[], k: number) => {
     const g = c[0] * 0.25 + c[1] * 0.55 + c[2] * 0.2;
     return c.map((v, i) => v + (g * [1, 1.2, 1.3][i] - v) * k * s.snow);
   };
   return { ...day, top: pale(day.top, 0.6), mid: pale(day.mid, 0.6), low: pale(day.low, 0.4), amb: pale(day.amb, 0.7), power: day.power * (1 - 0.2 * s.snow) };
+}
+
+/** What to show instead of the real date (month, day) and hour (as in DAY); left out: the real one. */
+export interface Moment {
+  date?: [number, number];
+  hour?: number;
+}
+function sceneAt(m: Moment) {
+  const now = new Date();
+  const season = seasonAt(m.date ? new Date(now.getFullYear(), m.date[0] - 1, m.date[1]) : now);
+  return { season, day: lightAt(now, season, m.hour) };
+}
+/** `a` moved toward `b` by `k` (0–1), number by number. */
+function toward<T extends object>(a: T, b: T, k: number): T {
+  const mix = (x: any, y: any): any => (Array.isArray(x) ? x.map((v, i) => mix(v, y[i])) : x + (y - x) * k);
+  return Object.fromEntries(Object.entries(a).map(([n, v]) => [n, mix(v, (b as any)[n])])) as T;
 }
 
 // ---------------- the tree ----------------
@@ -472,8 +488,14 @@ const TINT = [
 const WEIGHT = [1.15, 1, 0.82];
 const TRAIL_LEN = 170;
 
-/** Draw into `canvas` until the returned function is called. Returns null where WebGL 2 is missing. */
-export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() => void) | null {
+export interface Scene {
+  /** show another season or hour; the picture drifts over to it */
+  show(m: Moment): void;
+  stop(): void;
+}
+
+/** Draw into `canvas` until stopped. Returns null where WebGL 2 is missing. */
+export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment: Moment): Scene | null {
   const ctx = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'low-power' });
   if (!ctx) return null;
   const gl = ctx;
@@ -614,8 +636,9 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() =>
   const sunCol = new Float32Array(9);
   const sunSize = new Float32Array(3);
   let [bg, sinceDay] = [[1, 1, 1], 9];
-  let season = seasonAt(new Date());
-  let day = lightAt(new Date(), season);
+  let goal = sceneAt(moment);
+  let { season, day } = goal;
+  let drift = 0; // seconds left of the change to a newly picked moment
 
   const step = (dt: number) => {
     advance(sys, dt);
@@ -751,7 +774,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() =>
         use(P.grass);
         gl.drawArrays(gl.TRIANGLES, 0, blades.length / 5);
         gl.disable(gl.DEPTH_TEST);
-        const flies = season.flies * day.stars > 0.01;
+        const flies = season.flies * day.stars > Math.max(0.01, season.snow);
         if (flies || season.snow > 0.01) {
           gl.enable(gl.BLEND);
           gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -802,10 +825,15 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() =>
     sinceDay += dt;
     if (sinceDay > 1) {
       sinceDay = 0;
-      const d = new Date();
-      season = seasonAt(d);
-      day = lightAt(d, season);
+      goal = sceneAt(moment);
+      if (!drift) ({ season, day } = goal);
       bg = (getComputedStyle(page).backgroundColor.match(/[\d.]+/g) ?? [255, 255, 255]).slice(0, 3).map((v) => +v / 255);
+    }
+    if (drift) {
+      drift = still ? 0 : Math.max(0, drift - dt);
+      const k = drift ? 1 - Math.exp(-dt * 3.5) : 1;
+      season = toward(season, goal.season, k);
+      day = toward(day, goal.day, k);
     }
     if (!still) step(dt);
     place();
@@ -837,7 +865,15 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() =>
     seen = slow = 0;
   };
   document.addEventListener('visibilitychange', shown);
-  return () => {
+  const show = (m: Moment) => {
+    moment = m;
+    goal = sceneAt(m);
+    drift = 2;
+    if (!still) return;
+    clearTimeout(timer);
+    frame(performance.now());
+  };
+  const stop = () => {
     cancelAnimationFrame(raf);
     clearTimeout(timer);
     ro.disconnect();
@@ -845,4 +881,5 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement): (() =>
     document.removeEventListener('visibilitychange', shown);
     gl.getExtension('WEBGL_lose_context')?.loseContext();
   };
+  return { show, stop };
 }

@@ -9,7 +9,8 @@ import { clearChats, loadChats } from './chat-store';
 import { clearSessionSnapshot } from './session-store';
 import './style.css';
 import { Lightbox } from './lightbox';
-import { LoginScene } from './login-art';
+import { LoginScene, MomentPicker } from './login-art';
+import type { Moment } from './login-scene';
 
 // ---------------- login ----------------
 
@@ -18,6 +19,7 @@ function Login({ onLogin }: { onLogin: (m: Me) => void }) {
   const [busy, setBusy] = useState(false);
   const [show, setShow] = useState(false);
   const [shake, setShake] = useState(0);
+  const [moment, setMoment] = useState<Moment>({});
   const submit = async (e: Event) => {
     e.preventDefault();
     const f = new FormData(e.target as HTMLFormElement);
@@ -34,7 +36,7 @@ function Login({ onLogin }: { onLogin: (m: Me) => void }) {
   };
   return (
     <div class="login">
-      <LoginScene />
+      <LoginScene moment={moment} />
       <div class="login-box">
         <h1>tmux-web</h1>
         <p class="login-sub">登录后管理你的 agent 会话</p>
@@ -51,6 +53,7 @@ function Login({ onLogin }: { onLogin: (m: Me) => void }) {
             {busy ? <span class="spinner" /> : '登录'}
           </button>
         </form>
+        <MomentPicker moment={moment} onPick={setMoment} />
       </div>
     </div>
   );
