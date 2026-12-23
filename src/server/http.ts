@@ -34,7 +34,7 @@ export function sendBody(req: IncomingMessage, res: ServerResponse, status: numb
   }
 }
 
-export async function readJson(req: IncomingMessage, limit = 1024 * 1024): Promise<any> {
+export async function readText(req: IncomingMessage, limit = 1024 * 1024): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const c of req) {
@@ -42,9 +42,14 @@ export async function readJson(req: IncomingMessage, limit = 1024 * 1024): Promi
     if (size > limit) throw new HttpError(413, 'body too large');
     chunks.push(c);
   }
-  if (!size) return {};
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+export async function readJson(req: IncomingMessage, limit = 1024 * 1024): Promise<any> {
+  const text = await readText(req, limit);
+  if (!text) return {};
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(text);
   } catch {
     throw new HttpError(400, 'invalid json');
   }

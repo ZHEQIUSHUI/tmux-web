@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { config } from './config.js';
-import { db, groupIdsOf, q, type Agent, type FolderRow, type HostRow, type Role, type SessionRow, type Share, type UserRow } from './db.js';
+import { freeName, instanceId, db, groupIdsOf, q, type Agent, type FolderRow, type HostRow, type Role, type SessionRow, type Share, type UserRow } from './db.js';
 import { createApiToken, clientIp, currentUser, endSession, isSecureRequest, hashPassword, renewSession, loginLockedFor, recordLogin, sameOrigin, startSession, verifyLogin, verifyPassword } from './auth.js';
-import { HttpError, readJson, sendBody, sendJson, serveStatic, Sse } from './http.js';
+import { HttpError, readJson, readText, sendBody, sendJson, serveStatic, Sse } from './http.js';
 import { ensureSshKey, forgetHost, getHost, publicKey, type Host } from './host.js';
 import {
   accessOf,
@@ -43,6 +43,7 @@ import { shrink, thumbWidth } from './thumb.js';
 import { hostStats } from './stats.js';
 import { latestVersion, releaseFile } from './app-updates.js';
 import { notices, noticesFor, visible, visible as visibleNotice, type Notice } from './notify.js';
+import { allowMore, MailError, markMail, pump, send as sendMail, sessionOfThread, sessionOfToken, waitingFor } from './mail.js';
 import { parsePreviewPath, previewCookie, proxyHttp, proxyUpgrade, readPreviewCookie, type ProxyTarget } from './proxy.js';
 
 // ---------- helpers ----------
@@ -208,6 +209,13 @@ route('PATCH', '/_tw/api/sessions/:id', async (req, res, [id]) => {
     q.setNote.run(b.note.trim().slice(0, 500), row.id);
     hub.emit('list');
   }
+  if (typeof b.agentMail === 'boolean') {
+    q.setAgentMail.run(b.agentMail ? 1 : 0, row.id);
+    row.agent_mail = b.agentMail ? 1 : 0;
+    const live = getLive(row.id);
+    if (live) live.row.agent_mail = row.agent_mail;
+    hub.emit('list');
+  }
   if (typeof b.args === 'string') {
     updateSession(row.id, { args: b.args.replace(/[\r\n]/g, ' ').trim().slice(0, 500) });
   }
@@ -217,8 +225,11 @@ route('PATCH', '/_tw/api/sessions/:id', async (req, res, [id]) => {
   const changesMore = b.name !== undefined || b.groupId !== undefined || b.share !== undefined;
   if (!changesMore) return sendJson(req, res, 200, { ok: true });
   if (!canManageSession(user, row)) throw new HttpError(403, '只有创建者可以修改');
+  const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 60) : undefined;
+  // agents address each other by name; a session of the user's may already have this one
+  if (name && freeName(row.owner_id, name, row.id) !== name.replace(/\s+/g, ' ')) throw new HttpError(409, `已经有叫「${name}」的会话了，换个名字`);
   updateSession(row.id, {
-    name: typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 60) : undefined,
+    name: name?.replace(/\s+/g, ' '),
     groupId: b.groupId === undefined ? undefined : b.groupId ? Number(b.groupId) : null,
     share: ['none', 'view', 'control'].includes(b.share) ? b.share : undefined,
   });
@@ -338,7 +349,8 @@ route('GET', '/_tw/api/sessions/:id/messages', async (req, res, [id], url) => {
   const until = url.searchParams.has('until') ? Number(url.searchParams.get('until')) : null;
   try {
     // log: which conversation this is (a /clear starts a new log), so a client cache can tell
-    sendJson(req, res, 200, { ...(await readPage(row.agent, live.host, file, before, limit, until)), log: transcriptLogKey(row.agent, file) });
+    const page = await readPage(row.agent, live.host, file, before, limit, until);
+    sendJson(req, res, 200, { ...page, items: markMail(row.id, page.items), log: transcriptLogKey(row.agent, file) });
   } catch (e: any) {
     // the log was deleted (Claude Code removes logs unused for cleanupPeriodDays, 30 by default):
     // say so instead of an error; anything the agent writes from now on shows up as usual
@@ -364,7 +376,7 @@ route('GET', '/_tw/api/sessions/:id/message', async (req, res, [id], url) => {
   const { row, live } = sessionFor(requireUser(req), id, 'view');
   const file = await live.transcriptPath();
   if (!file || !live.host) throw new HttpError(404, 'no transcript');
-  sendJson(req, res, 200, await readFull(row.agent, live.host, file, Number(url.searchParams.get('off'))));
+  sendJson(req, res, 200, markMail(row.id, await readFull(row.agent, live.host, file, Number(url.searchParams.get('off')))));
 });
 
 // ---------- files (read-only) ----------
@@ -670,7 +682,7 @@ function followSession(row: SessionRow, live: LiveSession, offset: number, log: 
     stopFollow = followLog(row.agent, host, file, offset, (items, end) => {
       const maxAt = items.reduce((m, it) => (it.at && it.at > m ? it.at : m), 0);
       if (maxAt) live.touch(maxAt);
-      send('msg', items, end);
+      send('msg', markMail(row.id, items), end);
     });
   };
   if (row.agent !== 'bash') void waitForLog();
@@ -759,6 +771,95 @@ route('POST', '/_tw/api/sessions/:id/input', async (req, res, [id]) => {
     }
   });
   sendJson(req, res, 200, dedup ? { ok: true, dedup: true } : { ok: true });
+});
+
+// --- messages between agents (the `tw` command; docs/API.md) ---
+
+route('GET', '/_tw/api/agent/ping', (_req, res) => void res.end(`tmux-web ${instanceId}`));
+
+/** Who asks: an agent, by its session's token, or a script or the page, by the user's login. */
+async function mailSender(req: IncomingMessage) {
+  const token = req.headers['x-tw-session'];
+  if (typeof token === 'string') {
+    let row = sessionOfToken(token);
+    if (!row) throw new HttpError(401, '这个会话已经不在 tmux-web 里了');
+    const thread = req.headers['x-tw-thread'];
+    if (typeof thread === 'string') row = await sessionOfThread(row, thread);
+    if (!row) throw new HttpError(404, '没有认出这是哪个会话');
+    return { ownerId: row.owner_id, row, label: row.name };
+  }
+  return { ownerId: requireUser(req).id, row: null, label: '脚本' };
+}
+/** `tw` prints what comes back, so it gets plain text; others get JSON. */
+function mailAnswer(req: IncomingMessage, res: ServerResponse, status: number, text: string, data: object) {
+  if (!req.headers['x-tw-session']) return sendJson(req, res, status, data);
+  res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' }).end(text);
+}
+async function mailRoute(req: IncomingMessage, res: ServerResponse, fn: () => Promise<void>) {
+  try {
+    await fn();
+  } catch (e: any) {
+    if (!(e instanceof MailError || e instanceof HttpError)) throw e;
+    mailAnswer(req, res, e.status, e.message, { error: e.message });
+  }
+}
+
+const MAIL_STATUS: Record<string, string> = { idle: '空闲', busy: '运行中', waiting: '等用户确认', offline: '离线', dead: '已结束', starting: '连接中' };
+
+route('GET', '/_tw/api/agent/whoami', (req, res) =>
+  mailRoute(req, res, async () => {
+    const { row } = await mailSender(req);
+    mailAnswer(req, res, 200, 'ok', { id: row?.id ?? null, name: row?.name ?? null });
+  }),
+);
+
+route('GET', '/_tw/api/agent/sessions', (req, res) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    const hosts = new Map(q.hosts.all().map((h) => [h.id, h.name]));
+    const list = q.sessions
+      .all()
+      .filter((s) => s.owner_id === me.ownerId && s.agent !== 'bash' && s.agent_mail)
+      .map((s) => ({ id: s.id, name: s.name, agent: s.agent, host: hosts.get(s.host_id) ?? '', cwd: s.cwd, note: s.note, status: getLive(s.id)?.status ?? 'dead', self: s.id === me.row?.id }));
+    const text = list.map((s) => `${s.name}${s.self ? '（你自己）' : ''}\t${s.agent}\t${s.host}\t${MAIL_STATUS[s.status] ?? s.status}\t${s.cwd}${s.note ? `\t${s.note.replace(/\s+/g, ' ').slice(0, 80)}` : ''}`).join('\n');
+    mailAnswer(req, res, 200, `会话名\tagent\t主机\t状态\t目录\t备注\n${text}`, list);
+  }),
+);
+
+route('POST', '/_tw/api/agent/send', (req, res) =>
+  mailRoute(req, res, async () => {
+    const from = await mailSender(req);
+    let b: { to?: unknown; text?: unknown; now?: unknown };
+    if (String(req.headers['content-type']).startsWith('application/x-www-form-urlencoded')) {
+      b = Object.fromEntries(new URLSearchParams(await readText(req)));
+      b.now = b.now === '1';
+    } else b = await readJson(req);
+    const m = sendMail(from, String(b.to ?? ''), String(b.text ?? ''), b.now === true);
+    // a free session gets it right away: say so if it does
+    await Promise.race([pump(m.to_id), new Promise((r) => setTimeout(r, 4000))]);
+    const now = q.mailByUid.get(m.uid)!;
+    const why = now.status === 'queued' ? ((await waitingFor(m.to_id)).find((w) => w.uid === m.uid)?.why ?? '') : '';
+    const text = now.status === 'sent' ? `已送达「${m.to_name}」` : now.status === 'failed' ? `没有送达：${now.error}` : `已排队，之后自动送达「${m.to_name}」（对方${why || '前面还有消息'}）`;
+    mailAnswer(req, res, now.status === 'failed' ? 502 : 200, text, { id: m.uid, to: m.to_name, status: now.status, why });
+  }),
+);
+
+/** Messages waiting to be typed into a session, for the page. */
+route('GET', '/_tw/api/sessions/:id/mail', async (req, res, [id]) => {
+  const { row } = sessionFor(requireUser(req), id, 'view');
+  sendJson(req, res, 200, await waitingFor(row.id));
+});
+route('DELETE', '/_tw/api/sessions/:id/mail/:uid', (req, res, [id, uid]) => {
+  const { row } = sessionFor(requireUser(req), id, 'control');
+  q.cancelMail.run(uid, row.id);
+  hub.emit('list');
+  sendJson(req, res, 200, { ok: true });
+});
+/** Two agents have gone back and forth for long: let them go on. */
+route('POST', '/_tw/api/sessions/:id/mail/continue', (req, res, [id]) => {
+  const { row } = sessionFor(requireUser(req), id, 'control');
+  allowMore(row.id);
+  sendJson(req, res, 200, { ok: true });
 });
 
 /**
@@ -1336,7 +1437,7 @@ function attachTerminal(ws: WebSocket, live: NonNullable<ReturnType<typeof getLi
   begin();
 
   ws.on('message', (data, isBinary) => {
-    if (isBinary) return canWrite && live.write(data as Buffer);
+    if (isBinary) return canWrite && live.typed(data as Buffer);
     try {
       const msg = JSON.parse(String(data));
       // lets a phone coming back from sleep check whether this socket is still alive

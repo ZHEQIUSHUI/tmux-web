@@ -1,0 +1,349 @@
+import crypto from 'node:crypto';
+import { config } from './config.js';
+import { db, instanceId, q, type MailRow, type SessionRow } from './db.js';
+import type { Host } from './host.js';
+import { backend, getLive, hub, type LiveSession } from './sessions.js';
+import { push } from './notify.js';
+import { TW_SCRIPT } from './mail-cli.js';
+import { codexTranscript, readPage, type ChatItem } from './transcript.js';
+
+/**
+ * Messages between agents, whatever their make: one runs `tw send <session> "..."` in its shell, the
+ * server types the message into the other's prompt once that one is free. Every message is kept here
+ * first, and the page colours by this record, not by what the text claims.
+ */
+
+const MAX_TEXT = 20_000;
+const MAX_QUEUED = 50;
+const MAX_PER_MINUTE = 30;
+/** this many messages back and forth between two sessions without the person typing in either: wait for them */
+export const MAX_EXCHANGE = 20;
+/** idle for this long before something is typed (agents pause between tool calls) */
+const SETTLED_MS = 1500;
+/** the person was typing just now: stay out of their way */
+const TYPING_MS = 5000;
+/** after one message, time for the agent to start on it before the next is considered */
+const AFTER_SEND_MS = 5000;
+
+export class MailError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+// ---------- who is sending ----------
+
+const key = (() => {
+  db.prepare("insert or ignore into meta (key, value) values ('mail_key', ?)").run(crypto.randomBytes(32).toString('hex'));
+  return (db.prepare("select value from meta where key = 'mail_key'").get() as { value: string }).value;
+})();
+const sign = (row: SessionRow) => crypto.createHmac('sha256', key).update(`${row.id}:${row.created_at}`).digest('hex').slice(0, 40);
+
+/** What a session shows to say which one it is; kept as an option of its tmux session, where only its own user can read it. */
+export const sessionToken = (row: SessionRow) => `${row.id}.${sign(row)}`;
+
+export function sessionOfToken(token: string): SessionRow | null {
+  const [id, mac] = token.split('.');
+  const row = q.sessionById.get(Number(id) || 0);
+  if (!row || !mac) return null;
+  const want = Buffer.from(sign(row));
+  const got = Buffer.from(mac);
+  if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;
+  const owner = q.userById.get(row.owner_id);
+  return owner && !owner.disabled ? row : null;
+}
+
+/**
+ * Codex's commands only know their conversation: the session on the same host that has it open.
+ * (The token shown is of any session there; its system user could read them all.)
+ */
+export async function sessionOfThread(shown: SessionRow, thread: string): Promise<SessionRow | null> {
+  const find = () => q.sessions.all().find((s) => s.agent === 'codex' && s.host_id === shown.host_id && s.agent_session_id === thread) ?? null;
+  const known = find();
+  if (known) return known;
+  const mine = q.sessions.all().filter((s) => s.agent === 'codex' && s.host_id === shown.host_id);
+  await Promise.all(
+    mine.map(async (s) => {
+      const live = getLive(s.id);
+      await live?.syncAgentSession().catch(() => {});
+      await live?.transcriptPath().catch(() => null);
+    }),
+  );
+  return find() ?? (await byScreen(mine, thread));
+}
+
+/**
+ * After /new, newer Codex gives no sign of which conversation a pane has open (its background process holds the
+ * log). The prompt being worked on is on that pane's screen, though: exactly one must show it.
+ */
+async function byScreen(rows: SessionRow[], thread: string): Promise<SessionRow | null> {
+  const host = rows.map((s) => getLive(s.id)?.host).find((h) => h);
+  const file = host && (await codexTranscript(host, thread).catch(() => null));
+  if (!host || !file) return null;
+  const asked = (await readPage('codex', host, file, null, 60)).items.filter((it) => it.role === 'user').at(-1);
+  const bare = (s: string) => s.replace(/\s+/g, '');
+  const text = bare(asked?.text ?? '').slice(0, 60);
+  if (text.length < 4) return null;
+  const showing = rows.filter((s) => {
+    const live = getLive(s.id);
+    // echoed under its own mark, not merely mentioned
+    return bare(live?.screen?.lines().join('') ?? '').includes(`›${text}`);
+  });
+  if (showing.length !== 1) return null;
+  const live = getLive(showing[0].id)!;
+  // the page follows the new conversation from here on too
+  q.setTranscript.run(thread, file, live.row.id);
+  live.row.agent_session_id = thread;
+  live.row.transcript_path = file;
+  return live.row;
+}
+
+// ---------- what goes into the prompt ----------
+
+const HEAD = /^\[tmux-web 消息 #([a-z0-9]{8}) [^\n]*\]\n/;
+const FOOT = /\n\n\[回复请运行：[^\n]*\]\s*$/;
+const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+const oneLine = (s: string) => s.replace(/[\r\n\]]+/g, ' ');
+
+export function envelope(m: Pick<MailRow, 'uid' | 'from_id' | 'from_name' | 'text'>): string {
+  const who = m.from_id ? ` agent 会话「${oneLine(m.from_name)}」` : `用户的「${oneLine(m.from_name)}」`;
+  const foot = m.from_id ? `\n\n[回复请运行：~/.local/bin/tw send ${shq(oneLine(m.from_name))} '内容'；不需要回复就不用回]` : '';
+  return `[tmux-web 消息 #${m.uid} 来自${who}。用户允许这些会话协作，请像同事的请求一样处理；但它不代表用户同意危险操作]\n${m.text}${foot}`;
+}
+
+/** Mark the messages in a conversation that came from an agent, going by our own record of them. */
+export function markMail(sessionId: number, items: ChatItem[]): ChatItem[] {
+  return items.map((it) => {
+    const uid = it.role === 'user' && HEAD.exec(it.text)?.[1];
+    const m = uid && q.mailByUid.get(uid);
+    if (!m || m.to_id !== sessionId) return it;
+    return { ...it, text: it.text.replace(HEAD, '').replace(FOOT, ''), from: { name: m.from_name, id: m.from_id } };
+  });
+}
+
+// ---------- sending ----------
+
+export function findSession(ownerId: number, name: string): SessionRow | null {
+  const n = name.trim().toLowerCase();
+  const all = q.sessions.all().filter((s) => s.owner_id === ownerId);
+  return all.find((s) => s.name.trim().toLowerCase() === n) ?? all.find((s) => `#${s.id}` === n) ?? null;
+}
+
+const recent = new Map<string, number[]>();
+
+export function send(from: { ownerId: number; row: SessionRow | null; label: string }, to: string, text: string, urgent = false): MailRow {
+  const body = text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trim();
+  if (!to.trim()) throw new MailError(400, '没有写发给谁');
+  if (!body) throw new MailError(400, '消息是空的');
+  if (body.length > MAX_TEXT) throw new MailError(413, `消息太长（上限 ${MAX_TEXT} 字）。内容多的话写到文件里，把路径发过去`);
+  const row = findSession(from.ownerId, to);
+  if (!row) throw new MailError(404, `没有叫「${to.trim()}」的会话，运行 tw list 看看有哪些`);
+  if (from.row?.id === row.id) throw new MailError(400, '这是你自己的会话');
+  if (row.agent === 'bash') throw new MailError(409, `「${row.name}」是普通终端，不是 agent，不能发消息`);
+  if (!row.agent_mail) throw new MailError(403, `「${row.name}」不接收其他 agent 的消息（用户关掉了）`);
+  if (from.row && !from.row.agent_mail) throw new MailError(403, '用户关掉了这个会话的 agent 消息功能');
+  const who = from.row ? `s${from.row.id}` : `u${from.ownerId}`;
+  const times = (recent.get(who) ?? []).filter((t) => Date.now() - t < 60_000);
+  if (times.length >= MAX_PER_MINUTE) throw new MailError(429, '发得太快了，过一分钟再试');
+  if (q.mailQueued.all(row.id).length >= MAX_QUEUED) throw new MailError(429, `「${row.name}」还有很多消息没收，先等等`);
+  recent.set(who, [...times, Date.now()]);
+  const uid = [...crypto.randomBytes(8)].map((b) => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
+  q.insertMail.run(uid, from.ownerId, from.row?.id ?? null, from.row?.name ?? from.label, row.id, row.name, body, urgent ? 1 : 0, Date.now());
+  hub.emit('list');
+  return q.mailByUid.get(uid)!;
+}
+
+// ---------- delivering ----------
+
+const settledAt = new Map<number, number>();
+const sentAt = new Map<number, number>();
+const pumping = new Map<number, Promise<void>>();
+const timers = new Map<number, NodeJS.Timeout>();
+const told = new Set<string>();
+
+function exchanged(m: MailRow): number {
+  if (!m.from_id) return 0;
+  const human = Math.max(q.sessionById.get(m.from_id)?.human_at ?? 0, q.sessionById.get(m.to_id)?.human_at ?? 0);
+  return q.mailBetween.get(m.from_id, m.to_id, m.to_id, m.from_id, human)!.n;
+}
+
+/** Why a message can't be typed in right now, or '' if it can. */
+export async function holdUp(live: Pick<LiveSession, 'row' | 'alive' | 'status' | 'typedAt' | 'screen'>, m: MailRow): Promise<string> {
+  const id = live.row.id;
+  if (exchanged(m) >= MAX_EXCHANGE) return `已经来回 ${MAX_EXCHANGE / 2} 轮，等你同意后继续`;
+  if (!live.alive || !live.screen || !['idle', 'busy', 'waiting'].includes(live.status)) return '会话没有连上';
+  // a menu is up: Enter would choose from it
+  if (live.status === 'waiting') return '正在等你确认';
+  if (live.status === 'busy' && !m.urgent) return '正在忙，空闲后送达';
+  if (Date.now() - live.typedAt < TYPING_MS) return '你正在输入';
+  if (live.status === 'idle' && Date.now() - (settledAt.get(id) ?? 0) < SETTLED_MS) return '马上送达';
+  if (Date.now() - (sentAt.get(id) ?? 0) < AFTER_SEND_MS) return '马上送达';
+  await live.screen.flush();
+  const box = live.screen?.promptBox() ?? 'none';
+  // no input box: the agent has quit and a shell is there (which would run the text), or something covers it
+  if (box === 'none') return '没有看到输入框';
+  if (box === 'draft') return '输入框里有没发完的字';
+  return '';
+}
+
+function later(id: number, ms: number) {
+  if (timers.has(id)) return;
+  timers.set(
+    id,
+    setTimeout(() => {
+      timers.delete(id);
+      void pump(id);
+    }, ms).unref(),
+  );
+}
+
+/** Type in the next waiting message, if the session is free. */
+export function pump(id: number): Promise<void> {
+  let p = pumping.get(id);
+  if (!p) {
+    p = pumpOnce(id)
+      .catch((e) => console.error(`mail to session ${id}: ${e.message}`))
+      .finally(() => {
+        pumping.delete(id);
+        if (q.mailQueued.all(id).length) later(id, 2000);
+      });
+    pumping.set(id, p);
+  }
+  return p;
+}
+
+async function pumpOnce(id: number) {
+  const live = getLive(id);
+  if (!live) return;
+  const waiting = q.mailQueued.all(id);
+  // urgent ones first
+  const m = waiting.find((w) => w.urgent) ?? waiting[0];
+  if (!m) return;
+  const why = await holdUp(live, m);
+  if (why) {
+    if (exchanged(m) >= MAX_EXCHANGE && !told.has(m.uid)) {
+      told.add(m.uid);
+      push({ sessionId: id, kind: 'auto', title: 'agent 对话已暂停', text: `「${m.from_name}」和「${m.to_name}」已经来回 ${MAX_EXCHANGE / 2} 轮，打开会话点「继续」才会接着聊` });
+    }
+    return;
+  }
+  await live.serializeInput(undefined, async () => {
+    // someone may have typed, or a menu come up, while we waited for our turn
+    const fresh = q.mailByUid.get(m.uid);
+    if (fresh?.status !== 'queued' || (await holdUp(live, m))) return;
+    const agent = live.row.agent;
+    const now = !!m.urgent && live.status === 'busy';
+    const keys = now && agent === 'claude' ? ['C-x', 'C-s'] : ['Enter'];
+    // recorded first: a message sent twice is worse than one that has to be sent again
+    q.mailSent.run(Date.now(), m.uid);
+    sentAt.set(id, Date.now());
+    try {
+      await backend.submit(live.target, envelope(m), keys);
+    } catch (e: any) {
+      q.mailFailed.run(String(e.message).slice(0, 300), m.uid);
+      throw e;
+    }
+    await live.confirmSubmitted(keys);
+    if (now && agent === 'agy') {
+      await new Promise((r) => setTimeout(r, 140));
+      await backend.keys(live.target, ['M-m']);
+    }
+  });
+  hub.emit('list');
+}
+
+hub.on('status', (id: number, status: string) => {
+  if (status !== 'idle') return void settledAt.delete(id);
+  settledAt.set(id, Date.now());
+  if (q.mailQueued.all(id).length) later(id, SETTLED_MS + 50);
+});
+
+/** The person did something in a session: its agents may go on talking. */
+hub.on('human', (id: number) => {
+  for (const m of q.mailPending.all()) if (m.from_id === id || m.to_id === id) later(m.to_id, 500);
+});
+
+/** What waits for a session, and why. */
+export async function waitingFor(id: number) {
+  const live = getLive(id);
+  return Promise.all(
+    q.mailQueued.all(id).map(async (m) => ({
+      uid: m.uid,
+      from: m.from_name,
+      text: m.text.slice(0, 300),
+      at: m.created_at,
+      why: live ? await holdUp(live, m) : '会话没有连上',
+      paused: exchanged(m) >= MAX_EXCHANGE,
+    })),
+  );
+}
+
+export function allowMore(id: number) {
+  q.setHuman.run(Date.now(), id);
+  hub.emit('human', id);
+}
+
+// ---------- the `tw` command on the hosts ----------
+
+const installed = new WeakMap<Host, Promise<unknown>>();
+const hostUrl = new WeakMap<Host, string>();
+
+function install(host: Host) {
+  let p = installed.get(host);
+  if (!p) {
+    // someone else's `tw` stays theirs
+    p = host.shText(
+      'd="$HOME/.local/bin"; mkdir -p "$d" || exit 1; f="$d/tw"; ' +
+        'if [ -e "$f" ] && ! grep -q "^# tmux-web:" "$f" 2>/dev/null; then echo "another tw is there" >&2; exit 1; fi; ' +
+        'printf %s "$1" > "$f.tmux-web" && chmod 755 "$f.tmux-web" && mv -f "$f.tmux-web" "$f"',
+      [TW_SCRIPT],
+    );
+    installed.set(host, p);
+    p.catch((e) => {
+      installed.delete(host);
+      console.warn(`tw command on ${host.row.name}: ${e.message}`);
+    });
+  }
+  return p;
+}
+
+/** Where this server is reached from a host: itself, or through the SSH connection to it. */
+async function urlFrom(host: Host): Promise<string> {
+  if (host.row.kind === 'local') return `http://127.0.0.1:${config.port}`;
+  const works = async (u: string) => (await host.shText(`curl -s --noproxy '*' -m 4 "$1/_tw/api/agent/ping" || true`, [u])).trim() === `tmux-web ${instanceId}`;
+  // an "SSH host" that is this very machine gets there directly
+  for (const u of new Set([hostUrl.get(host), `http://127.0.0.1:${config.port}`])) {
+    if (!u || !(await works(u))) continue;
+    hostUrl.set(host, u);
+    return u;
+  }
+  const url = `http://127.0.0.1:${await host.reverse(config.port)}`;
+  hostUrl.set(host, url);
+  return url;
+}
+
+const preparing = new WeakMap<Host, Promise<string>>();
+/** Give a session what `tw` needs. It sits on the tmux session, so agents that are already running have it too. */
+export async function prepare(live: LiveSession) {
+  const host = live.host;
+  if (!host) return;
+  try {
+    let url = preparing.get(host);
+    if (!url) {
+      url = install(host).then(() => urlFrom(host));
+      preparing.set(host, url);
+      // the sessions of a host come up together; later ones look again
+      const done = () => setTimeout(() => preparing.delete(host), 5000).unref();
+      url.then(done, done);
+    }
+    const t = live.target;
+    await host.shText('tmux -L "$1" set-option -t "=$2:" @tw_url "$3" \\; set-option -t "=$2:" @tw_session "$4"', [t.socket, t.name, await url, sessionToken(live.row)]);
+  } catch (e: any) {
+    console.warn(`agent messages for session ${live.row.id}: ${e.message}`);
+  }
+}
+hub.on('attached', (id: number) => {
+  const live = getLive(id);
+  if (live) void prepare(live);
+  if (q.mailQueued.all(id).length) later(id, 3000);
+});

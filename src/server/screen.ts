@@ -355,6 +355,40 @@ export class Screen {
   }
 
   /**
+   * The agent's input box (Claude Code, AGY or Codex): empty, with something typed on any of its lines, or not
+   * on screen: a menu covers it, or the agent has quit and a shell would run what is typed.
+   */
+  promptBox(): 'none' | 'empty' | 'draft' {
+    const buf = this.term.buffer.active;
+    const at = (y: number) => buf.getLine(buf.viewportY + y);
+    const textAt = (y: number) => at(y)?.translateToString(true) ?? '';
+    let last = this.term.rows - 1;
+    while (last > 0 && !textAt(last).trim()) last--;
+    for (let y = last; y >= Math.max(1, last - 25); y--) {
+      if (!/^[❯>›](\s|$)/.test(textAt(y))) continue;
+      let bottom = y + 1;
+      if (SEPARATOR.test(textAt(y - 1))) {
+        while (bottom <= last && !SEPARATOR.test(textAt(bottom))) bottom++;
+        if (bottom > last) return 'none';
+      } else if (textAt(y)[0] === '›') {
+        // older Codex: no lines around the box, only its status line ("model · folder") below, the last thing on screen
+        bottom = last;
+        if (bottom <= y || !textAt(last).includes(' · ') || textAt(last - 1).trim() || /^›\s*\d+\. /.test(textAt(y))) return 'none';
+      } else continue;
+      if (/Press up to edit queued messages|\(shift\+tab to cycle\)/i.test(textAt(y))) return 'empty';
+      for (let yy = y; yy < bottom; yy++) {
+        const line = at(yy);
+        for (let x = yy === y ? 1 : 0; line && x < line.length; x++) {
+          const cell = line.getCell(x);
+          if (cell?.getChars().trim() && !cell.isDim()) return 'draft';
+        }
+      }
+      return 'empty';
+    }
+    return 'none';
+  }
+
+  /**
    * Claude Code or AGY's UI is up: its input box (❯ or > under a box line) is on screen, below
    * the line where `launch` was typed if that is still visible (the old UI can linger above it).
    */

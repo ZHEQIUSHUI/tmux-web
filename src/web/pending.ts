@@ -119,7 +119,7 @@ export function reconcilePending(
   items: ChatItem[],
   opts: { log?: string; allowFallback?: boolean } = {},
 ): Pending[] {
-  const users = items.filter((i) => i.role === 'user');
+  const users = items.filter((i) => i.role === 'user' && !i.from);
   if (!users.length || !ps.length) return ps;
   let left = [...ps];
   for (const it of users) {

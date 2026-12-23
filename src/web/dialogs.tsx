@@ -419,6 +419,7 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
   const [args, setArgs] = useState(initialArgs);
   const argsChanged = args.trim() !== initialArgs;
   const initAc = session.autoContinue ?? { enabled: false, intervalMin: 30, prompt: '继续', maxRetries: 16 };
+  const [mail, setMail] = useState(session.agentMail !== false);
   const [acEnabled, setAcEnabled] = useState(initAc.enabled);
   const [acInterval, setAcInterval] = useState(String(initAc.intervalMin));
   const [acPrompt, setAcPrompt] = useState(initAc.prompt);
@@ -458,6 +459,7 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
         patch.note = f.note ?? '';
         if (session.agent !== 'bash') {
           patch.args = args.trim();
+          patch.agentMail = mail;
           patch.autoContinue = {
             enabled: acEnabled,
             intervalMin: Math.max(1, Math.min(240, Math.round(Number(acInterval) || 30))),
@@ -568,6 +570,10 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
               />
             </label>
             {ARG_PRESETS[session.agent] && <ArgPresets presets={ARG_PRESETS[session.agent]!} args={args} onChange={setArgs} />}
+            <label class="wt-check">
+              <input type="checkbox" checked={mail} onChange={(e) => setMail((e.target as HTMLInputElement).checked)} />
+              <span>可以和我的其他 agent 会话互发消息</span>
+            </label>
             <div class="wt-box ac-box">
               <label class="wt-check">
                 <input type="checkbox" checked={acEnabled} onChange={(e) => setAcEnabled((e.target as HTMLInputElement).checked)} />

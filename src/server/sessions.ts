@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { config } from './config.js';
-import { db, groupIdsOf, q, type Agent, type HostRow, type SessionRow, type Share, type UserRow } from './db.js';
+import { db, groupIdsOf, q, type Agent, type HostRow, type SessionRow, type Share, type UserRow, freeName } from './db.js';
 import { TmuxBackend } from './backend/tmux.js';
 import type { PaneStream, PaneTarget, SessionBackend } from './backend/types.js';
 import { getHost, shq, type Host } from './host.js';
@@ -314,6 +314,7 @@ export class LiveSession extends EventEmitter {
       .finally(() => {
         seeded = true;
         this.scheduleAnalyze();
+        hub.emit('attached', this.row.id);
       });
   }
 
@@ -562,7 +563,12 @@ export class LiveSession extends EventEmitter {
   }
 
   /** Cancel any pending auto-continue timer and reset consecutive retry state on manual user input. */
+  /** when the person last pressed a key here (ms) */
+  typedAt = 0;
+
   onUserInput() {
+    this.typedAt = Date.now();
+    this.humanWasHere();
     const changed = this.acNextAt !== null || this.acAttempts > 0 || this.acPaused || !!this.acDismissedError;
     this.clearAcTimers();
     this.acNextAt = null;
@@ -818,6 +824,19 @@ export class LiveSession extends EventEmitter {
     this.stream?.write(data);
   }
 
+  /** Keys from someone's terminal view (also what the terminal answers by itself, so only Enter counts as them speaking). */
+  typed(data: Buffer) {
+    this.typedAt = Date.now();
+    if (data.includes(13)) this.humanWasHere();
+    this.write(data);
+  }
+
+  /** The person spoke here themselves (see mail.ts: agents only talk among themselves for so long). */
+  private humanWasHere() {
+    q.setHuman.run(Date.now(), this.row.id);
+    hub.emit('human', this.row.id);
+  }
+
   resize(cols: number, rows: number) {
     if (!this.stream || !this.screen || this.adopted) return;
     this.stream.resize(cols, rows);
@@ -996,6 +1015,8 @@ export function sessionView(user: UserRow) {
   const hiddenAt = new Map(q.recentHidden.all(user.id).map((h) => [h.session_id, h.activity_at]));
   const owners = new Map(q.users.all().map((u) => [u.id, u.username]));
   const hostNames = new Map(q.hosts.all().map((h) => [h.id, h.name]));
+  const waitingMail = new Map<number, number>();
+  for (const m of q.mailPending.all()) waitingMail.set(m.to_id, (waitingMail.get(m.to_id) ?? 0) + 1);
   return q.sessions
     .all()
     .map((row) => ({ row, access: accessOf(user, row, groups) }))
@@ -1014,6 +1035,9 @@ export function sessionView(user: UserRow) {
       args: row.args,
       autoContinue: row.agent === 'bash' ? undefined : parseAutoContinue(row.auto_continue),
       note: row.note,
+      /** may exchange messages with the owner's other agents; how many wait to be typed in here */
+      agentMail: !!row.agent_mail,
+      mailWaiting: waitingMail.get(row.id) ?? 0,
       folderId: folderOf.get(row.id) ?? null,
       // out of 最近 until its activity moves past this
       recentHiddenAt: hiddenAt.get(row.id) ?? null,
@@ -1318,7 +1342,7 @@ export async function createSession(
   }
   const agentSessionId = input.agent === 'claude' ? input.resumeId || crypto.randomUUID() : input.agent === 'codex' || input.agent === 'agy' ? input.resumeId || null : null;
   const args = input.args.trim() || (input.agent === 'codex' ? config.codexArgs.trim() : input.agent === 'agy' ? config.agyArgs.trim() : '');
-  const name = input.name || defaultName;
+  const name = freeName(owner.id, input.name || defaultName);
   const info = q.insertSession.run(name, owner.id, input.groupId, input.share, input.agent, agentSessionId, cwd, args, input.hostId, Date.now());
   const row = q.sessionById.get(Number(info.lastInsertRowid))!;
   const s = new LiveSession(row);
@@ -1481,7 +1505,7 @@ export async function adoptSession(owner: UserRow, host: Host, socket: string, n
     if (file) transcript = { id: found.agySession, file };
   }
   const sessionId = found.claudeSession ?? found.codexSession ?? found.agySession ?? transcript?.id ?? null;
-  const info = q.insertAdopted.run(name, owner.id, found.agent, sessionId, found.cwd, host.row.id, socket, name, Date.now());
+  const info = q.insertAdopted.run(freeName(owner.id, name), owner.id, found.agent, sessionId, found.cwd, host.row.id, socket, name, Date.now());
   const row = q.sessionById.get(Number(info.lastInsertRowid))!;
   if (transcript) {
     q.setTranscript.run(transcript.id, transcript.file, row.id);

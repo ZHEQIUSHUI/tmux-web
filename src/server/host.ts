@@ -227,6 +227,28 @@ export class Host {
     return local;
   }
 
+  /** The other way round: a port on the host (its loopback) that reaches 127.0.0.1:<port> here. */
+  async reverse(port: number): Promise<number> {
+    if (this.row.kind === 'local') return port;
+    await this.exec(['true']); // make sure the multiplexing master is up
+    const args = this.sshArgs(true);
+    const dest = args.pop()!;
+    args.pop(); // -T
+    return new Promise<number>((resolve, reject) => {
+      const child = spawn('ssh', [...args, '-O', 'forward', '-R', `127.0.0.1:0:127.0.0.1:${port}`, dest], { stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (b) => (out += b));
+      child.stderr.on('data', (b) => (err += b));
+      child.on('error', reject);
+      child.on('close', (code) => {
+        const got = Number(/\d+/.exec(out)?.[0]);
+        if (code === 0 && got) resolve(got);
+        else reject(new Error(err.trim() || `ssh -O forward -R: exit ${code}`));
+      });
+    });
+  }
+
   /** TCP ports listening on the host, with the owning process when visible to the SSH user. */
   async listPorts(): Promise<{ port: number; addr: string; proc?: string }[]> {
     const out = await this.shText('ss -ltnpH 2>/dev/null || ss -ltnH 2>/dev/null || true');

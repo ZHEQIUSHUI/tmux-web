@@ -32,7 +32,7 @@ notices.setMaxListeners(1000);
 const last = new Map<number, AgentStatus>();
 const doneTimers = new Map<number, NodeJS.Timeout>();
 
-function push(n: Omit<Notice, 'id' | 'at' | 'session'>) {
+export function push(n: Omit<Notice, 'id' | 'at' | 'session'>) {
   const row = q.sessionById.get(n.sessionId);
   if (!row) return;
   const notice: Notice = { id: ++seq, at: Date.now(), session: row.name, ...n };

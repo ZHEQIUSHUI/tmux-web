@@ -45,6 +45,9 @@ export interface SessionInfo {
   /** API-error overnight auto-continue settings */
   autoContinue?: AutoContinueConfig;
   note: string;
+  /** exchanges messages with your other agents (`tw send`); how many wait to be typed in here */
+  agentMail?: boolean;
+  mailWaiting?: number;
   /** your folder for it (folders are personal) */
   folderId: number | null;
   /** taken out of 最近 at this activity time; back once there is newer activity */
@@ -72,6 +75,17 @@ export interface Notice {
   text: string;
 }
 
+/** A message from another agent that waits to be typed into a session. */
+export interface WaitingMail {
+  uid: string;
+  from: string;
+  text: string;
+  at: number;
+  why: string;
+  /** the two have gone back and forth for long: needs your go-ahead */
+  paused: boolean;
+}
+
 export interface ChatItem {
   id: string;
   role: 'user' | 'assistant' | 'tool' | 'meta';
@@ -80,6 +94,8 @@ export interface ChatItem {
   truncated?: boolean;
   /** when it was written (ms since epoch) */
   at?: number;
+  /** sent by another agent, not typed by you (the server's record, not the text's claim) */
+  from?: { name: string; id: number | null };
 }
 
 export interface Page {

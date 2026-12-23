@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { api, type AutoContinueConfig, type AutoContinueState, type ChatItem, type Page, type SessionInfo, type Status } from './api';
+import { api, type AutoContinueConfig, type AutoContinueState, type ChatItem, type Page, type SessionInfo, type Status, type WaitingMail } from './api';
 import { downloadUrl, mediaKind, renderMarkdown, shown, splitImages } from './markdown';
 import { markdownForUpload, parseAttachments, withoutLeadingImageBang } from './attachment';
 import { ChatAttachments } from './attachments';
@@ -10,6 +10,7 @@ import { newClientMsgId, sendQueue, type SendPhase } from './send-queue';
 import { AGENT_LABEL, coarsePointer, liveStream, quotePath, store } from './lib';
 import { FilesView } from './files-view';
 import { followChat } from './streams';
+import { contactText } from './contact';
 import { CopyBtn, Icon, Modal } from './ui';
 
 // ---------------- chat ----------------
@@ -143,8 +144,9 @@ export function Message({ sid, it, hit, onExpand, onRewind }: { sid: number; it:
   if (it.role === 'user') {
     return (
       // tap (phones) or hover (desktop) shows what can be done with your own message
-      <div class={`msg user ${actions ? 'show-actions' : ''}${hit ? ' hit' : ''}`} data-id={it.id} onClick={() => setActions((v) => !v)}>
+      <div class={`msg user ${it.from ? 'from-agent ' : ''}${actions ? 'show-actions' : ''}${hit ? ' hit' : ''}`} data-id={it.id} onClick={() => setActions((v) => !v)}>
         <div class="bubble">
+          {it.from && <div class="from-name">来自 {it.from.name}</div>}
           <ChatContent sid={sid} text={it.text} off={it.id.split(':')[0]} md={md} />
           {more}
           <Time at={it.at} />
@@ -185,6 +187,49 @@ export function Message({ sid, it, hit, onExpand, onRewind }: { sid: number; it:
         <Time at={it.at} />
         <CopyBtn text={it.truncated ? () => fullText(sid, it) : it.text} title="复制这条回复（Markdown 原文）" flash={(b) => b.closest('.msg')?.querySelector('.md')} />
       </div>
+    </div>
+  );
+}
+
+/** Messages from other agents that can't be typed in yet, and why. */
+function MailBanner({ session, onError }: { session: SessionInfo; onError: (m: string) => void }) {
+  const [list, setList] = useState<WaitingMail[]>([]);
+  const id = session.id;
+  const n = session.mailWaiting ?? 0;
+  useEffect(() => {
+    if (!n) return setList([]);
+    let gone = false;
+    const load = () => void api<WaitingMail[]>('GET', `/_tw/api/sessions/${id}/mail`).then((l) => !gone && setList(l), () => {});
+    load();
+    const t = setInterval(load, 5000);
+    return () => {
+      gone = true;
+      clearInterval(t);
+    };
+  }, [id, n]);
+  if (!list.length) return null;
+  const first = list[0];
+  const paused = list.some((m) => m.paused);
+  const act = (p: Promise<unknown>) => p.catch((e) => onError(e.message));
+  return (
+    <div class="banner mail-banner">
+      <div class="ac-banner-text">
+        <b>来自 {first.from}</b> · {first.why || '马上送达'}
+        {list.length > 1 ? `（共 ${list.length} 条在等）` : ''}
+        <span class="mail-text">{first.text}</span>
+      </div>
+      {session.access === 'control' && (
+        <div class="ac-banner-ops">
+          {paused && (
+            <button type="button" class="primary small-btn" onClick={() => act(api('POST', `/_tw/api/sessions/${id}/mail/continue`))}>
+              继续
+            </button>
+          )}
+          <button type="button" class="ghost small" onClick={() => act(api('DELETE', `/_tw/api/sessions/${id}/mail/${first.uid}`).then(() => setList((l) => l.slice(1))))}>
+            不送了
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -585,6 +630,11 @@ export function ClaudePanel(props: {
   return (
     <Modal title={isAgy ? 'AGY (Antigravity CLI)' : isCodex ? 'Codex' : 'Claude'} onClose={props.onClose}>
       <div class="cpanel">
+        <div class="cp-row" title="粘贴给你的其他 agent，它就能给这个会话发消息">
+          <span class="dim">联系方式</span>
+          <code class="cp-id">{props.session.agentMail === false ? '已关闭（在会话设置里打开）' : `tw send ${props.session.name}`}</code>
+          {props.session.agentMail === false ? <span /> : <CopyBtn text={contactText(props.session)} label="复制给其他 agent" class="link" />}
+        </div>
         {isClaude && <IdRow label="会话名称" value={st?.name || ''} title="Claude Code 给这个会话起的名字，其他 Claude 会话用它发消息过来" />}
         <IdRow
           label="会话 ID"
@@ -1817,6 +1867,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
           )}
         </div>
       )}
+      <MailBanner key={id} session={session} onError={setError} />
       {session.access === 'control' ? (
         <Composer
           sessionId={id}

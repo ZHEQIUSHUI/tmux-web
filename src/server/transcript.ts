@@ -15,6 +15,8 @@ export interface ChatItem {
   truncated?: boolean;
   /** when the line was written (ms since epoch), if the log says */
   at?: number;
+  /** sent by another agent, not typed by the person (src/server/mail.ts) */
+  from?: { name: string; id: number | null };
 }
 
 const LIMITS = { user: 4000, assistant: 6000, tool: 240, meta: 300 } as const;

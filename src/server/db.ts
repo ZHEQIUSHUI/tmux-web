@@ -70,7 +70,28 @@ export interface SessionRow {
   note: string;
   /** JSON-encoded AutoContinueConfig (API-error overnight watchdog) */
   auto_continue: string;
+  /** 1 = other agents may send it messages, and it may send them */
+  agent_mail: number;
+  /** when the person last typed here (ms) */
+  human_at: number;
   created_at: number;
+}
+
+/** A message from one agent's session to another (src/server/mail.ts). */
+export interface MailRow {
+  uid: string;
+  owner_id: number;
+  /** null: sent by a script with an API token, or the session is gone */
+  from_id: number | null;
+  from_name: string;
+  to_id: number;
+  to_name: string;
+  text: string;
+  urgent: number;
+  status: 'queued' | 'sent' | 'failed' | 'cancelled';
+  error: string;
+  created_at: number;
+  sent_at: number | null;
 }
 
 fs.mkdirSync(config.dataDir, { recursive: true });
@@ -158,6 +179,22 @@ create table if not exists auth_tokens (
   expires_at integer not null
 );
 create table if not exists meta (key text primary key, value text not null);
+-- messages between agents, as the server delivered them
+create table if not exists agent_mail (
+  uid text primary key,
+  owner_id integer not null references users(id) on delete cascade,
+  from_id integer references sessions(id) on delete set null,
+  from_name text not null,
+  to_id integer not null references sessions(id) on delete cascade,
+  to_name text not null,
+  text text not null,
+  urgent integer not null default 0,
+  status text not null default 'queued',
+  error text not null default '',
+  created_at integer not null,
+  sent_at integer
+);
+create index if not exists agent_mail_to on agent_mail (to_id, status);
 `);
 
 /** Tells this tmux-web apart from any other one; made up once, kept in the database. */
@@ -184,12 +221,43 @@ for (const [col, ddl] of [
   ['adopted', 'alter table sessions add column adopted integer not null default 0'],
   ['note', "alter table sessions add column note text not null default ''"],
   ['auto_continue', "alter table sessions add column auto_continue text not null default ''"],
+  ['agent_mail', 'alter table sessions add column agent_mail integer not null default 1'],
+  ['human_at', 'alter table sessions add column human_at integer not null default 0'],
 ]) {
   addColumn('sessions', col, ddl);
 }
 
 addColumn('users', 'see_all_sessions', 'alter table users add column see_all_sessions integer not null default 0');
 addColumn('users', 'prefs', "alter table users add column prefs text not null default '{}'");
+
+/** `wanted`, or with -1, -2 … if the user has a session of that name already (names are addresses for agents). */
+export function freeName(ownerId: number, wanted: string, exceptId = 0): string {
+  const taken = new Set(
+    (db.prepare('select name from sessions where owner_id = ? and id <> ?').all(ownerId, exceptId) as { name: string }[]).map((r) => nameKey(r.name)),
+  );
+  const name = wanted.replace(/\s+/g, ' ').trim();
+  if (!taken.has(nameKey(name))) return name;
+  for (let n = 1; ; n++) if (!taken.has(nameKey(`${name}-${n}`))) return `${name}-${n}`;
+}
+export const nameKey = (name: string) => name.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** From before names had to differ: the oldest keeps its name, the others get -1, -2 … */
+export function separateNames() {
+  db.transaction(() => {
+    const seen = new Set<string>();
+    for (const r of db.prepare('select id, owner_id, name from sessions order by id').all() as { id: number; owner_id: number; name: string }[]) {
+      const key = `${r.owner_id}/${nameKey(r.name)}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        continue;
+      }
+      const name = freeName(r.owner_id, r.name, r.id);
+      db.prepare('update sessions set name = ? where id = ?').run(name, r.id);
+      seen.add(`${r.owner_id}/${nameKey(name)}`);
+    }
+  })();
+}
+separateNames();
 
 export const q = {
   userById: db.prepare<[number], UserRow>('select * from users where id = ?'),
@@ -229,6 +297,19 @@ export const q = {
   ),
   setNote: db.prepare('update sessions set note = ? where id = ?'),
   setAutoContinue: db.prepare('update sessions set auto_continue = ? where id = ?'),
+
+  setAgentMail: db.prepare('update sessions set agent_mail = ? where id = ?'),
+  setHuman: db.prepare('update sessions set human_at = ? where id = ?'),
+  insertMail: db.prepare('insert into agent_mail (uid, owner_id, from_id, from_name, to_id, to_name, text, urgent, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+  mailByUid: db.prepare<[string], MailRow>('select * from agent_mail where uid = ?'),
+  mailQueued: db.prepare<[number], MailRow>("select * from agent_mail where to_id = ? and status = 'queued' order by created_at, rowid"),
+  mailPending: db.prepare<[], MailRow>("select * from agent_mail where status = 'queued'"),
+  mailBetween: db.prepare<[number, number, number, number, number], { n: number }>(
+    "select count(*) as n from agent_mail where status = 'sent' and ((from_id = ? and to_id = ?) or (from_id = ? and to_id = ?)) and sent_at > ?",
+  ),
+  mailSent: db.prepare("update agent_mail set status = 'sent', sent_at = ? where uid = ?"),
+  mailFailed: db.prepare("update agent_mail set status = 'failed', error = ? where uid = ?"),
+  cancelMail: db.prepare("update agent_mail set status = 'cancelled' where uid = ? and to_id = ? and status = 'queued'"),
 
   foldersOf: db.prepare<[number], FolderRow>('select * from folders where owner_id = ? order by position, id'),
   folderById: db.prepare<[number], FolderRow>('select * from folders where id = ?'),

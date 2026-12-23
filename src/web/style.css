@@ -9,6 +9,8 @@
   --accent: #2f6fde;
   --accent-text: #ffffff;
   --user: #e7efff;
+  --agent: #f1e6fa;
+  --agent-name: #7a4aa0;
   --code: #f1f1ee;
   --danger: #c93a3a;
   --idle: #2f9e5b;
@@ -28,6 +30,8 @@
     --dim: #8b919c;
     --accent: #5b8ff0;
     --user: #1f2c45;
+    --agent: #35264a;
+    --agent-name: #c3a0e6;
     --code: #1f2229;
     --danger: #ef6b6b;
     --dead: #5d626c;
@@ -43,6 +47,8 @@
   --dim: #8b919c;
   --accent: #5b8ff0;
   --user: #1f2c45;
+  --agent: #35264a;
+  --agent-name: #c3a0e6;
   --code: #1f2229;
   --danger: #ef6b6b;
   --dead: #5d626c;
@@ -703,6 +709,23 @@ label select {
   white-space: pre-wrap;
   word-break: break-word;
   max-width: 85%;
+}
+/* from another agent (tw send), not typed by the person */
+.msg.from-agent .bubble {
+  background: var(--agent);
+}
+.from-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--agent-name);
+  margin-bottom: 2px;
+}
+.mail-text {
+  display: block;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .msg.pending .bubble {
   opacity: 0.6;
@@ -4686,6 +4709,16 @@ button,
   text-align: left;
   background: color-mix(in srgb, var(--warn, #d97706) 12%, var(--panel));
   border-top: 1px solid color-mix(in srgb, var(--warn, #d97706) 40%, var(--line));
+  color: var(--text);
+}
+.mail-banner {
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  background: color-mix(in srgb, var(--agent) 70%, var(--panel));
+  border-top: 1px solid var(--line);
   color: var(--text);
 }
 .ac-banner-text {
