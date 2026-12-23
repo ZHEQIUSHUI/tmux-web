@@ -15,7 +15,10 @@ function setBackground(color: string) {
 
 let moment: Moment = {};
 let scene: Scene | null = null;
-if (location.hash.length > 1) setBackground(location.hash);
+/** scene.html#wall: the Mac app's desktop background, the whole screen and nothing to click */
+const wall = location.hash === '#wall';
+if (wall) document.body.classList.add('wall');
+else if (location.hash.length > 1) setBackground(location.hash);
 
 /** One of the two small rows to see another season or hour. */
 function row<K extends keyof Moment>(label: string, key: K, choices: [string, Moment[K]][]) {
@@ -40,12 +43,18 @@ function row<K extends keyof Moment>(label: string, key: K, choices: [string, Mo
 
 // (the rows first: they take their height from the picture's)
 const nav = document.querySelector('nav')!;
-nav.append(row('季节', 'date', SEASONS), row('时间', 'hour', HOURS));
-scene = startScene(canvas, root, moment, true);
+if (!wall) nav.append(row('季节', 'date', SEASONS), row('时间', 'hour', HOURS));
+scene = startScene(canvas, root, moment, wall ? 'wall' : 'alone');
 if (scene) document.body.classList.add('on');
 
 Object.assign(window, {
   /** the app calls this when the list goes out of sight, and when it's back */
   scenePause: (on: boolean) => scene?.pause(on),
   sceneBackground: setBackground,
+  /** for the desktop background: frames a second (0: still), and which of SEASONS and HOURS to show */
+  scenePace: (fps: number) => scene?.pace(fps),
+  scenePick: (season: number, hour: number) => {
+    moment = { date: SEASONS[season]?.[1], hour: HOURS[hour]?.[1] };
+    scene?.show(moment);
+  },
 });

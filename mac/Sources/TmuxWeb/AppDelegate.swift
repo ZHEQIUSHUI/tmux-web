@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     NSApp.activate(ignoringOtherApps: true)
     // always home first
     goHome()
+    Wallpaper.shared.start()
   }
 
   func applicationWillTerminate(_ n: Notification) { conns.values.forEach { $0.tunnel.stop() } }
@@ -373,6 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     m.addItem(.separator())
     m.addItem(item("私钥…", #selector(openKeys)))
     m.addItem(item("共享配置…", #selector(openShare)))
+    if Wallpaper.available { m.addItem(Wallpaper.shared.menuItem()) }
     m.addItem(item("检查更新…", #selector(checkUpdates)))
     return m
   }
@@ -422,6 +424,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     let view = NSMenu(title: "显示")
     view.addItem(withTitle: "重新载入网页", action: #selector(reloadPage), keyEquivalent: "r")
     view.addItem(withTitle: "显示主窗口", action: #selector(showMain), keyEquivalent: "0")
+    if Wallpaper.available {
+      view.addItem(.separator())
+      view.addItem(Wallpaper.shared.menuItem())
+    }
     viewItem.submenu = view
     bar.addItem(viewItem)
 

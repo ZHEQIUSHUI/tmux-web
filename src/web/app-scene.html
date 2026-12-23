@@ -10,6 +10,8 @@ html { background: #f2f2f7; color-scheme: light dark; }
 body { margin: 0; height: 100vh; overflow: hidden; display: flex; flex-direction: column; opacity: 0; transition: opacity 0.9s ease; }
 body.on { opacity: 1; }
 canvas { display: block; width: 100%; flex: 1; min-height: 0; }
+body.wall { transition: none; }
+body.wall nav { display: none; }
 nav { flex: none; padding-bottom: 6px; opacity: 0.6; user-select: none; -webkit-user-select: none; }
 nav div { display: flex; justify-content: center; }
 /* small to look at; the padding keeps them easy to tap */

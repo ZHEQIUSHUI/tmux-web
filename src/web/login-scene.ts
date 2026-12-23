@@ -320,7 +320,7 @@ uniform float uT, uMask, uBot, uTopY, uPx, uStars;
 uniform vec3 uSun[3], uCol[3];
 uniform float uSize[3];
 uniform vec3 uSkyT, uSkyM, uSkyL, uAmb, uBg;
-uniform vec2 uRes;          // the picture's size in pixels where it fades out all round, else 0
+uniform vec2 uRes;          // the picture's size in pixels where it fades out all round; else x is 0, or -1 where it fills the screen
 uniform float uLeaf, uBloom, uFresh, uTurn, uLitter, uSnow, uDry, uFlow, uFall, uCloud, uFlies;
 const vec3 WHITE=vec3(.8,.82,.86);
 float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
@@ -332,6 +332,8 @@ float gust(float x){ float t=uT*.55-x*.9; return .45+.35*sin(t)+.25*sin(t*2.3+1.
 vec3 sway(vec3 p){ float g=gust(p.x), h=max(p.y,0.), r=length(p.xz);
   p.x+=h*h*.03*g + r*.012*sin(uT*1.3+p.y*7.+p.z*5.)*g;
   p.y+=r*.012*sin(uT*1.7+p.x*6.+p.z*4.)*g; return p; }
+// how far below the crest something dep (0..1) towards us stands: where the picture fills the screen, down to its edge
+float down(float dep){ return uRes.x<-.5?max(.1-uBot,.24)*dep:.24*dep; }
 float meadow(float x){ return .012+.02*sin(x*1.3+.4)-.012*x*x*.3+.006*sin(x*4.1); }
 vec3 skyAt(float y){ float e=clamp(y/uTopY,0.,1.); return mix(mix(uSkyL,uSkyM,smoothstep(0.,.45,e)),uSkyT,smoothstep(.3,1.05,e)); }
 vec3 sunAt(int i, vec3 p, out vec3 L){ vec3 s=uSun[i]; s.y=max(s.y,.12); L=s-p; float d=length(L); L/=d; return uCol[i]/(.55+.55*d*d); }
@@ -342,6 +344,7 @@ const PAINT = `
 // How far a point has gone over into the page around the picture: the near ground melts into the page below it;
 // a picture on its own (uRes) dissolves on every side, unevenly, like mist.
 float gone(float y){
+  if(uRes.x<-.5) return 0.;
   if(uRes.x<.5) return smoothstep(uBot*.12,uBot*.92,y);
   vec2 e=gl_FragCoord.xy/uRes*2.-1.; float asp=uRes.x/uRes.y;
   float m=fbm(e*vec2(asp,1.)*1.7+vec2(uT*.02,3.))-.5;
@@ -424,7 +427,7 @@ void main(){
   // Every leaf turns on its stalk at its own pace, harder when the gust reaches it.
   turn=(sin(uT*(3.+id*5.)+id*60.)*.55+sin(uT*(1.1+id)+id*30.)*.35)*(.25+g*.9);
   if(a4.z>1.5){ bool fl=a4.z>2.5; float dep=a1.z;
-    p=vec3(a1.x,meadow(a1.x)-dep*.24+(fl?.03+.02*dep:.006+.012*fract(id*9.)),dep*.9-.04); turn*=fl?.3:.04;
+    p=vec3(a1.x,meadow(a1.x)-down(uRes.x<-.5?pow(dep,1.4):dep)+(fl?.03+.02*dep:.006+.012*fract(id*9.)),dep*.9-.04); turn*=fl?.3:.04;
     s*=(.7+.6*dep)*step(fract(id*41.),fl?uFlow:uLitter); if(fl){ p.x+=.012*g; kind=2.; } else { kind=uTurn<.5?3.:0.; tint=1.; } }
   else if(a4.z>.5){ s*=step(fract(id*5.3),uFall); if(pink) kind=3.; float T=11.+id*13., c=fract(uT/T+id*7.), k=clamp((c-.35)/.5,0.,1.);
     p.x+=k*(.45+id*.7)+sin(k*17.+id*9.)*.035*k; p.y=mix(p.y,-.015-.03*id,k*(.55+.45*k)); p.z=mix(p.z,.75,k);
@@ -459,8 +462,8 @@ const LEAF = `in vec2 u; in vec3 p,n,A,B; in float hue, kind, tint; out vec4 o; 
   o=done(c,p.y); o.a=cov; }`;
 
 const GRASS_V = `in vec4 a0; in float a1; out vec3 p; out vec2 q; void main(){
-  float x=a0.x, dep=a0.y; p=vec3(x,meadow(x)-dep*.24,dep*.9-.06);
-  float H=(.016+.026*a0.z)*(.6+1.3*dep)*(1.-.5*uSnow);
+  float x=a0.x, dep=a0.y, near=down(1.); p=vec3(x,meadow(x)-down(dep),dep*.9-.06);
+  float H=(.016+.026*a0.z)*(.6+5.4*near*dep)*(1.-.5*uSnow);
   p.x+=a1*(.0016+.002*dep)+a0.w*H*((a0.z-.5)*.9+gust(x)*.5+.12*sin(uT*3.+x*30.+a0.z*9.)); p.y+=a0.w*H; q=vec2(a0.w,a0.z);
   gl_Position=vec4(p.xy*uV.xy+uV.zw,-p.z*.4,1); }`;
 const GRASS = `in vec3 p; in vec2 q; out vec4 o; void main(){
@@ -511,18 +514,25 @@ export interface Scene {
   show(m: Moment): void;
   /** hold still, drawing nothing, while it can't be seen */
   pause(on: boolean): void;
+  /** at most this many frames a second; 0: a still picture, which only follows the hour */
+  pace(fps: number): void;
   stop(): void;
 }
 
-/** Draw into `canvas` until stopped. The meadow melts into the background of `page` below it; `alone`: the
- *  picture melts into it on every side.
+/** Draw into `canvas` until stopped. The meadow melts into the background of `page` below it; 'alone': the
+ *  picture melts into it on every side; 'wall': it fills the screen, behind a desktop's icons and bars.
  *  Returns null where WebGL 2 is missing. */
-export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment: Moment, alone = false): Scene | null {
+export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment: Moment, fit: 'page' | 'alone' | 'wall' = 'page'): Scene | null {
+  const alone = fit === 'alone';
+  const wall = fit === 'wall';
   const ctx = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'low-power' });
   if (!ctx) return null;
   const gl = ctx;
   const small = Math.min(innerWidth, innerHeight) < 600;
   let still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const asked = still;
+  let calm = still; // ... whatever pace is asked for
+  let fps = 60;
   // Where frames come too slowly, step down: fewer pixels and leaves, and at the very end a still picture.
   const QUALITY = [
     [2, 1],
@@ -614,13 +624,15 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
   let [w, h, S, lw, lh] = [0, 0, 1, 1, 1];
   const V = [1, 1, 0, 0];
   const resize = () => {
-    const dpr = Math.min(devicePixelRatio || 1, 2, QUALITY[level][0]);
+    // (a whole screen is a lot of pixels, and nobody looks at it closely)
+    const most = wall ? Math.min(1.5, Math.sqrt(4e6 / Math.max(1, canvas.clientWidth * canvas.clientHeight))) : 2;
+    const dpr = Math.min(devicePixelRatio || 1, most, QUALITY[level][0]);
     w = canvas.width = Math.max(2, Math.round(canvas.clientWidth * dpr));
     h = canvas.height = Math.max(2, Math.round(canvas.clientHeight * dpr));
-    S = alone ? Math.min(h * 0.54, w * 0.6) : Math.min(h * 0.6, w * 0.7);
+    S = wall ? Math.min(h * 0.5, w * 0.5) : alone ? Math.min(h * 0.54, w * 0.6) : Math.min(h * 0.6, w * 0.7);
     V[0] = (2 * S) / w;
     V[1] = (2 * S) / h;
-    V[3] = -1 + 0.3;
+    V[3] = -1 + (wall ? 0.46 : 0.3);
     half = 1 / V[0];
     lw = Math.max(1, w >> 2);
     lh = Math.max(1, h >> 2);
@@ -638,7 +650,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
     }
     blades.length = 0;
-    const n = Math.min(16000, Math.round(half * 2 * 4200));
+    const n = Math.min(wall ? 30000 : 16000, Math.round(half * 2 * (wall ? 8000 : 4200)));
     for (let i = 0; i < n; i++) {
       const [x, d, k] = [(r() * 2 - 1) * (half + 0.05), r() ** 1.3, r()];
       blades.push(x, d, k, 0, -1, x, d, k, 0, 1, x, d, k, 1, 0);
@@ -680,7 +692,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
   };
 
   const place = () => {
-    const topY = ((1 - V[3]) / V[1]) * (alone ? 0.93 : 1);
+    const topY = ((1 - V[3]) / V[1]) * (alone ? 0.93 : wall ? 0.95 : 1);
     // Low in the sky they roam beside the tree. High up they keep to the open air over the crown: a tighter
     // system, seen more nearly edge-on, so it stays clear of the leaves.
     const high = Math.min(1, Math.max(0, (day.y - 0.3) / 0.4));
@@ -728,7 +740,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
       gl.uniform4fv(p.u('uV'), V);
       gl.uniform1f(p.u('uT'), T0 + time);
       gl.uniform1f(p.u('uMask'), mask);
-      gl.uniform2f(p.u('uRes'), alone ? w : 0, h);
+      gl.uniform2f(p.u('uRes'), alone ? w : wall ? -1 : 0, h);
       gl.uniform1f(p.u('uBot'), (-1 - V[3]) / V[1]);
       gl.uniform1f(p.u('uTopY'), (1 - V[3]) / V[1]);
       gl.uniform1f(p.u('uPx'), 1 / S);
@@ -832,16 +844,17 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
   let clock = 0;
   const frame = (now: number) => {
     const gap = now - last;
+    if (!still && gap < 1000 / fps - 3) return void (raf = requestAnimationFrame(frame));
     const dt = Math.min(0.05, gap / 1000);
     last = now;
     // The first few frames say nothing about speed.
     if (!still && ++seen > 4) slow += gap;
     if (seen === 40 || slow > 1500) {
       const mean = slow / (seen - 4);
-      if (mean > 27 && level < QUALITY.length - 1) {
+      if (mean > Math.max(27, 1400 / fps) && level < QUALITY.length - 1) {
         level = mean > 120 ? QUALITY.length - 1 : level + 1;
         resize();
-      } else if (mean > 80) still = true;
+      } else if (mean > 80) still = calm = true;
       seen = slow = 0;
     }
     clock += dt;
@@ -866,6 +879,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
     else raf = requestAnimationFrame(frame);
   };
   let timer = 0;
+  let paused = false;
   // Begin with some history, so the suns arrive with their paths already behind them.
   for (let i = 0; i < 160; i++) step(0.05);
   shine = still ? 1 : 0;
@@ -886,6 +900,8 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
   const shown = () => {
     last = performance.now();
     seen = slow = 0;
+    // a still picture may be from hours ago
+    if (still && !paused && !document.hidden) relit();
   };
   document.addEventListener('visibilitychange', shown);
   const show = (m: Moment) => {
@@ -909,7 +925,6 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
     document.removeEventListener('visibilitychange', shown);
     gl.getExtension('WEBGL_lose_context')?.loseContext();
   };
-  let paused = false;
   const pause = (on: boolean) => {
     if (on === paused) return;
     paused = on;
@@ -920,5 +935,26 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
     sinceDay = 9;
     frame(last);
   };
-  return { show, pause, stop };
+  const pace = (most: number) => {
+    // It runs for days: what was too much for a busy moment is tried again.
+    if (most && still) {
+      calm = asked;
+      if (level) {
+        level = 0;
+        resize();
+      }
+    }
+    const rest = calm || !most;
+    if (most) fps = most;
+    seen = slow = 0;
+    if (rest === still) return;
+    still = rest;
+    if (still) shine = 1;
+    if (paused) return;
+    cancelAnimationFrame(raf);
+    clearTimeout(timer);
+    last = performance.now();
+    frame(last + 1000);
+  };
+  return { show, pause, pace, stop };
 }
