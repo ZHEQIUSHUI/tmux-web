@@ -57,8 +57,13 @@
 tw list                       能联系哪些会话，是否空闲
 tw send <会话名> "内容"         发一条消息
 tw send --now <会话名> "内容"   对方在忙也立即插入
+tw ask <会话名> "问题"          提问并等答案（最多约 100 秒，没等到的话答案之后作为新消息送来）
 echo 内容 | tw send <会话名> -  从标准输入读
 ```
+
+`tw ask` 的对方不用做任何事：它这一轮最后的回复会自动作为答案送回。
+
+**其他设备**：在网页「设置 → agent 互发消息 → 其他设备」里和另一台 tmux-web 配对一次（只在一边操作，两台要能互相访问），之后用 `设备名/会话名` 联系那边同一个账号下的会话。配对时两边各存对方的地址和一个 API 令牌，解除时一起吊销。对方设备连不上时消息先留在这边，恢复后送达。
 
 什么时候送达：
 - 对方在忙：排队，空闲后送达（加急的除外）。
@@ -74,6 +79,10 @@ echo 内容 | tw send <会话名> -  从标准输入读
 |---|---|---|
 | GET | `agent/sessions` | 能联系的会话：`[{id, name, agent, host, cwd, note, status}]` |
 | POST | `agent/send` | `{to: "会话名", text, now?: false}` → `{id, to, status: "sent"\|"queued", why}`；`why` 是还没送达的原因 |
+| POST | `agent/send`，加 `ask: true` | 提问；返回的 `id` 用来取答案 |
+| GET | `agent/answer/:id?wait=<秒>` | 等答案，最多 60 秒：`{answer（还没有时为 null）, why}` |
+| GET | `agent/history?before=<时间>` | 往来记录，从新到旧，每次 50 条 |
+| GET/POST/DELETE | `peers`, `peers/:id` | 已配对的设备 / 配对 `{url, name, myName, username, password}` / 解除 |
 | GET | `sessions/:id/mail` | 等着送进这个会话的消息：`[{uid, from, text, at, why, paused}]` |
 | DELETE | `sessions/:id/mail/:uid` | 不送了 |
 | POST | `sessions/:id/mail/continue` | 来回太多而暂停时，允许继续 |

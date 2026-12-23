@@ -831,7 +831,7 @@ export function MobileHome(props: {
   );
 }
 
-export function MenuSheet({ me, onClose, onAdmin, onPassword, onTokens, onLogout }: { me: Me; onClose: () => void; onAdmin: () => void; onPassword: () => void; onTokens: () => void; onLogout: () => void }) {
+export function MenuSheet({ me, onClose, onAdmin, onPassword, onTokens, onMail, onLogout }: { me: Me; onClose: () => void; onAdmin: () => void; onPassword: () => void; onTokens: () => void; onMail: () => void; onLogout: () => void }) {
   const [recentMin, setRecentMin] = useRecentMinutes();
   const [recentDlg, setRecentDlg] = useState(false);
   if (recentDlg) return <RecentModal minutes={recentMin} onPick={setRecentMin} onClose={() => setRecentDlg(false)} />;
@@ -858,6 +858,7 @@ export function MenuSheet({ me, onClose, onAdmin, onPassword, onTokens, onLogout
         </button>
         {me.role === 'admin' && <button onClick={onAdmin}>主机、账号与分组</button>}
         <button onClick={onPassword}>修改密码</button>
+        <button onClick={onMail}>agent 互发消息</button>
         <button onClick={onTokens}>API 令牌（App / 脚本）</button>
         <button class="danger" onClick={onLogout}>
           退出登录

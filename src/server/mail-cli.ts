@@ -8,9 +8,11 @@ tw：和 tmux-web 里的其他 agent 会话互相发消息
   tw list                      能联系哪些会话，是否空闲
   tw send <会话名> "内容"        发一条消息（对方在忙就排队，空闲后送达）
   tw send --now <会话名> "内容"  加急：对方在忙也立即插入
+  tw ask <会话名> "问题"         提问并等答案（最多约 100 秒；没等到的话，答案之后会作为新消息发给你）
   echo 内容 | tw send <会话名> - 内容较长时从标准输入读
 
-对方的回复会作为新消息出现在你的对话里，不用等待或反复查询。
+其他设备上的会话写成 设备名/会话名，tw list 里会列出来。
+send 的回复会作为新消息出现在你的对话里，不用等待或反复查询。
 END
 }
 no() { echo "tw 只能在 tmux-web 的会话里使用" >&2; exit 2; }
@@ -53,12 +55,23 @@ call() {
 }
 case "$cmd" in
   list|ls) call sessions ;;
-  send)
+  send|ask)
     now=0; [ "\${1:-}" = --now ] && { now=1; shift; }
     [ $# -gt 0 ] || { usage >&2; exit 2; }
     to=$1; shift
     if [ $# -eq 0 ] || [ "$*" = - ]; then text=$(cat); else text=$*; fi
-    printf %s "$text" | call send --data-urlencode "to=$to" --data-urlencode "now=$now" --data-urlencode "text@-" ;;
+    if [ "$cmd" = send ]; then
+      printf %s "$text" | call send --data-urlencode "to=$to" --data-urlencode "now=$now" --data-urlencode "text@-"
+      exit
+    fi
+    out=$(printf %s "$text" | call send --data-urlencode "to=$to" --data-urlencode "now=$now" --data-urlencode "ask=1" --data-urlencode "text@-") || exit 1
+    id=\${out%%$'\n'*}
+    for i in 1 2 3 4; do
+      # the first line says whether the rest is the answer
+      out=$(call "answer/$id?wait=24") || exit 1
+      [ "\${out%%$'\n'*}" = answer ] && { printf '%s\n' "\${out#*$'\n'}"; exit 0; }
+    done
+    printf '%s\n' "\${out#*$'\n'}" ;;
   *) usage >&2; exit 2 ;;
 esac
 `.replace(/\\\$\{/g, '${');

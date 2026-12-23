@@ -614,6 +614,8 @@ export function ClaudePanel(props: {
   onRestart: () => void;
 }) {
   const { st } = props;
+  const [peers, setPeers] = useState<{ name: string; myName: string }[]>([]);
+  useEffect(() => void api('GET', '/_tw/api/peers').then(setPeers, () => {}), []);
   const isAgy = props.session.agent === 'agy';
   const isCodex = props.session.agent === 'codex';
   const isClaude = props.session.agent === 'claude';
@@ -633,7 +635,7 @@ export function ClaudePanel(props: {
         <div class="cp-row" title="粘贴给你的其他 agent，它就能给这个会话发消息">
           <span class="dim">联系方式</span>
           <code class="cp-id">{props.session.agentMail === false ? '已关闭（在会话设置里打开）' : `tw send ${props.session.name}`}</code>
-          {props.session.agentMail === false ? <span /> : <CopyBtn text={contactText(props.session)} label="复制给其他 agent" class="link" />}
+          {props.session.agentMail === false ? <span /> : <CopyBtn text={contactText(props.session, peers)} label="复制给其他 agent" class="link" />}
         </div>
         {isClaude && <IdRow label="会话名称" value={st?.name || ''} title="Claude Code 给这个会话起的名字，其他 Claude 会话用它发消息过来" />}
         <IdRow

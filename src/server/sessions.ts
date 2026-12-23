@@ -1016,7 +1016,7 @@ export function sessionView(user: UserRow) {
   const owners = new Map(q.users.all().map((u) => [u.id, u.username]));
   const hostNames = new Map(q.hosts.all().map((h) => [h.id, h.name]));
   const waitingMail = new Map<number, number>();
-  for (const m of q.mailPending.all()) waitingMail.set(m.to_id, (waitingMail.get(m.to_id) ?? 0) + 1);
+  for (const m of q.mailPending.all()) if (m.to_id) waitingMail.set(m.to_id, (waitingMail.get(m.to_id) ?? 0) + 1);
   return q.sessions
     .all()
     .map((row) => ({ row, access: accessOf(user, row, groups) }))

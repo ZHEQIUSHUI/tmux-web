@@ -720,6 +720,40 @@ label select {
   color: var(--agent-name);
   margin-bottom: 2px;
 }
+.mail-log {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+.mail-line {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 8px;
+}
+.mail-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.mail-head .link {
+  font-weight: 600;
+}
+.mail-when {
+  margin-left: auto;
+}
+.mail-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: pointer;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.mail-body.open {
+  display: block;
+}
 .mail-text {
   display: block;
   color: var(--dim);

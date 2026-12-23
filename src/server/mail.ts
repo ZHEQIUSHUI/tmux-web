@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 import { config } from './config.js';
-import { db, instanceId, q, type MailRow, type SessionRow } from './db.js';
+import { db, instanceId, q, type MailRow, type PeerRow, type SessionRow } from './db.js';
 import type { Host } from './host.js';
 import { backend, getLive, hub, type LiveSession } from './sessions.js';
 import { push } from './notify.js';
 import { TW_SCRIPT } from './mail-cli.js';
-import { codexTranscript, readPage, type ChatItem } from './transcript.js';
+import { codexTranscript, readFull, readPage, type ChatItem } from './transcript.js';
 
 /**
  * Messages between agents, whatever their make: one runs `tw send <session> "..."` in its shell, the
@@ -101,14 +101,23 @@ async function byScreen(rows: SessionRow[], thread: string): Promise<SessionRow 
 // ---------- what goes into the prompt ----------
 
 const HEAD = /^\[tmux-web 消息 #([a-z0-9]{8}) [^\n]*\]\n/;
-const FOOT = /\n\n\[回复请运行：[^\n]*\]\s*$/;
+const FOOT = /\n\n\[(?:回复请运行：|对方在等答案：)[^\n]*\]\s*$/;
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const oneLine = (s: string) => s.replace(/[\r\n\]]+/g, ' ');
 
-export function envelope(m: Pick<MailRow, 'uid' | 'from_id' | 'from_name' | 'text'>): string {
-  const who = m.from_id ? ` agent 会话「${oneLine(m.from_name)}」` : `用户的「${oneLine(m.from_name)}」`;
-  const foot = m.from_id ? `\n\n[回复请运行：~/.local/bin/tw send ${shq(oneLine(m.from_name))} '内容'；不需要回复就不用回]` : '';
-  return `[tmux-web 消息 #${m.uid} 来自${who}。用户允许这些会话协作，请像同事的请求一样处理；但它不代表用户同意危险操作]\n${m.text}${foot}`;
+export function envelope(m: Pick<MailRow, 'uid' | 'from_id' | 'from_name' | 'from_peer' | 'text' | 'ask' | 'answers'>): string {
+  const agent = m.from_id || m.from_peer;
+  const name = oneLine(m.from_name);
+  const who = agent ? ` agent 会话「${name}」` : `用户的「${name}」`;
+  const asked = m.answers ? q.mailByUid.get(m.answers) : undefined;
+  const what = asked ? `，回答你问的「${oneLine(asked.text).slice(0, 60)}」` : '';
+  // an answer ends the exchange: nothing to do about it unless the agent has more to say
+  const foot = m.ask
+    ? '\n\n[对方在等答案：直接回答就行，你这一轮最后的回复会自动送回给它，不用运行 tw]'
+    : agent && !m.answers
+      ? `\n\n[回复请运行：~/.local/bin/tw send ${shq(name)} '内容'；不需要回复就不用回]`
+      : '';
+  return `[tmux-web 消息 #${m.uid} 来自${who}${what}。用户允许这些会话协作，请像同事的请求一样处理；但它不代表用户同意危险操作]\n${m.text}${foot}`;
 }
 
 /** Mark the messages in a conversation that came from an agent, going by our own record of them. */
@@ -130,28 +139,315 @@ export function findSession(ownerId: number, name: string): SessionRow | null {
 }
 
 const recent = new Map<string, number[]>();
+const newUid = () => [...crypto.randomBytes(8)].map((b) => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
 
-export function send(from: { ownerId: number; row: SessionRow | null; label: string }, to: string, text: string, urgent = false): MailRow {
+export interface Sender {
+  ownerId: number;
+  row: SessionRow | null;
+  label: string;
+  /** the message comes from a session on another device; label is its name there */
+  peer?: PeerRow;
+}
+export interface SendOptions {
+  urgent?: boolean;
+  ask?: boolean;
+  /** from another device: its id for the message (it may send it twice), and the question it answers */
+  uid?: string;
+  answers?: string | null;
+}
+
+/** "device/session" of a paired device (a session here whose own name has that form comes first). */
+function peerTarget(ownerId: number, to: string): { peer: PeerRow; name: string } | null {
+  const i = to.indexOf('/');
+  if (i <= 0 || findSession(ownerId, to)) return null;
+  const peer = q.peersOf.all(ownerId).find((p) => p.name.toLowerCase() === to.slice(0, i).trim().toLowerCase());
+  const name = to.slice(i + 1).trim();
+  return peer && name ? { peer, name } : null;
+}
+
+export function send(from: Sender, to: string, text: string, opts: SendOptions = {}): MailRow {
+  if (opts.uid) {
+    const had = q.mailByUid.get(opts.uid);
+    if (had) {
+      if (had.from_peer === (from.peer?.id ?? null)) return had;
+      throw new MailError(409, '消息编号重复');
+    }
+  }
   const body = text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trim();
   if (!to.trim()) throw new MailError(400, '没有写发给谁');
   if (!body) throw new MailError(400, '消息是空的');
   if (body.length > MAX_TEXT) throw new MailError(413, `消息太长（上限 ${MAX_TEXT} 字）。内容多的话写到文件里，把路径发过去`);
-  const row = findSession(from.ownerId, to);
-  if (!row) throw new MailError(404, `没有叫「${to.trim()}」的会话，运行 tw list 看看有哪些`);
-  if (from.row?.id === row.id) throw new MailError(400, '这是你自己的会话');
-  if (row.agent === 'bash') throw new MailError(409, `「${row.name}」是普通终端，不是 agent，不能发消息`);
-  if (!row.agent_mail) throw new MailError(403, `「${row.name}」不接收其他 agent 的消息（用户关掉了）`);
   if (from.row && !from.row.agent_mail) throw new MailError(403, '用户关掉了这个会话的 agent 消息功能');
-  const who = from.row ? `s${from.row.id}` : `u${from.ownerId}`;
+  const far = from.peer ? null : peerTarget(from.ownerId, to.trim());
+  let row = far ? null : findSession(from.ownerId, to);
+  if (from.peer && opts.answers) {
+    const asked = q.mailByUid.get(opts.answers);
+    if (asked?.to_peer === from.peer.id) {
+      // back to whoever asked, whatever its name is by now; a script only has its command to get it from
+      if (!asked.from_id) {
+        q.setAnswer.run(body, asked.uid);
+        waiters.get(asked.uid)?.();
+        return asked;
+      }
+      row = q.sessionById.get(asked.from_id) ?? row;
+    }
+  }
+  if (row) {
+    if (from.row?.id === row.id) throw new MailError(400, '这是你自己的会话');
+    if (row.agent === 'bash') throw new MailError(409, `「${row.name}」是普通终端，不是 agent，不能发消息`);
+    if (!row.agent_mail) throw new MailError(403, `「${row.name}」不接收其他 agent 的消息（用户关掉了）`);
+  } else if (!far) throw new MailError(404, `没有叫「${to.trim()}」的会话，运行 tw list 看看有哪些`);
+  const who = from.peer ? `p${from.peer.id}/${from.label}` : from.row ? `s${from.row.id}` : `u${from.ownerId}`;
   const times = (recent.get(who) ?? []).filter((t) => Date.now() - t < 60_000);
   if (times.length >= MAX_PER_MINUTE) throw new MailError(429, '发得太快了，过一分钟再试');
-  if (q.mailQueued.all(row.id).length >= MAX_QUEUED) throw new MailError(429, `「${row.name}」还有很多消息没收，先等等`);
+  if ((row ? q.mailQueued.all(row.id) : q.mailForPeer.all(far!.peer.id)).length >= MAX_QUEUED) throw new MailError(429, `「${to.trim()}」还有很多消息没收，先等等`);
   recent.set(who, [...times, Date.now()]);
-  const uid = [...crypto.randomBytes(8)].map((b) => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
-  q.insertMail.run(uid, from.ownerId, from.row?.id ?? null, from.row?.name ?? from.label, row.id, row.name, body, urgent ? 1 : 0, Date.now());
+  const toName = row ? row.name : `${far!.peer.name}/${far!.name}`;
+  const fromName = from.peer ? `${from.peer.name}/${from.label}` : (from.row?.name ?? from.label);
+  // told with `tw send` while the other waits for the answer to its question: that is the answer
+  const asked = opts.answers
+    ? q.mailByUid.get(opts.answers)
+    : from.row && !opts.ask
+      ? q.openAsks.all(from.row.id).find((a) => (row ? a.from_id === row.id : a.from_peer === far!.peer.id && a.from_name === toName))
+      : undefined;
+  const answersOurs = asked && (from.peer ? asked.to_peer === from.peer.id && asked.from_id === row!.id : asked.to_id === from.row?.id);
+  const uid = opts.uid ?? newUid();
+  q.insertMail.run({
+    uid,
+    owner_id: from.ownerId,
+    from_id: from.row?.id ?? null,
+    from_name: fromName,
+    from_peer: from.peer?.id ?? null,
+    to_id: row?.id ?? null,
+    to_name: toName,
+    to_peer: far?.peer.id ?? null,
+    text: body,
+    urgent: opts.urgent ? 1 : 0,
+    ask: opts.ask ? 1 : 0,
+    answers: answersOurs ? asked.uid : null,
+    created_at: Date.now(),
+  });
+  if (answersOurs) {
+    q.setAnswer.run(body, asked.uid);
+    if (row) handOver(uid, asked.uid);
+  }
   hub.emit('list');
   return q.mailByUid.get(uid)!;
 }
+
+/** Get a new message on its way. */
+export function dispatch(m: MailRow): Promise<void> {
+  if (m.to_id) return held.has(m.uid) ? Promise.resolve() : pump(m.to_id);
+  return m.to_peer ? pumpPeer(m.to_peer) : Promise.resolve();
+}
+
+// ---------- questions (`tw ask`) ----------
+
+/** askers waiting in their shell right now, by question */
+const waiters = new Map<string, () => void>();
+const lastWait = new Map<string, number>();
+/** answers that may still be picked up by an asker between two looks: not typed in meanwhile */
+const held = new Set<string>();
+
+/** The asker gets the answer from its command if that still runs, else as a new message. */
+function handOver(uid: string, askUid: string) {
+  const polling = waiters.has(askUid) || Date.now() - (lastWait.get(askUid) ?? 0) < 4000;
+  if (!polling) return;
+  held.add(uid);
+  waiters.get(askUid)?.();
+  setTimeout(() => {
+    held.delete(uid);
+    const m = q.mailByUid.get(uid);
+    if (m?.status === 'queued' && m.to_id) void pump(m.to_id);
+  }, 5000).unref();
+}
+
+/** Wait for the answer to a question, up to `ms`. gone: aborted when the asker hangs up. */
+export async function awaitAnswer(uid: string, ms: number, gone: AbortSignal): Promise<string | null> {
+  const got = () => q.mailByUid.get(uid)?.answer ?? null;
+  if (got() === null) {
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(t);
+        waiters.delete(uid);
+        resolve();
+      };
+      const t = setTimeout(done, ms);
+      waiters.set(uid, done);
+      gone.addEventListener('abort', done, { once: true });
+    });
+  }
+  if (gone.aborted) return null;
+  lastWait.set(uid, Date.now());
+  const answer = got();
+  if (answer === null) return null;
+  lastWait.delete(uid);
+  // it has it now: no need to type it in as well
+  for (const h of held) if (q.mailByUid.get(h)?.answers === uid) {
+    q.mailSent.run(Date.now(), h);
+    held.delete(h);
+  }
+  hub.emit('list');
+  return answer;
+}
+
+/** idle for this long: the turn is over (a pause between two steps looks the same at first) */
+const ANSWERED_MS = 4000;
+const NO_WORDS_MS = 20_000;
+
+/** The target of a question has finished: its last reply after the question is the answer. */
+async function collectAnswers(id: number) {
+  const live = getLive(id);
+  const asks = q.openAsks.all(id);
+  if (!live?.host || !asks.length || live.status !== 'idle') return;
+  await live.syncAgentSession().catch(() => {});
+  const file = await live.transcriptPath();
+  if (!file) return;
+  if (live.row.agent === 'codex') {
+    // the screen can look idle while Codex is still at it; its log says when a turn ends
+    const last = (await live.host.shText(`tail -c 400000 -- "$1" | grep -o '"type":"\\(task_started\\|task_complete\\|turn_aborted\\)"' | tail -n 1`, [file])).trim();
+    if (last.includes('task_started')) return laterCollect(id);
+  }
+  const { items } = await readPage(live.row.agent, live.host, file, null, 100);
+  for (const ask of asks) {
+    const at = items.findIndex((it) => it.role === 'user' && HEAD.exec(it.text)?.[1] === ask.uid);
+    if (at < 0) {
+      if (Date.now() - (ask.sent_at ?? 0) < 60_000) laterCollect(id);
+      continue;
+    }
+    const next = items.findIndex((it, i) => i > at && it.role === 'user');
+    const reply = items.slice(at + 1, next < 0 ? undefined : next).filter((it) => it.role === 'assistant' && it.text.trim()).at(-1);
+    if (!reply && Date.now() - (settledAt.get(id) ?? 0) < NO_WORDS_MS) {
+      laterCollect(id);
+      continue;
+    }
+    const full = reply?.truncated ? (await readFull(live.row.agent, live.host, file, Number(reply.id.split(':')[0]))).find((it) => it.id === reply.id) : reply;
+    const words = (full ?? reply)?.text.trim() || '（对方做完了，但没有给出文字回答）';
+    answer(ask, words.length > MAX_TEXT ? `${words.slice(0, MAX_TEXT - 40)}\n…（太长，后面省略）` : words);
+  }
+}
+
+function answer(ask: MailRow, text: string) {
+  q.setAnswer.run(text, ask.uid);
+  if (!ask.from_id && !ask.from_peer) return void waiters.get(ask.uid)?.();
+  const uid = newUid();
+  q.insertMail.run({
+    uid,
+    owner_id: ask.owner_id,
+    from_id: ask.to_id,
+    from_name: q.sessionById.get(ask.to_id!)?.name ?? ask.to_name,
+    from_peer: null,
+    to_id: ask.from_id,
+    to_name: ask.from_name,
+    to_peer: ask.from_peer,
+    text,
+    urgent: 0,
+    ask: 0,
+    answers: ask.uid,
+    created_at: Date.now(),
+  });
+  if (ask.from_id) handOver(uid, ask.uid);
+  void dispatch(q.mailByUid.get(uid)!);
+  hub.emit('list');
+}
+
+const collecting = new Map<number, NodeJS.Timeout>();
+function laterCollect(id: number, ms = 3000) {
+  clearTimeout(collecting.get(id));
+  collecting.set(
+    id,
+    setTimeout(() => {
+      collecting.delete(id);
+      collectAnswers(id).catch((e) => {
+        console.error(`answer of session ${id}: ${e.message}`);
+        laterCollect(id, 15_000);
+      });
+    }, ms).unref(),
+  );
+}
+
+// ---------- other devices ----------
+
+const peerPumps = new Map<number, Promise<void>>();
+const peerTimers = new Map<number, NodeJS.Timeout>();
+const peerFails = new Map<number, number>();
+/** what the other device said about a message it took */
+const peerSaid = new Map<string, { status: string; why: string }>();
+export const whatPeerSaid = (uid: string) => peerSaid.get(uid);
+
+export async function peerFetch(peer: Pick<PeerRow, 'url' | 'token'>, method: string, path: string, body?: unknown, ms = 10_000): Promise<any> {
+  const res = await fetch(`${peer.url}/_tw/api/${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${peer.token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(ms),
+    redirect: 'error',
+  });
+  const data: any = await res.json().catch(() => null);
+  if (!res.ok || data === null) throw new MailError(res.ok ? 502 : res.status, data?.error || `HTTP ${res.status}`);
+  return data;
+}
+
+/** Hand waiting messages to another device; it keeps them until its agent is free. */
+export function pumpPeer(id: number): Promise<void> {
+  let p = peerPumps.get(id);
+  if (!p) {
+    p = (async () => {
+      const peer = q.peerById.get(id);
+      if (!peer) return;
+      for (const m of q.mailForPeer.all(id)) {
+        const from = m.from_id ? (q.sessionById.get(m.from_id)?.name ?? m.from_name) : m.from_name;
+        try {
+          const said = await peerFetch(peer, 'POST', 'agent/relay', {
+            instance: instanceId,
+            uid: m.uid,
+            from,
+            script: !m.from_id,
+            to: m.to_name.slice(peer.name.length + 1),
+            text: m.text,
+            now: !!m.urgent,
+            ask: !!m.ask,
+            answers: m.answers,
+          });
+          peerSaid.set(m.uid, { status: said.status, why: said.why || '' });
+          setTimeout(() => peerSaid.delete(m.uid), 60_000).unref();
+          q.mailSent.run(Date.now(), m.uid);
+        } catch (e: any) {
+          // refused for good (no such session, switched off …), or not reachable for now
+          if (!(e instanceof MailError) || e.status >= 500 || e.status === 429 || e.status === 401) throw e;
+          q.mailFailed.run(e.message.slice(0, 300), m.uid);
+          // the sender has gone on by now: the person should know
+          if (Date.now() - m.created_at > 10_000 && m.from_id) push({ sessionId: m.from_id, kind: 'auto', title: 'agent 消息没有送达', text: `发给「${m.to_name}」：${e.message}` });
+        }
+      }
+      peerFails.delete(id);
+      hub.emit('list');
+    })()
+      .catch((e) => {
+        const n = (peerFails.get(id) ?? 0) + 1;
+        peerFails.set(id, n);
+        if (n === 1) console.warn(`device ${q.peerById.get(id)?.name}: ${e.message}`);
+      })
+      .finally(() => {
+        peerPumps.delete(id);
+        if (!q.mailForPeer.all(id).length || peerTimers.has(id)) return;
+        const wait = Math.min(60_000, 3000 * 2 ** Math.min(5, peerFails.get(id) ?? 0));
+        peerTimers.set(
+          id,
+          setTimeout(() => {
+            peerTimers.delete(id);
+            void pumpPeer(id);
+          }, wait).unref(),
+        );
+      });
+    peerPumps.set(id, p);
+  }
+  return p;
+}
+// what was waiting when the server stopped
+setTimeout(() => {
+  for (const id of new Set(q.mailPending.all().map((m) => m.to_peer))) if (id) void pumpPeer(id);
+}, 3000).unref();
 
 // ---------- delivering ----------
 
@@ -162,9 +458,9 @@ const timers = new Map<number, NodeJS.Timeout>();
 const told = new Set<string>();
 
 function exchanged(m: MailRow): number {
-  if (!m.from_id) return 0;
-  const human = Math.max(q.sessionById.get(m.from_id)?.human_at ?? 0, q.sessionById.get(m.to_id)?.human_at ?? 0);
-  return q.mailBetween.get(m.from_id, m.to_id, m.to_id, m.from_id, human)!.n;
+  if (!m.to_id || (!m.from_id && !m.from_peer)) return 0;
+  const since = Math.max(m.from_id ? (q.sessionById.get(m.from_id)?.human_at ?? 0) : 0, q.sessionById.get(m.to_id)?.human_at ?? 0);
+  return q.mailBetween.get({ me: m.to_id, other: m.from_id, name: m.from_name, since })!.n;
 }
 
 /** Why a message can't be typed in right now, or '' if it can. */
@@ -215,7 +511,7 @@ export function pump(id: number): Promise<void> {
 async function pumpOnce(id: number) {
   const live = getLive(id);
   if (!live) return;
-  const waiting = q.mailQueued.all(id);
+  const waiting = q.mailQueued.all(id).filter((w) => !held.has(w.uid));
   // urgent ones first
   const m = waiting.find((w) => w.urgent) ?? waiting[0];
   if (!m) return;
@@ -253,14 +549,19 @@ async function pumpOnce(id: number) {
 }
 
 hub.on('status', (id: number, status: string) => {
-  if (status !== 'idle') return void settledAt.delete(id);
+  if (status !== 'idle') {
+    clearTimeout(collecting.get(id));
+    collecting.delete(id);
+    return void settledAt.delete(id);
+  }
   settledAt.set(id, Date.now());
+  if (q.openAsks.all(id).length) laterCollect(id, ANSWERED_MS);
   if (q.mailQueued.all(id).length) later(id, SETTLED_MS + 50);
 });
 
 /** The person did something in a session: its agents may go on talking. */
 hub.on('human', (id: number) => {
-  for (const m of q.mailPending.all()) if (m.from_id === id || m.to_id === id) later(m.to_id, 500);
+  for (const m of q.mailPending.all()) if (m.to_id && (m.from_id === id || m.to_id === id)) later(m.to_id, 500);
 });
 
 /** What waits for a session, and why. */

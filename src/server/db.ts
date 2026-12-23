@@ -81,17 +81,41 @@ export interface SessionRow {
 export interface MailRow {
   uid: string;
   owner_id: number;
-  /** null: sent by a script with an API token, or the session is gone */
+  /** null: from a script with an API token, from another device, or the session is gone */
   from_id: number | null;
+  /** as this server's agents address it: a session's name, or device/name */
   from_name: string;
-  to_id: number;
+  from_peer: number | null;
+  /** null: to another device (to_peer) */
+  to_id: number | null;
   to_name: string;
+  to_peer: number | null;
   text: string;
   urgent: number;
+  /** 1 = the sender wants the answer back */
+  ask: number;
+  answer: string | null;
+  /** the question (uid) this is the answer to */
+  answers: string | null;
   status: 'queued' | 'sent' | 'failed' | 'cancelled';
   error: string;
   created_at: number;
   sent_at: number | null;
+}
+
+/** Another tmux-web, paired so that the agents of one account on both can write to each other. */
+export interface PeerRow {
+  id: number;
+  owner_id: number;
+  name: string;
+  /** what it calls this one */
+  my_name: string;
+  url: string;
+  token: string;
+  /** the API token it uses here, revoked along with the pairing */
+  own_token_id: number | null;
+  instance: string;
+  created_at: number;
 }
 
 fs.mkdirSync(config.dataDir, { recursive: true });
@@ -180,21 +204,18 @@ create table if not exists auth_tokens (
 );
 create table if not exists meta (key text primary key, value text not null);
 -- messages between agents, as the server delivered them
-create table if not exists agent_mail (
-  uid text primary key,
+create table if not exists peers (
+  id integer primary key,
   owner_id integer not null references users(id) on delete cascade,
-  from_id integer references sessions(id) on delete set null,
-  from_name text not null,
-  to_id integer not null references sessions(id) on delete cascade,
-  to_name text not null,
-  text text not null,
-  urgent integer not null default 0,
-  status text not null default 'queued',
-  error text not null default '',
+  name text not null,
+  my_name text not null,
+  url text not null,
+  token text not null,
+  own_token_id integer,
+  instance text not null,
   created_at integer not null,
-  sent_at integer
+  unique (owner_id, instance)
 );
-create index if not exists agent_mail_to on agent_mail (to_id, status);
 `);
 
 /** Tells this tmux-web apart from any other one; made up once, kept in the database. */
@@ -229,6 +250,40 @@ for (const [col, ddl] of [
 
 addColumn('users', 'see_all_sessions', 'alter table users add column see_all_sessions integer not null default 0');
 addColumn('users', 'prefs', "alter table users add column prefs text not null default '{}'");
+
+const MAIL_TABLE = `
+create table if not exists agent_mail (
+  uid text primary key,
+  owner_id integer not null references users(id) on delete cascade,
+  from_id integer references sessions(id) on delete set null,
+  from_name text not null,
+  from_peer integer references peers(id) on delete set null,
+  to_id integer references sessions(id) on delete cascade,
+  to_name text not null,
+  to_peer integer references peers(id) on delete cascade,
+  text text not null,
+  urgent integer not null default 0,
+  ask integer not null default 0,
+  answer text,
+  answers text,
+  status text not null default 'queued',
+  error text not null default '',
+  created_at integer not null,
+  sent_at integer
+);
+create index if not exists agent_mail_to on agent_mail (to_id, status);
+create index if not exists agent_mail_owner on agent_mail (owner_id, created_at);
+`;
+db.transaction(() => {
+  const cols = (db.prepare('pragma table_info(agent_mail)').all() as { name: string }[]).map((c) => c.name);
+  const old = cols.length > 0 && !cols.includes('to_peer');
+  // its first form had no other devices: to_id could not be empty
+  if (old) db.exec('drop index if exists agent_mail_to; alter table agent_mail rename to agent_mail_1');
+  db.exec(MAIL_TABLE);
+  if (old)
+    db.exec(`insert into agent_mail (uid, owner_id, from_id, from_name, to_id, to_name, text, urgent, status, error, created_at, sent_at)
+      select uid, owner_id, from_id, from_name, to_id, to_name, text, urgent, status, error, created_at, sent_at from agent_mail_1; drop table agent_mail_1`);
+})();
 
 /** `wanted`, or with -1, -2 … if the user has a session of that name already (names are addresses for agents). */
 export function freeName(ownerId: number, wanted: string, exceptId = 0): string {
@@ -300,13 +355,30 @@ export const q = {
 
   setAgentMail: db.prepare('update sessions set agent_mail = ? where id = ?'),
   setHuman: db.prepare('update sessions set human_at = ? where id = ?'),
-  insertMail: db.prepare('insert into agent_mail (uid, owner_id, from_id, from_name, to_id, to_name, text, urgent, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+  insertMail: db.prepare(
+    `insert into agent_mail (uid, owner_id, from_id, from_name, from_peer, to_id, to_name, to_peer, text, urgent, ask, answers, created_at)
+     values (@uid, @owner_id, @from_id, @from_name, @from_peer, @to_id, @to_name, @to_peer, @text, @urgent, @ask, @answers, @created_at)`,
+  ),
   mailByUid: db.prepare<[string], MailRow>('select * from agent_mail where uid = ?'),
   mailQueued: db.prepare<[number], MailRow>("select * from agent_mail where to_id = ? and status = 'queued' order by created_at, rowid"),
+  mailForPeer: db.prepare<[number], MailRow>("select * from agent_mail where to_peer = ? and status = 'queued' order by created_at, rowid"),
   mailPending: db.prepare<[], MailRow>("select * from agent_mail where status = 'queued'"),
-  mailBetween: db.prepare<[number, number, number, number, number], { n: number }>(
-    "select count(*) as n from agent_mail where status = 'sent' and ((from_id = ? and to_id = ?) or (from_id = ? and to_id = ?)) and sent_at > ?",
+  /** between a session and another, or one on another device (by name), since a time */
+  mailBetween: db.prepare<[{ me: number; other: number | null; name: string; since: number }], { n: number }>(
+    `select count(*) as n from agent_mail where status = 'sent' and sent_at > @since and (
+       (to_id = @me and ((@other is not null and from_id = @other) or (@other is null and from_peer is not null and from_name = @name)))
+       or (from_id = @me and ((@other is not null and to_id = @other) or (@other is null and to_peer is not null and to_name = @name))))`,
   ),
+  openAsks: db.prepare<[number], MailRow>("select * from agent_mail where to_id = ? and ask = 1 and answer is null and status = 'sent' order by sent_at"),
+  setAnswer: db.prepare('update agent_mail set answer = ? where uid = ? and answer is null'),
+  mailHistory: db.prepare<[number, number, number], MailRow>('select * from agent_mail where owner_id = ? and created_at < ? order by created_at desc, rowid desc limit ?'),
+  peersOf: db.prepare<[number], PeerRow>('select * from peers where owner_id = ? order by name'),
+  peerById: db.prepare<[number], PeerRow>('select * from peers where id = ?'),
+  insertPeer: db.prepare(
+    `insert into peers (owner_id, name, my_name, url, token, own_token_id, instance, created_at) values (@owner_id, @name, @my_name, @url, @token, @own_token_id, @instance, @created_at)
+     on conflict (owner_id, instance) do update set name = excluded.name, my_name = excluded.my_name, url = excluded.url, token = excluded.token, own_token_id = excluded.own_token_id`,
+  ),
+  deletePeer: db.prepare('delete from peers where id = ? and owner_id = ?'),
   mailSent: db.prepare("update agent_mail set status = 'sent', sent_at = ? where uid = ?"),
   mailFailed: db.prepare("update agent_mail set status = 'failed', error = ? where uid = ?"),
   cancelMail: db.prepare("update agent_mail set status = 'cancelled' where uid = ? and to_id = ? and status = 'queued'"),

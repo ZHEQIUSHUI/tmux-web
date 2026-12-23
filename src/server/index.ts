@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { config } from './config.js';
-import { freeName, instanceId, db, groupIdsOf, q, type Agent, type FolderRow, type HostRow, type Role, type SessionRow, type Share, type UserRow } from './db.js';
-import { createApiToken, clientIp, currentUser, endSession, isSecureRequest, hashPassword, renewSession, loginLockedFor, recordLogin, sameOrigin, startSession, verifyLogin, verifyPassword } from './auth.js';
+import { freeName, instanceId, db, groupIdsOf, q, type Agent, type FolderRow, type HostRow, type Role, type SessionRow, type Share, type UserRow, type MailRow, type PeerRow } from './db.js';
+import { createApiToken, clientIp, currentUser, endSession, isSecureRequest, hashPassword, renewSession, loginLockedFor, recordLogin, sameOrigin, startSession, tokenIdOf, verifyLogin, verifyPassword } from './auth.js';
 import { HttpError, readJson, readText, sendBody, sendJson, serveStatic, Sse } from './http.js';
 import { ensureSshKey, forgetHost, getHost, publicKey, type Host } from './host.js';
 import {
@@ -43,7 +43,8 @@ import { shrink, thumbWidth } from './thumb.js';
 import { hostStats } from './stats.js';
 import { latestVersion, releaseFile } from './app-updates.js';
 import { notices, noticesFor, visible, visible as visibleNotice, type Notice } from './notify.js';
-import { allowMore, MailError, markMail, pump, send as sendMail, sessionOfThread, sessionOfToken, waitingFor } from './mail.js';
+import { allowMore, awaitAnswer, dispatch, MailError, markMail, send as sendMail, peerFetch, sessionOfThread, sessionOfToken, waitingFor, whatPeerSaid } from './mail.js';
+import { accept, farSessions, forget, pair, unpair } from './peers.js';
 import { parsePreviewPath, previewCookie, proxyHttp, proxyUpgrade, readPreviewCookie, type ProxyTarget } from './proxy.js';
 
 // ---------- helpers ----------
@@ -813,36 +814,130 @@ route('GET', '/_tw/api/agent/whoami', (req, res) =>
   }),
 );
 
-route('GET', '/_tw/api/agent/sessions', (req, res) =>
+route('GET', '/_tw/api/agent/sessions', (req, res, _p, url) =>
   mailRoute(req, res, async () => {
     const me = await mailSender(req);
     const hosts = new Map(q.hosts.all().map((h) => [h.id, h.name]));
-    const list = q.sessions
+    const here = q.sessions
       .all()
       .filter((s) => s.owner_id === me.ownerId && s.agent !== 'bash' && s.agent_mail)
-      .map((s) => ({ id: s.id, name: s.name, agent: s.agent, host: hosts.get(s.host_id) ?? '', cwd: s.cwd, note: s.note, status: getLive(s.id)?.status ?? 'dead', self: s.id === me.row?.id }));
-    const text = list.map((s) => `${s.name}${s.self ? '（你自己）' : ''}\t${s.agent}\t${s.host}\t${MAIL_STATUS[s.status] ?? s.status}\t${s.cwd}${s.note ? `\t${s.note.replace(/\s+/g, ' ').slice(0, 80)}` : ''}`).join('\n');
-    mailAnswer(req, res, 200, `会话名\tagent\t主机\t状态\t目录\t备注\n${text}`, list);
+      .map((s) => ({ name: s.name, agent: s.agent as string, host: hosts.get(s.host_id) ?? '', cwd: s.cwd, note: s.note, status: (getLive(s.id)?.status ?? 'dead') as string, self: s.id === me.row?.id }));
+    // here=1: another device asks, which has its own way to the rest
+    const far = url.searchParams.has('here') ? [] : await farSessions(me.ownerId);
+    const list = [...here, ...far.flatMap((f) => (f.list ?? []).map((s) => ({ name: `${f.peer.name}/${s.name}`, agent: s.agent, host: s.host, cwd: s.cwd, note: s.note, status: s.status, self: false })))];
+    const lines = list.map((s) => `${s.name}${s.self ? '（你自己）' : ''}\t${s.agent}\t${s.host}\t${MAIL_STATUS[s.status] ?? s.status}\t${s.cwd}${s.note ? `\t${String(s.note).replace(/\s+/g, ' ').slice(0, 80)}` : ''}`);
+    for (const f of far) if (!f.list) lines.push(`${f.peer.name}/…\t现在连不上，发过去的消息会等它恢复后送达`);
+    mailAnswer(req, res, 200, `会话名\tagent\t主机\t状态\t目录\t备注\n${lines.join('\n')}`, list);
   }),
 );
+
+/** Send it on its way, and say how that went: a free session gets it right away. */
+async function sendAndTell(m: MailRow) {
+  await Promise.race([dispatch(m), new Promise((r) => setTimeout(r, 4000))]);
+  const now = q.mailByUid.get(m.uid)!;
+  const far = whatPeerSaid(m.uid);
+  const status = now.status === 'sent' && far ? far.status : now.status;
+  let why = far?.why ?? '';
+  if (now.status === 'queued') why = now.to_id ? ((await waitingFor(now.to_id)).find((w) => w.uid === m.uid)?.why ?? '') : '设备连不上，恢复后送达';
+  return { id: m.uid, to: now.to_name, status, why, error: now.error };
+}
 
 route('POST', '/_tw/api/agent/send', (req, res) =>
   mailRoute(req, res, async () => {
     const from = await mailSender(req);
-    let b: { to?: unknown; text?: unknown; now?: unknown };
+    let b: Record<string, unknown>;
     if (String(req.headers['content-type']).startsWith('application/x-www-form-urlencoded')) {
       b = Object.fromEntries(new URLSearchParams(await readText(req)));
       b.now = b.now === '1';
+      b.ask = b.ask === '1';
     } else b = await readJson(req);
-    const m = sendMail(from, String(b.to ?? ''), String(b.text ?? ''), b.now === true);
-    // a free session gets it right away: say so if it does
-    await Promise.race([pump(m.to_id), new Promise((r) => setTimeout(r, 4000))]);
-    const now = q.mailByUid.get(m.uid)!;
-    const why = now.status === 'queued' ? ((await waitingFor(m.to_id)).find((w) => w.uid === m.uid)?.why ?? '') : '';
-    const text = now.status === 'sent' ? `已送达「${m.to_name}」` : now.status === 'failed' ? `没有送达：${now.error}` : `已排队，之后自动送达「${m.to_name}」（对方${why || '前面还有消息'}）`;
-    mailAnswer(req, res, now.status === 'failed' ? 502 : 200, text, { id: m.uid, to: m.to_name, status: now.status, why });
+    const ask = b.ask === true;
+    const told = await sendAndTell(sendMail(from, String(b.to ?? ''), String(b.text ?? ''), { urgent: b.now === true, ask }));
+    if (told.status === 'failed') throw new HttpError(502, `没有送达：${told.error}`);
+    const text = told.status === 'sent' ? `已送达「${told.to}」` : `已排队，之后自动送达「${told.to}」（${told.why || '前面还有消息'}）`;
+    mailAnswer(req, res, 200, ask ? `${told.id}\n${text}` : text, { id: told.id, to: told.to, status: told.status, why: told.why });
   }),
 );
+
+/** The answer to a question sent with ask, waiting for it up to `wait` seconds. */
+route('GET', '/_tw/api/agent/answer/:uid', (req, res, [uid], url) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    const m = q.mailByUid.get(uid);
+    if (!m || !m.ask || m.owner_id !== me.ownerId || (me.row && m.from_id !== me.row.id)) throw new HttpError(404, '没有这个问题');
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    const answer = await awaitAnswer(uid, Math.min(60, Math.max(0, Number(url.searchParams.get('wait')) || 0)) * 1000, gone.signal);
+    if (gone.signal.aborted) return;
+    const now = q.mailByUid.get(uid)!;
+    if (answer === null && now.status === 'failed') throw new HttpError(502, `没有送达：${now.error}`);
+    const why = now.status === 'queued' && now.to_id ? ((await waitingFor(now.to_id)).find((w) => w.uid === uid)?.why ?? '') : now.to_id && getLive(now.to_id)?.status === 'waiting' ? '对方正在等用户确认' : '';
+    mailAnswer(req, res, 200, answer !== null ? `answer\n${answer}` : `waiting\n「${now.to_name}」还没有回答${why ? `（${why}）` : ''}。不用再等，也不用再问，答案会作为新消息发给你。`, { answer, why });
+  }),
+);
+
+/** From a paired device: a message of one of its sessions to one of ours. */
+route('POST', '/_tw/api/agent/relay', (req, res) =>
+  mailRoute(req, res, async () => {
+    const user = requireUser(req);
+    const b = await readJson(req);
+    const peer = q.peersOf.all(user.id).find((p) => p.instance === b.instance);
+    if (!peer) throw new HttpError(403, '两台设备的配对已经解除');
+    if (!/^[a-z0-9]{8}$/.test(String(b.uid))) throw new HttpError(400, '消息编号不对');
+    const m = sendMail({ ownerId: user.id, row: null, label: String(b.from ?? '').slice(0, 80), peer }, String(b.to ?? ''), String(b.text ?? ''), {
+      uid: b.uid,
+      urgent: b.now === true,
+      ask: b.ask === true,
+      answers: typeof b.answers === 'string' ? b.answers : null,
+    });
+    const told = await sendAndTell(m);
+    sendJson(req, res, 200, { status: told.status === 'failed' ? 'queued' : told.status, why: told.why });
+  }),
+);
+
+const peerView = (p: PeerRow) => ({ id: p.id, name: p.name, myName: p.my_name, url: p.url, waiting: q.mailForPeer.all(p.id).length });
+route('GET', '/_tw/api/peers', (req, res) => sendJson(req, res, 200, q.peersOf.all(requireUser(req).id).map(peerView)));
+route('POST', '/_tw/api/peers', (req, res) =>
+  mailRoute(req, res, async () => {
+    const user = requireUser(req);
+    await pair(user, await readJson(req));
+    sendJson(req, res, 200, q.peersOf.all(user.id).map(peerView));
+  }),
+);
+route('POST', '/_tw/api/peers/accept', (req, res) =>
+  mailRoute(req, res, async () => {
+    const user = requireUser(req);
+    await accept(user, await readJson(req), (req.socket.remoteAddress ?? '').replace(/^::ffff:/, ''), tokenIdOf(req));
+    sendJson(req, res, 200, { ok: true });
+  }),
+);
+route('POST', '/_tw/api/peers/forget', async (req, res) => {
+  forget(requireUser(req), String((await readJson(req)).instance));
+  sendJson(req, res, 200, { ok: true });
+});
+route('GET', '/_tw/api/peers/:id/status', async (req, res, [id]) => {
+  const p = q.peerById.get(Number(id));
+  if (!p || p.owner_id !== requireUser(req).id) throw new HttpError(404, '没有这个设备');
+  const ok = await peerFetch(p, 'GET', 'agent/sessions?here=1', undefined, 6000).then(
+    (l) => ({ ok: true, sessions: Array.isArray(l) ? l.length : 0 }),
+    (e) => ({ ok: false, error: e instanceof MailError && e.status === 401 ? '令牌失效，请重新配对' : '现在连不上' }),
+  );
+  sendJson(req, res, 200, ok);
+});
+route('DELETE', '/_tw/api/peers/:id', (req, res, [id]) =>
+  mailRoute(req, res, async () => {
+    await unpair(requireUser(req), Number(id));
+    sendJson(req, res, 200, { ok: true });
+  }),
+);
+
+/** What the user's agents have written to each other, newest first. */
+route('GET', '/_tw/api/agent/history', (req, res, _p, url) => {
+  const user = requireUser(req);
+  const before = Number(url.searchParams.get('before')) || Number.MAX_SAFE_INTEGER;
+  const rows = q.mailHistory.all(user.id, before, 50);
+  sendJson(req, res, 200, rows.map((m) => ({ uid: m.uid, from: m.from_name, fromId: m.from_id, to: m.to_name, toId: m.to_id, text: m.text, ask: !!m.ask, answered: m.answer !== null, isAnswer: !!m.answers, status: m.status, error: m.error, at: m.created_at, sentAt: m.sent_at })));
+});
 
 /** Messages waiting to be typed into a session, for the page. */
 route('GET', '/_tw/api/sessions/:id/mail', async (req, res, [id]) => {

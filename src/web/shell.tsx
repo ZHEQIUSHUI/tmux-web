@@ -1,3 +1,4 @@
+import { AgentMailModal } from './mail-view';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, type Folder, type HostInfo, type Notice, type Me, type SessionInfo } from './api';
 import { AGENT_LABEL, STATUS_LABEL, liveStream, quotePath, store, useHashFilePreview, useHashFiles, useHashSession, useNarrow } from './lib';
@@ -155,7 +156,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     setNewAt({ hostId, cwd });
     setModal('new');
   };
-  const [modal, setModal] = useState<'new' | 'admin' | 'password' | 'menu' | 'tokens' | 'stats' | 'quick' | 'feed' | null>(null);
+  const [modal, setModal] = useState<'new' | 'admin' | 'password' | 'menu' | 'tokens' | 'stats' | 'quick' | 'feed' | 'mail' | null>(null);
   const [feedTick, setFeedTick] = useState(0);
   const [feedUnseen, setFeedUnseen] = useState(0);
   const modalRef = useRef(modal);
@@ -470,7 +471,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
         onClose={(key) => setToasts((t) => t.filter((x) => x.key !== key))}
       />
       {editFolder !== undefined && <FolderModal folder={editFolder} onClose={() => setEditFolder(undefined)} />}
-      {modal === 'menu' && <MenuSheet me={me} onClose={() => setModal(null)} onAdmin={() => setModal('admin')} onPassword={() => setModal('password')} onTokens={() => setModal('tokens')} onLogout={logout} />}
+      {modal === 'menu' && <MenuSheet me={me} onClose={() => setModal(null)} onAdmin={() => setModal('admin')} onPassword={() => setModal('password')} onTokens={() => setModal('tokens')} onMail={() => setModal('mail')} onLogout={logout} />}
       {modal === 'new' && (
         <NewSession
           me={me}
@@ -488,6 +489,15 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
       )}
       {modal === 'admin' && <AdminModal me={me} onClose={() => setModal(null)} />}
       {modal === 'password' && <PasswordModal onClose={() => setModal(null)} />}
+      {modal === 'mail' && (
+        <AgentMailModal
+          onClose={() => setModal(null)}
+          onPick={(id) => {
+            setModal(null);
+            pick(id);
+          }}
+        />
+      )}
       {modal === 'tokens' && <TokensModal onClose={() => setModal(null)} />}
       {modal === 'stats' && <StatsModal onClose={() => setModal(null)} />}
       {modal === 'feed' && (

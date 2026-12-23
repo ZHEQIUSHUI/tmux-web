@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { config } from './config.js';
-import { instanceId, q, type UserRow } from './db.js';
+import { db, instanceId, q, type UserRow } from './db.js';
 
 // Cookies don't tell ports apart: two tmux-webs forwarded to 127.0.0.1:18080 and :18090 get each other's.
 // With one shared name, logging in to one logged you out of the other, so each server has its own.
@@ -144,6 +144,12 @@ export function createApiToken(user: UserRow, name: string): { id: number; token
   const token = 'tw_' + crypto.randomBytes(32).toString('base64url');
   const info = q.insertApiToken.run(user.id, name, sha256(token), Date.now());
   return { id: Number(info.lastInsertRowid), token };
+}
+
+/** The API token a request came with. */
+export function tokenIdOf(req: IncomingMessage): number | null {
+  const m = /^Bearer (tw_\S+)$/.exec(req.headers.authorization ?? '');
+  return m ? ((db.prepare('select id from api_tokens where token_hash = ?').get(sha256(m[1])) as { id: number } | undefined)?.id ?? null) : null;
 }
 
 export function startSession(req: IncomingMessage, res: ServerResponse, user: UserRow) {

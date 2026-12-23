@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { db, freeName, q, separateNames } from '../src/server/db.js';
-import { envelope, findSession, holdUp, markMail, MAX_EXCHANGE, send, sessionOfToken, sessionToken } from '../src/server/mail.js';
+import { awaitAnswer, envelope, findSession, holdUp, markMail, MAX_EXCHANGE, send, sessionOfToken, sessionToken } from '../src/server/mail.js';
 import { TW_SCRIPT } from '../src/server/mail-cli.js';
 import { Screen } from '../src/server/screen.js';
 import { contactText } from '../src/web/contact.js';
@@ -100,7 +100,7 @@ test('nothing is typed while a menu is up, a draft is there, or the person is ty
   const [me, other] = [session(a, 'me'), session(a, 'other')];
   const from = { ownerId: a, row: me, label: '' };
   const m = send(from, 'other', 'hi');
-  const urgent = send(from, 'other', 'hi', true);
+  const urgent = send(from, 'other', 'hi', { urgent: true });
   const live = async (status: string, lines = [SEP, '❯ ', SEP], typedAt = 0) => ({ row: other, alive: true, status: status as any, typedAt, screen: await screen(lines) });
   assert.match(await holdUp(await live('waiting'), m), /确认/);
   assert.match(await holdUp(await live('waiting'), urgent), /确认/);
@@ -120,7 +120,7 @@ test('two agents stop after many messages until the person is back', async () =>
     const m = send({ ownerId: a, row: x, label: '' }, y.name, `${i}`);
     q.mailSent.run(Date.now() - 1000, m.uid);
   }
-  const m = send({ ownerId: a, row: me, label: '' }, 'other', 'one more', true);
+  const m = send({ ownerId: a, row: me, label: '' }, 'other', 'one more', { urgent: true });
   const live = { row: other, alive: true, status: 'busy' as const, typedAt: 0, screen: await screen([SEP, '❯ ', SEP]) };
   assert.match(await holdUp(live, m), /同意/);
   q.setHuman.run(Date.now(), me.id);
@@ -142,4 +142,44 @@ test('the text to give another agent holds a command its shell takes as it is', 
   const t = contactText({ name: "it's 前端", agent: 'codex', host: '本机', cwd: '/w', note: '' });
   const cmd = /运行：\S+ (.*)/.exec(t)![1];
   assert.equal(spawnSync('bash', ['-c', `printf '%s|' ${cmd}`], { encoding: 'utf8' }).stdout, "send|it's 前端|内容|");
+});
+
+test('a question: the answer reaches the asker, by command or as a message', async () => {
+  const a = user();
+  const [me, other] = [session(a, 'asker'), session(a, 'expert')];
+  const ask = send({ ownerId: a, row: me, label: '' }, 'expert', '几点了', { ask: true });
+  assert.match(envelope(ask), /直接回答就行/);
+  assert.equal(markMail(other.id, [{ id: '1:0', role: 'user', text: envelope(ask) }])[0].text, '几点了');
+  q.mailSent.run(Date.now(), ask.uid);
+  // it used `tw send` instead of just answering: counts as the answer
+  const waiting = awaitAnswer(ask.uid, 2000, new AbortController().signal);
+  const back = send({ ownerId: a, row: other, label: '' }, 'asker', '三点');
+  assert.equal(back.answers, ask.uid);
+  assert.equal(await waiting, '三点');
+  assert.equal(q.mailByUid.get(back.uid)!.status, 'sent'); // not typed in as well
+  // nobody waiting any more: it stays queued to be typed in
+  const late = send({ ownerId: a, row: me, label: '' }, 'expert', '几号了', { ask: true });
+  q.mailSent.run(Date.now(), late.uid);
+  assert.equal(await awaitAnswer(late.uid, 10, AbortSignal.abort()), null);
+  const said = send({ ownerId: a, row: other, label: '' }, 'asker', '23 号');
+  assert.equal(q.mailByUid.get(said.uid)!.status, 'queued');
+  assert.match(envelope(said), /回答你问的「几号了」/);
+  assert.doesNotMatch(envelope(said), /回复请运行/);
+});
+
+test('other devices: addressed by name, a repeated message counts once', () => {
+  const a = user();
+  const [me] = [session(a, 'here'), session(a, 'there')];
+  q.insertPeer.run({ owner_id: a, name: '4090', my_name: 'pc', url: 'http://127.0.0.1:1', token: 'x', own_token_id: null, instance: 'other', created_at: 1 });
+  const peer = q.peersOf.all(a)[0];
+  const out = send({ ownerId: a, row: me, label: '' }, '4090/训练', 'hi', { ask: true });
+  assert.deepEqual([out.to_id, out.to_peer, out.to_name], [null, peer.id, '4090/训练']);
+  const from = { ownerId: a, row: null, label: '训练', peer };
+  const back = send(from, 'whatever it was called', '好', { uid: 'abcdefgh', answers: out.uid });
+  assert.deepEqual([back.to_id, back.from_name, back.answers], [me.id, '4090/训练', out.uid]);
+  assert.equal(q.mailByUid.get(out.uid)!.answer, '好');
+  assert.equal(send(from, 'here', '好', { uid: 'abcdefgh' }).uid, back.uid);
+  assert.throws(() => send(from, 'nobody', '好', { uid: 'abcdefgi' }), /没有叫/);
+  // no passing on to a third device
+  assert.throws(() => send(from, '4090/训练', '好', { uid: 'abcdefgj' }), /没有叫/);
 });
