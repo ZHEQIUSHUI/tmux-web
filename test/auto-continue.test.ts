@@ -11,6 +11,28 @@ test('auto-continue: detectApiError catches real AGY/Claude/Codex API failures a
   assert.ok(detectApiError(['■ stream disconnected before completion']));
   assert.ok(detectApiError(['Error: fetch failed (ECONNRESET)', '  Please try again later.']));
   assert.ok(detectApiError(['✗ Rate limit exceeded (HTTP 429)']));
+  // Real AGY 4-line wrapped 403 error from narrow tmux pane (with Error ID footer)
+  assert.match(
+    detectApiError([
+      '● Explored 4 files (axera_...) (ctrl+o to expand)',
+      '⚠ request failed (code 403): HTML response "Error',
+      '403 (Forbidden)!!1"',
+      'Error ID: a6fe2f1f-177a-4e2d-a328-e4e4a2b4da5e-',
+      '30809',
+    ]),
+    /request failed \(code 403\)/,
+  );
+  // AGY 403 recovered below with normal Chinese reply -> MUST NOT trigger
+  assert.equal(
+    detectApiError([
+      '⚠ request failed (code 403): HTML response "Error',
+      '403 (Forbidden)!!1"',
+      'Error ID: a6fe2f1f-177a-4e2d-a328-e4e4a2b4da5e-',
+      '30809',
+      '最新进度汇报：已经恢复继续跑完。',
+    ]),
+    '',
+  );
 
   // Normal completed turns — MUST NEVER trigger!
   assert.equal(detectApiError(['所有测试已经通过，服务重启完成。']), '');

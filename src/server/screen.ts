@@ -212,9 +212,11 @@ const API_ERR_GLYPH =
 const API_ERR_EXPLICIT =
   /^\s*(?:[✗✕✖✘■⚠!•·-]\s*)?(?:API\s+Error|APIError|APIConnectionError|APIStatusError|InternalServerError|RateLimitError|OverloadedError|FetchError)\s*[:(\s]/i;
 const API_ERR_PREFIX_NET =
-  /^\s*(?:[✗✕✖✘■⚠!]\s*)?(?:Error|Failed|Request failed|Stream disconnected|Connection error|Network error|Rate limit(?:\s+reached|\s+exceeded)?|Service unavailable)\s*[:(\-].*(?:API|500|502|503|504|529|429|overloaded|rate[\s_-]?limit|quota|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|UNAVAILABLE|INTERNAL|timeout|timed out|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|UND_ERR_|socket hang up|fetch failed|connection reset|stream disconnected|stream closed|unexpected EOF|bad gateway|gateway timeout|service unavailable|network|TLS|SSL|proxy|server error|provider|model)/i;
+  /^\s*(?:[✗✕✖✘■⚠!]\s*)?(?:Error|Failed|Request failed|Stream disconnected|Connection error|Network error|Rate limit(?:\s+reached|\s+exceeded)?|Service unavailable)\s*[:(\-].*(?:API|403|408|429|500|502|503|504|529|Forbidden|HTML response|overloaded|rate[\s_-]?limit|quota|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|UNAVAILABLE|INTERNAL|timeout|timed out|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|UND_ERR_|socket hang up|fetch failed|connection reset|stream disconnected|stream closed|unexpected EOF|bad gateway|gateway timeout|service unavailable|network|TLS|SSL|proxy|server error|provider|model)/i;
 const API_ERR_STANDALONE =
-  /^\s*(?:[✗✕✖✘■⚠!]\s*)?(?:stream disconnected|connection reset by peer|socket hang up|fetch failed|request timed out|rate limit(?:ed| reached| exceeded)|overloaded(?:_error)?|service unavailable|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|HTTP\s*(?:429|500|502|503|504|529)\b)/i;
+  /^\s*(?:[✗✕✖✘■⚠!]\s*)?(?:stream disconnected|connection reset by peer|socket hang up|fetch failed|request timed out|rate limit(?:ed| reached| exceeded)|overloaded(?:_error)?|service unavailable|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|HTTP\s*(?:403|408|429|500|502|503|504|529)\b)/i;
+// AGY prints "Error ID: <uuid>-<step>" directly under its request-failed banner (often wrapped across 4+ lines in narrow panes).
+const API_ERR_ID = /^\s*Error ID:\s*[0-9a-f-]{16,}/i;
 // Lines that are clearly tool summaries, markdown prose/code, or Chinese explanation rather than TUI error banners.
 const NON_API_ERR_LINE = /^\s*(?:[○●└▸#>`]|```|\d+\.\s|-\s+\S|[\u4e00-\u9fff])/;
 
@@ -224,31 +226,34 @@ const NON_API_ERR_LINE = /^\s*(?:[○●└▸#>`]|```|\d+\.\s|-\s+\S|[\u4e00-\u
  * (trimmed, max 180 chars) or '' if healthy.
  */
 export function detectApiError(turnNonEmpty: string[]): string {
-  // Look only at the last 5 non-empty lines of the current turn (right above the input box).
-  const tail = turnNonEmpty.slice(-5);
+  // Look only at the last 8 non-empty lines of the current turn (narrow panes wrap 1 error + Error ID to 4–6 lines).
+  const tail = turnNonEmpty.slice(-8);
   if (!tail.length) return '';
   // Check from the bottom up; if normal assistant prose appeared below an earlier error
   // (e.g. the agent auto-reconnected and finished answering), return '' immediately.
-  let proseAfter = 0;
   let wrapAfter = 0;
+  let errorIdFallback = '';
   for (let i = tail.length - 1; i >= 0; i--) {
     const clean = tail[i].replace(/^\s*│\s?/, '').replace(/\s?│\s*$/, '').trim();
     if (!clean) continue;
     // Skip short hint footers like "(ctrl+o to expand)" or "Press Enter to retry"
     if (/^\(?(?:ctrl\+|esc |press |tip:|retrying\b)/i.test(clean)) continue;
     if (NON_API_ERR_LINE.test(clean) || /`[^`]*`/.test(clean)) {
-      proseAfter++;
-      return '';
+      return errorIdFallback;
     }
     if (API_ERR_GLYPH.test(clean) || API_ERR_EXPLICIT.test(clean) || API_ERR_PREFIX_NET.test(clean) || API_ERR_STANDALONE.test(clean)) {
-      if (proseAfter > 0) return '';
       return clean.slice(0, 180);
     }
-    // Allow up to 2 short wrapped continuation lines right below a multiline API error message
+    if (API_ERR_ID.test(clean)) {
+      // Remember AGY's Error ID footer, but keep scanning upward to prefer the human-readable error header above it.
+      if (!errorIdFallback) errorIdFallback = clean.slice(0, 180);
+      continue;
+    }
+    // Allow up to 4 short wrapped continuation lines right below a multiline API error message
     wrapAfter++;
-    if (wrapAfter > 2) return '';
+    if (wrapAfter > 4) return errorIdFallback;
   }
-  return '';
+  return errorIdFallback;
 }
 
 /**
