@@ -37,7 +37,7 @@ interface FeedData {
   notices: Notice[];
 }
 
-type Filter = 'all' | 'done' | 'waiting' | 'error';
+type Filter = 'all' | 'done' | 'waiting' | 'auto' | 'error';
 
 const KIND_LABEL: Record<Notice['kind'], string> = {
   done: '已完成',
@@ -59,7 +59,7 @@ export function FeedModal({
   onClose,
 }: {
   refreshKey: number;
-  onPick: (sessionId: number) => void;
+  onPick: (sessionId: number, loc?: { messageId?: string; offset?: number }) => void;
   onSeen: (latestId: number) => void;
   onClose: () => void;
 }) {
@@ -121,6 +121,7 @@ export function FeedModal({
     if (filter === 'all') return true;
     if (filter === 'done') return n.kind === 'done';
     if (filter === 'waiting') return n.kind === 'waiting';
+    if (filter === 'auto') return n.kind === 'auto';
     return n.kind === 'offline' || n.kind === 'ended';
   });
 
@@ -133,6 +134,7 @@ export function FeedModal({
               ['all', '全部'],
               ['done', '已完成'],
               ['waiting', '待确认'],
+              ['auto', '自动重试'],
               ['error', '异常'],
             ] as [Filter, string][]
           ).map(([k, label]) => (
@@ -238,7 +240,17 @@ export function FeedModal({
               <p class="dim small pad">暂时没有新的动态记录。当会话完成回复或等待确认时会出现在这里。</p>
             ) : (
               notices.map((n) => (
-                <button key={n.id} type="button" class={`feed-card notice clickable kind-${n.kind}`} onClick={() => onPick(n.sessionId)}>
+                <button
+                  key={n.id}
+                  type="button"
+                  class={`feed-card notice clickable kind-${n.kind}`}
+                  onClick={() =>
+                    onPick(
+                      n.sessionId,
+                      n.messageId || n.offset !== undefined ? { messageId: n.messageId, offset: n.offset } : undefined,
+                    )
+                  }
+                >
                   <div class="feed-card-head">
                     <span class="feed-title-text">
                       <span class={`dot ${n.kind === 'done' ? 'idle' : n.kind === 'waiting' ? 'waiting' : n.kind === 'auto' ? 'busy' : 'offline'}`} />
@@ -248,6 +260,7 @@ export function FeedModal({
                     <span class="dim small">{ago(n.at)}</span>
                   </div>
                   {n.text && <div class="feed-text">{n.text}</div>}
+                  {(n.messageId || n.offset !== undefined) && <span class="feed-jump dim small">点击定位到该消息 ↗</span>}
                 </button>
               ))
             )}

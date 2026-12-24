@@ -73,6 +73,17 @@ export interface Notice {
   kind: 'waiting' | 'done' | 'offline' | 'ended' | 'auto';
   title: string;
   text: string;
+  /** Exact ChatItem id (e.g. "12345:0") to jump to when clicked, if available. */
+  messageId?: string;
+  /** Transcript byte offset fallback when messageId is not yet known. */
+  offset?: number;
+}
+
+export interface JumpTarget {
+  sessionId: number;
+  messageId?: string;
+  offset?: number;
+  nonce: number;
 }
 
 /** A message from another agent that waits to be typed into a session. */
@@ -186,4 +197,29 @@ export async function api<T = any>(
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/** Find the best matching rendered message id (`user` or `assistant`) for a notification jump target. */
+export function resolveJumpItemId(
+  items: ChatItem[],
+  target: { messageId?: string; offset?: number },
+  opts?: { pageStart?: number; hasMore?: boolean },
+): string | null {
+  const renderable = (it: ChatItem) => it.role === 'user' || it.role === 'assistant';
+  if (target.messageId) {
+    const exact = items.find((it) => it.id === target.messageId && renderable(it));
+    if (exact) return exact.id;
+  }
+  const off = target.messageId ? Number(target.messageId.split(':')[0]) : target.offset;
+  if (off === undefined || !Number.isFinite(off)) return null;
+  if (opts?.hasMore && opts.pageStart !== undefined && off < opts.pageStart) return null;
+  let firstAny: string | null = null;
+  for (const it of items) {
+    if (!renderable(it)) continue;
+    const itOff = Number(it.id.split(':')[0]);
+    if (!Number.isFinite(itOff) || itOff < off) continue;
+    if (it.role === 'user') return it.id;
+    if (!firstAny) firstAny = it.id;
+  }
+  return firstAny;
 }

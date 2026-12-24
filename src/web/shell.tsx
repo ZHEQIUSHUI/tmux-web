@@ -1,6 +1,6 @@
 import { AgentMailModal } from './mail-view';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, type Folder, type HostInfo, type Notice, type Me, type SessionInfo } from './api';
+import { api, type Folder, type HostInfo, type JumpTarget, type Notice, type Me, type SessionInfo } from './api';
 import { AGENT_LABEL, STATUS_LABEL, liveStream, quotePath, store, useHashFilePreview, useHashFiles, useHashSession, useNarrow } from './lib';
 import { Icon } from './ui';
 import { ChatView } from './chat';
@@ -26,7 +26,27 @@ export const VIEWS: [Tab, string, () => any][] = [
 
 type NewAt = (hostId: number, cwd: string) => void;
 
-export function SessionPane({ me, session, folders, narrow, onBack, onNewAt, onClose }: { me: Me; session: SessionInfo; folders: Folder[]; narrow: boolean; onBack: () => void; onNewAt: NewAt; onClose?: () => void }) {
+export function SessionPane({
+  me,
+  session,
+  folders,
+  narrow,
+  onBack,
+  onNewAt,
+  onClose,
+  jump,
+  onJumpHandled,
+}: {
+  me: Me;
+  session: SessionInfo;
+  folders: Folder[];
+  narrow: boolean;
+  onBack: () => void;
+  onNewAt: NewAt;
+  onClose?: () => void;
+  jump?: JumpTarget | null;
+  onJumpHandled?: () => void;
+}) {
   const tabKey = `tw:tab:${session.id}`;
   const initialTab = (): Tab => (store.get(tabKey) as Tab) || (session.agent === 'bash' ? 'term' : 'chat');
   const [tab, setTab] = useState<Tab>(initialTab);
@@ -41,6 +61,11 @@ export function SessionPane({ me, session, folders, narrow, onBack, onNewAt, onC
     setTab(t);
     store.set(tabKey, t);
   };
+  useEffect(() => {
+    if (jump && jump.sessionId === session.id && session.agent !== 'bash') {
+      pick('chat');
+    }
+  }, [jump?.nonce, session.id, session.agent]);
   useEffect(() => {
     if (narrow) return;
     const onKey = (e: KeyboardEvent) => {
@@ -122,7 +147,17 @@ export function SessionPane({ me, session, folders, narrow, onBack, onNewAt, onC
           </button>
         )}
       </header>
-      {tab === 'chat' && <ChatView key={session.id} session={session} onOpenTerminal={() => pick('term')} search={search} onSearchClose={() => setSearch(false)} />}
+      {tab === 'chat' && (
+        <ChatView
+          key={session.id}
+          session={session}
+          onOpenTerminal={() => pick('term')}
+          search={search}
+          onSearchClose={() => setSearch(false)}
+          jump={jump && jump.sessionId === session.id ? jump : null}
+          onJumpHandled={onJumpHandled}
+        />
+      )}
       {tab === 'term' && <TerminalView key={session.id} sessionId={session.id} canWrite={session.access === 'control'} />}
       {tab === 'files' && (
         <FilesView
@@ -157,6 +192,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     setModal('new');
   };
   const [modal, setModal] = useState<'new' | 'admin' | 'password' | 'menu' | 'tokens' | 'stats' | 'quick' | 'feed' | 'mail' | null>(null);
+  const [jumpTarget, setJumpTarget] = useState<JumpTarget | null>(null);
   const [feedTick, setFeedTick] = useState(0);
   const [feedUnseen, setFeedUnseen] = useState(0);
   const modalRef = useRef(modal);
@@ -216,13 +252,13 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     const w = window as any;
     w.webkit?.messageHandlers?.twNotify?.postMessage(n);
     w.TwApp?.notify?.(JSON.stringify(n));
-    // already looking at it
-    if (!document.hidden && onScreenRef.current.includes(n.sessionId)) return;
+    // already looking at it (auto-continue notices still toast so you can click to jump right to the injected prompt)
+    if (!document.hidden && onScreenRef.current.includes(n.sessionId) && n.kind !== 'auto') return;
     const key = n.id;
     setToasts((t) => [...t.filter((x) => x.n.sessionId !== n.sessionId).slice(-2), { key, n }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.key !== key)), n.kind === 'waiting' ? 15000 : 8000);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.key !== key)), n.kind === 'waiting' ? 15000 : n.kind === 'auto' ? 12000 : 8000);
     if (document.hidden) setMissed((m) => m + 1);
-    if (n.kind === 'waiting' || n.kind === 'done') navigator.vibrate?.(n.kind === 'waiting' ? [120, 60, 120] : 80);
+    if (n.kind === 'waiting' || n.kind === 'done' || n.kind === 'auto') navigator.vibrate?.(n.kind === 'waiting' ? [120, 60, 120] : 80);
   };
   useEffect(() => {
     const on = () => !document.hidden && setMissed(0);
@@ -293,10 +329,14 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
   }, [sessions, views.length, viewId]);
   // opened from the list: "back" is a real history step back (same as the system back gesture)
   const fromList = useRef(false);
-  const pick = (id: number) => {
+  const pick = (id: number, loc?: { messageId?: string; offset?: number }) => {
     fromList.current = current === null && !filesOpen;
     setCurrent(id);
+    if (loc && (loc.messageId || loc.offset !== undefined)) {
+      setJumpTarget({ sessionId: id, messageId: loc.messageId, offset: loc.offset, nonce: Date.now() + Math.random() });
+    }
   };
+  const clearJump = (sid: number) => setJumpTarget((cur) => (cur && cur.sessionId === sid ? null : cur));
   const openFiles = () => {
     fromList.current = current === null && !filesOpen;
     setFilesOpen(true);
@@ -362,7 +402,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           />
           {session && (
             <SwipeBack onBack={back}>
-              <SessionPane me={me} session={session} folders={folders} narrow onBack={back} onNewAt={newSessionAt} />
+              <SessionPane me={me} session={session} folders={folders} narrow onBack={back} onNewAt={newSessionAt} jump={jumpTarget} onJumpHandled={() => clearJump(session.id)} />
             </SwipeBack>
           )}
           {!session && filesOpen && (
@@ -409,7 +449,9 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
               view={view}
               sessions={sessions}
               folders={folders}
-              renderPane={({ session: s, onClose }) => <SessionPane me={me} session={s} folders={folders} narrow={false} onBack={onClose!} onNewAt={newSessionAt} onClose={onClose} />}
+              renderPane={({ session: s, onClose }) => (
+                <SessionPane me={me} session={s} folders={folders} narrow={false} onBack={onClose!} onNewAt={newSessionAt} onClose={onClose} jump={jumpTarget} onJumpHandled={() => clearJump(s.id)} />
+              )}
               onSingle={(sid) => {
                 removeView(view.id);
                 setCurrent(sid);
@@ -417,7 +459,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             />
           ) : session ? (
             <div class="single-pane">
-              <SessionPane me={me} session={session} folders={folders} narrow={false} onBack={() => setCurrent(null)} onNewAt={newSessionAt} />
+              <SessionPane me={me} session={session} folders={folders} narrow={false} onBack={() => setCurrent(null)} onNewAt={newSessionAt} jump={jumpTarget} onJumpHandled={() => clearJump(session.id)} />
               {/* drag another session in: the two side by side */}
               {dragging && (
                 <DropZones
@@ -466,7 +508,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
         list={toasts}
         onOpen={(n) => {
           setToasts((t) => t.filter((x) => x.n.sessionId !== n.sessionId));
-          pick(n.sessionId);
+          pick(n.sessionId, n.messageId || n.offset !== undefined ? { messageId: n.messageId, offset: n.offset } : undefined);
         }}
         onClose={(key) => setToasts((t) => t.filter((x) => x.key !== key))}
       />
@@ -505,9 +547,9 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           refreshKey={feedTick}
           onSeen={markFeedSeen}
           onClose={() => setModal(null)}
-          onPick={(sid) => {
+          onPick={(sid, loc) => {
             setModal(null);
-            pick(sid);
+            pick(sid, loc);
           }}
         />
       )}

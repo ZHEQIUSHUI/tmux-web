@@ -18,9 +18,13 @@ export interface Notice {
   kind: 'waiting' | 'done' | 'offline' | 'ended' | 'auto';
   title: string;
   text: string;
+  /** Exact ChatItem id (e.g. "12345:0") to jump to when clicked, if known. */
+  messageId?: string;
+  /** Transcript byte offset fallback for jumping when messageId is not yet resolved. */
+  offset?: number;
 }
 
-const KEEP = 200;
+const KEEP = 400;
 /** a task counts as finished only once the agent stays idle this long (it pauses between tool calls) */
 const DONE_AFTER_MS = 3000;
 
@@ -32,13 +36,36 @@ notices.setMaxListeners(1000);
 const last = new Map<number, AgentStatus>();
 const doneTimers = new Map<number, NodeJS.Timeout>();
 
-export function push(n: Omit<Notice, 'id' | 'at' | 'session'>) {
+export function push(n: Omit<Notice, 'id' | 'at' | 'session'>): Notice | null {
   const row = q.sessionById.get(n.sessionId);
-  if (!row) return;
+  if (!row) return null;
   const notice: Notice = { id: ++seq, at: Date.now(), session: row.name, ...n };
   ring.push(notice);
   if (ring.length > KEEP) ring.shift();
   notices.emit('notice', notice);
+  return notice;
+}
+
+/** Find the newly written user prompt message ID in the transcript at or after `afterOffset`. */
+async function findUserMessage(sessionId: number, prompt: string, afterOffset: number): Promise<{ messageId?: string; offset?: number }> {
+  const live = getLive(sessionId);
+  if (!live?.host || live.row.agent === 'bash') return {};
+  const file = await live.transcriptPath().catch(() => null);
+  if (!file) return {};
+  const page = await readPage(live.row.agent, live.host, file, null, 16).catch(() => null);
+  if (!page) return {};
+  const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
+  const target = norm(prompt);
+  const candidates = page.items.filter((it) => {
+    if (it.role !== 'user') return false;
+    const off = Number(it.id.split(':')[0]);
+    return Number.isFinite(off) && off >= afterOffset;
+  });
+  const exact = [...candidates].reverse().find((it) => norm(it.text) === target || norm(it.text).includes(target));
+  const hit = exact ?? candidates[candidates.length - 1];
+  if (!hit) return {};
+  const off = Number(hit.id.split(':')[0]);
+  return { messageId: hit.id, offset: Number.isFinite(off) ? off : afterOffset };
 }
 
 /** The beginning of the agent's latest reply, for the "finished" notice. */
@@ -85,14 +112,34 @@ hub.on('status', (id: number, status: AgentStatus) => {
   }
 });
 
-hub.on('autoContinue', (id: number, info: { prompt: string; attempt: number; maxRetries: number; apiError: string }) => {
+hub.on('autoContinue', async (id: number, info: { prompt: string; attempt: number; maxRetries: number; apiError: string; beforeOffset?: number }) => {
   const count = info.maxRetries > 0 ? `第 ${info.attempt}/${info.maxRetries} 次` : `第 ${info.attempt} 次`;
-  push({
+  const afterOffset = typeof info.beforeOffset === 'number' ? info.beforeOffset : 0;
+  // Brief wait so the agent's transcript records the injected prompt and we get its exact messageId.
+  let loc: { messageId?: string; offset?: number } = {};
+  for (const wait of [600, 1400]) {
+    await new Promise((r) => setTimeout(r, wait));
+    loc = await findUserMessage(id, info.prompt, afterOffset);
+    if (loc.messageId) break;
+  }
+  const notice = push({
     sessionId: id,
     kind: 'auto',
     title: 'API 错误自动重试',
-    text: `已自动发送「${info.prompt.slice(0, 40)}」（${count}）· 触发原因：${info.apiError.slice(0, 90)}`,
+    text: `已自动发送「${info.prompt.slice(0, 40)}」（${count}）· ${info.apiError.slice(0, 90)}`,
+    ...(loc.messageId ? { messageId: loc.messageId } : {}),
+    offset: loc.offset ?? afterOffset,
   });
+  // If the agent writes the prompt to its log slightly later, backfill messageId in-place for Feed jumps.
+  if (notice && !notice.messageId) {
+    setTimeout(async () => {
+      const late = await findUserMessage(id, info.prompt, afterOffset);
+      if (late.messageId) {
+        notice.messageId = late.messageId;
+        if (late.offset !== undefined) notice.offset = late.offset;
+      }
+    }, 5000).unref();
+  }
 });
 
 /** Notices after `after` that this user may see (sessions they can open). */

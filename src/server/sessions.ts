@@ -523,6 +523,17 @@ export class LiveSession extends EventEmitter {
       this.emit('state', this.stateView());
       return false;
     }
+    // Snapshot transcript byte offset right before sending so the auto-continue notice can jump straight to this prompt.
+    let beforeOffset = 0;
+    if (this.host) {
+      const file = await this.transcriptPath().catch(() => null);
+      if (file) {
+        beforeOffset = await this.host
+          .readTail(file, 0)
+          .then((t) => t.size)
+          .catch(() => 0);
+      }
+    }
     try {
       await this.serializeInput(undefined, async () => {
         if (!this.alive) return;
@@ -544,6 +555,7 @@ export class LiveSession extends EventEmitter {
       attempt: this.acAttempts,
       maxRetries: cfg.maxRetries,
       apiError: snap.apiError,
+      beforeOffset,
     });
     this.emit('state', this.stateView());
     // If the agent fails instantly without staying busy long enough to flip status, re-check after 15s

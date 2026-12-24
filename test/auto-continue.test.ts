@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { detectApiError } from '../src/server/screen.js';
 import { LiveSession, normalizeAutoContinue, parseAutoContinue } from '../src/server/sessions.js';
+import { resolveJumpItemId, type ChatItem } from '../src/web/api.js';
 import type { SessionRow } from '../src/server/db.js';
 
 test('auto-continue: detectApiError catches real AGY/Claude/Codex API failures and rejects normal completions', () => {
@@ -120,4 +121,33 @@ test('auto-continue: watchdog only arms on API error, cancels on auto-reconnect/
   } finally {
     live.stop();
   }
+});
+
+test('auto-continue: resolveJumpItemId locates exact messageId, falls back to user prompt at offset, and defers when older pages needed', () => {
+  const items: ChatItem[] = [
+    { id: '1000:0', role: 'user', text: '先跑测试' },
+    { id: '1200:0', role: 'assistant', text: '好的，开始跑测试' },
+    { id: '2000:0', role: 'meta', text: 'system notice' },
+    { id: '2100:0', role: 'user', text: '继续' },
+    { id: '2400:0', role: 'assistant', text: '已恢复继续执行' },
+  ];
+
+  // Exact messageId match
+  assert.equal(resolveJumpItemId(items, { messageId: '2100:0', offset: 2000 }), '2100:0');
+
+  // Offset-only fallback skips non-rendered meta item and picks the first user message at >= offset
+  assert.equal(resolveJumpItemId(items, { offset: 2000 }), '2100:0');
+
+  // Offset pointing past the last user message falls back to assistant reply at >= offset
+  assert.equal(resolveJumpItemId(items, { offset: 2200 }), '2400:0');
+
+  // Offset beyond current items returns null (waiting for SSE catch-up)
+  assert.equal(resolveJumpItemId(items, { offset: 3000 }), null);
+
+  // Target older than current pageStart with hasMore=true returns null so caller loads older pages first
+  assert.equal(resolveJumpItemId(items, { messageId: '500:0', offset: 500 }, { pageStart: 1000, hasMore: true }), null);
+  assert.equal(resolveJumpItemId(items, { offset: 500 }, { pageStart: 1000, hasMore: true }), null);
+
+  // Once hasMore=false, falls back to earliest user item >= offset
+  assert.equal(resolveJumpItemId(items, { offset: 500 }, { pageStart: 1000, hasMore: false }), '1000:0');
 });

@@ -1697,6 +1697,9 @@ a.btn {
 .toast.waiting {
   border-color: var(--waiting);
 }
+.toast.auto {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+}
 .toast-icon {
   font-size: 16px;
   line-height: 1.4;
@@ -1706,6 +1709,9 @@ a.btn {
 }
 .toast.done .toast-icon {
   color: var(--idle);
+}
+.toast.auto .toast-icon {
+  color: var(--accent);
 }
 .toast-main {
   flex: 1;
@@ -4500,6 +4506,10 @@ button,
 .feed-foot {
   display: flex;
   justify-content: flex-end;
+}
+.feed-jump {
+  color: var(--accent);
+  align-self: flex-end;
 }
 
 /* ---------- Diff Line Annotations ---------- */

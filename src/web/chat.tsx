@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { api, type AutoContinueConfig, type AutoContinueState, type ChatItem, type Page, type SessionInfo, type Status, type WaitingMail } from './api';
+import { api, resolveJumpItemId, type AutoContinueConfig, type AutoContinueState, type ChatItem, type JumpTarget, type Page, type SessionInfo, type Status, type WaitingMail } from './api';
 import { downloadUrl, mediaKind, renderMarkdown, shown, splitImages } from './markdown';
 import { markdownForUpload, parseAttachments, withoutLeadingImageBang } from './attachment';
 import { ChatAttachments } from './attachments';
@@ -1109,7 +1109,21 @@ function useHighlight(root: { current: HTMLElement | null }, q: string, deps: un
   }, [q, ...deps]);
 }
 
-export function ChatView({ session, onOpenTerminal, search = false, onSearchClose }: { session: SessionInfo; onOpenTerminal: () => void; search?: boolean; onSearchClose?: () => void }) {
+export function ChatView({
+  session,
+  onOpenTerminal,
+  search = false,
+  onSearchClose,
+  jump: jumpReq = null,
+  onJumpHandled,
+}: {
+  session: SessionInfo;
+  onOpenTerminal: () => void;
+  search?: boolean;
+  onSearchClose?: () => void;
+  jump?: JumpTarget | null;
+  onJumpHandled?: () => void;
+}) {
   // a cache that is behind is still shown at once, then brought up to date
   const cached = useMemo(() => chatCache.get(session.id), [session.id]);
   const current = useMemo(() => cacheUsable(cached, session.activityAt), [session.id]);
@@ -1566,15 +1580,102 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
     }
   };
 
-  // search: the message to bring into view (older pages are loaded down to it first)
+  // search & notification jump: bring a specific message into view (older pages are loaded down to it first)
   const [query, setQuery] = useState('');
   const [hit, setHit] = useState<string | null>(null);
   const jumpTo = useRef<string | null>(null);
+  const hitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevSearch = useRef(search);
   useEffect(() => {
-    if (search) return;
+    const wasSearch = prevSearch.current;
+    prevSearch.current = search;
+    if (search || !wasSearch) return;
     setQuery('');
     setHit(null);
   }, [search]);
+  useEffect(() => () => {
+    if (hitTimer.current) clearTimeout(hitTimer.current);
+  }, []);
+  const flashHit = useCallback((hitId: string) => {
+    if (hitTimer.current) clearTimeout(hitTimer.current);
+    jumpTo.current = hitId;
+    setHit(hitId);
+    hitTimer.current = setTimeout(() => {
+      setHit((cur) => (cur === hitId ? null : cur));
+      hitTimer.current = null;
+    }, 4500);
+  }, []);
+
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const jumpHandledRef = useRef<number | null>(null);
+  const jumpBusyRef = useRef<number | null>(null);
+  const jumpDeadlineRef = useRef<{ nonce: number; at: number } | null>(null);
+  useEffect(() => {
+    if (!jumpReq || jumpReq.sessionId !== id || !page) return;
+    const reqNonce = jumpReq.nonce;
+    if (jumpHandledRef.current === reqNonce) return;
+
+    const finish = (hitId: string | null) => {
+      if (jumpHandledRef.current === reqNonce) return;
+      jumpHandledRef.current = reqNonce;
+      if (jumpBusyRef.current === reqNonce) jumpBusyRef.current = null;
+      if (hitId) flashHit(hitId);
+      onJumpHandled?.();
+    };
+
+    const found = resolveJumpItemId(items, jumpReq, { pageStart: page.start, hasMore: page.hasMore });
+    if (found) {
+      finish(found);
+      return;
+    }
+
+    const targetOff = jumpReq.messageId ? Number(jumpReq.messageId.split(':')[0]) : jumpReq.offset;
+    if (page.hasMore && targetOff !== undefined && Number.isFinite(targetOff) && targetOff < page.start) {
+      if (jumpBusyRef.current === reqNonce) return;
+      jumpBusyRef.current = reqNonce;
+      setLoadingOlder(true);
+      api<Page>('GET', `/_tw/api/sessions/${id}/messages?before=${page.start}&limit=10&until=${targetOff}`)
+        .then((p) => {
+          if (!mountedRef.current) return;
+          if (held.current && p.start <= held.current.end) held.current = null;
+          const combined = [...p.items, ...itemsRef.current];
+          setItems(combined);
+          setPage((pg) => (pg ? { ...pg, start: p.start, hasMore: p.hasMore } : { start: p.start, hasMore: p.hasMore, pending: false }));
+          const hitId = resolveJumpItemId(combined, jumpReq, { pageStart: p.start, hasMore: p.hasMore });
+          finish(hitId);
+        })
+        .catch((e: any) => {
+          if (!mountedRef.current) return;
+          setError(e.message);
+          finish(null);
+        })
+        .finally(() => {
+          if (jumpBusyRef.current === reqNonce) jumpBusyRef.current = null;
+          if (mountedRef.current) setLoadingOlder(false);
+        });
+      return;
+    }
+
+    if (jumpDeadlineRef.current?.nonce !== reqNonce) {
+      jumpDeadlineRef.current = { nonce: reqNonce, at: Date.now() + 3500 };
+    }
+    const waitMs = Math.max(0, jumpDeadlineRef.current.at - Date.now());
+    const t = setTimeout(() => {
+      if (!mountedRef.current || jumpHandledRef.current === reqNonce) return;
+      const late = resolveJumpItemId(itemsRef.current, jumpReq, { pageStart: pageRef.current?.start, hasMore: false });
+      if (late) return finish(late);
+      const last = [...itemsRef.current].reverse().find((it) => it.role === 'user' || it.role === 'assistant');
+      finish(last?.id ?? null);
+    }, waitMs);
+    return () => clearTimeout(t);
+  }, [id, jumpReq?.nonce, page?.start, page?.hasMore, items, flashHit, onJumpHandled]);
+
   const jump = async (hitId: string) => {
     const off = Number(hitId.split(':')[0]);
     if (page?.hasMore && off < page.start) {
@@ -1589,6 +1690,10 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
       } finally {
         setLoadingOlder(false);
       }
+    }
+    if (hitTimer.current) {
+      clearTimeout(hitTimer.current);
+      hitTimer.current = null;
     }
     jumpTo.current = hitId;
     setHit(hitId);
@@ -1610,7 +1715,7 @@ export function ChatView({ session, onOpenTerminal, search = false, onSearchClos
       jumpTo.current = null;
       if (target) {
         stick.current = false;
-        target.scrollIntoView({ block: 'center' });
+        target.scrollIntoView({ block: 'center', behavior: 'smooth' });
       }
     }
   }, [items, pending, state.preview, state.status, hit]);
