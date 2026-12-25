@@ -37,7 +37,8 @@ jobs:
 
   mac:
     needs: version
-    runs-on: macos-15
+    # Intel: the Apple silicon runners can be out of capacity for hours; the app is built for both anyway
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - run: VERSION=${{ needs.version.outputs.version }} ./mac/build.sh
@@ -72,7 +73,10 @@ jobs:
       - name: 编译
         working-directory: android
         run: |
-          ./gradlew --no-daemon assembleRelease -PversionName=${{ needs.version.outputs.version }} -PversionCode=${{ needs.version.outputs.code }}
+          build() { ./gradlew --no-daemon assembleRelease -PversionName=${{ needs.version.outputs.version }} -PversionCode=${{ needs.version.outputs.code }} 2>&1 | tee build.log; }
+          # once more if it fails (downloads do); what went wrong as an annotation, readable without logging in
+          why() { grep -E -A4 '^e: |What went wrong|error:' build.log | head -12 | tr '\n' ' ' | sed "s/^/::$1::/"; echo; }
+          build || { why warning; sleep 20; build; } || { why error; exit 1; }
           cp app/build/outputs/apk/release/app-release.apk ../tmux-web-android.apk
       - uses: actions/upload-artifact@v4
         with: { name: android, path: tmux-web-android.apk, retention-days: 1, compression-level: 0 }
