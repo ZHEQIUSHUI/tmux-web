@@ -47,12 +47,13 @@ function Images({ list }: { list: { url: string; alt: string }[] }) {
 const imageCtx = (sid: number, it: ChatItem) => ({ api: `/_tw/api/sessions/${sid}`, off: it.id.split(':')[0] });
 
 /** A plain-text chat item: Markdown images first, then the file paths the composer inserted. */
-function ChatContent({ sid, text, off = '', md = false }: { sid: number; text: string; off?: string; md?: boolean }) {
+function ChatContent({ sid, text, id = '', md = false }: { sid: number; text: string; id?: string; md?: boolean }) {
+  const off = id.split(':')[0];
   const media = splitImages(text, { api: `/_tw/api/sessions/${sid}`, off });
   const body = parseAttachments(media.text);
   return (
     <>
-      {md ? <Markdown sid={sid} id={`${off}:sent`} text={body.text} /> : body.text}
+      {md ? <Markdown sid={sid} id={id} text={body.text} /> : body.text}
       <Images list={media.images} />
       <ChatAttachments sid={sid} list={body.attachments} />
     </>
@@ -147,7 +148,7 @@ export function Message({ sid, it, hit, onExpand, onRewind }: { sid: number; it:
       <div class={`msg user ${it.from ? 'from-agent ' : ''}${actions ? 'show-actions' : ''}${hit ? ' hit' : ''}`} data-id={it.id} onClick={() => setActions((v) => !v)}>
         <div class="bubble">
           {it.from && <div class="from-name">来自 {it.from.name}</div>}
-          <ChatContent sid={sid} text={it.text} off={it.id.split(':')[0]} md={md} />
+          <ChatContent sid={sid} text={it.text} id={it.id} md={md} />
           {more}
           <Time at={it.at} />
         </div>
@@ -191,15 +192,14 @@ export function Message({ sid, it, hit, onExpand, onRewind }: { sid: number; it:
   );
 }
 
-/** Messages from other agents that can't be typed in yet, and why. */
-function MailBanner({ session, onError }: { session: SessionInfo; onError: (m: string) => void }) {
+/** Messages from other agents that wait to be typed in. */
+function useWaitingMail(id: number, n: number) {
   const [list, setList] = useState<WaitingMail[]>([]);
-  const id = session.id;
-  const n = session.mailWaiting ?? 0;
   useEffect(() => {
     if (!n) return setList([]);
     let gone = false;
-    const load = () => void api<WaitingMail[]>('GET', `/_tw/api/sessions/${id}/mail`).then((l) => !gone && setList(l), () => {});
+    const load = () =>
+      void api<WaitingMail[]>('GET', `/_tw/api/sessions/${id}/mail`).then((l) => !gone && setList((old) => (JSON.stringify(old) === JSON.stringify(l) ? old : l)), () => {});
     load();
     const t = setInterval(load, 5000);
     return () => {
@@ -207,31 +207,7 @@ function MailBanner({ session, onError }: { session: SessionInfo; onError: (m: s
       clearInterval(t);
     };
   }, [id, n]);
-  if (!list.length) return null;
-  const first = list[0];
-  const paused = list.some((m) => m.paused);
-  const act = (p: Promise<unknown>) => p.catch((e) => onError(e.message));
-  return (
-    <div class="banner mail-banner">
-      <div class="ac-banner-text">
-        <b>来自 {first.from}</b> · {first.why || '马上送达'}
-        {list.length > 1 ? `（共 ${list.length} 条在等）` : ''}
-        <span class="mail-text">{first.text}</span>
-      </div>
-      {session.access === 'control' && (
-        <div class="ac-banner-ops">
-          {paused && (
-            <button type="button" class="primary small-btn" onClick={() => act(api('POST', `/_tw/api/sessions/${id}/mail/continue`))}>
-              继续
-            </button>
-          )}
-          <button type="button" class="ghost small" onClick={() => act(api('DELETE', `/_tw/api/sessions/${id}/mail/${first.uid}`).then(() => setList((l) => l.slice(1))))}>
-            不送了
-          </button>
-        </div>
-      )}
-    </div>
-  );
+  return [list, setList] as const;
 }
 
 export type Block = { kind: 'msg'; it: ChatItem } | { kind: 'tools'; items: ChatItem[] };
@@ -1139,6 +1115,9 @@ export function ChatView({
   const hasUsage = isClaude || isAgy;
   // shown right away when you press send; removed once the agent's log has the message
   const pending = usePending(session.id);
+  const [mail, setMail] = useWaitingMail(session.id, session.mailWaiting ?? 0);
+  const canPush = (m: WaitingMail) => session.access === 'control' && !m.sent;
+  const mailNow = (uid?: string) => void api<WaitingMail[]>('POST', `/_tw/api/sessions/${session.id}/mail/now`, { uid }).then(setMail, (e) => setError(e.message));
   const [page, setPage] = useState<ChatCache['page'] | null>(cached?.page ?? null);
   const endRef = useRef(cached?.end ?? 0);
   const [state, setState] = useState<{ status: Status; preview: string; error?: string; choices?: Choices | null; suggestion?: string; autoContinue?: AutoContinueState }>({
@@ -1718,7 +1697,7 @@ export function ChatView({
         target.scrollIntoView({ block: 'center', behavior: 'smooth' });
       }
     }
-  }, [items, pending, state.preview, state.status, hit]);
+  }, [items, pending, mail, state.preview, state.status, hit]);
 
   // new at the bottom while reading further up (older ones prepended don't count)
   const lastId = items[items.length - 1]?.id;
@@ -1829,6 +1808,38 @@ export function ChatView({
                 ) : (
                   <span class="pending-tag">{p.sent ? '已发送' : '发送中…'}</span>
                 )}
+              </div>
+            </div>
+          ))}
+          {mail.map((m, i) => (
+            <div key={m.uid} class="msg user pending mail">
+              <div class="bubble">
+                <div class="from-name">来自 {m.from}</div>
+                <ChatContent sid={id} text={m.text} />
+                <span class="pending-tag queued">
+                  {m.why || '马上送达'}
+                  {canPush(m) && m.paused && (
+                    <button onClick={() => api('POST', `/_tw/api/sessions/${id}/mail/continue`).catch((e) => setError(e.message))}>继续</button>
+                  )}
+                  {canPush(m) && !m.paused && (
+                    <button onClick={() => mailNow(m.uid)} title="现在就插入对话">
+                      直接发送
+                    </button>
+                  )}
+                  {canPush(m) && mail.filter(canPush).length > 1 && i === mail.length - 1 && <button onClick={() => mailNow()}>全部直接发送</button>}
+                  {canPush(m) && (
+                    <button
+                      onClick={() =>
+                        api('DELETE', `/_tw/api/sessions/${id}/mail/${m.uid}`).then(
+                          () => setMail((l) => l.filter((x) => x.uid !== m.uid)),
+                          (e) => setError(e.message),
+                        )
+                      }
+                    >
+                      取消
+                    </button>
+                  )}
+                </span>
               </div>
             </div>
           ))}
@@ -1974,7 +1985,6 @@ export function ChatView({
           )}
         </div>
       )}
-      <MailBanner key={id} session={session} onError={setError} />
       {session.access === 'control' ? (
         <Composer
           sessionId={id}

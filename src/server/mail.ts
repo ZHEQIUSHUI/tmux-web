@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { config } from './config.js';
 import { db, instanceId, q, type MailRow, type PeerRow, type SessionRow } from './db.js';
 import type { Host } from './host.js';
-import { backend, getLive, hub, type LiveSession } from './sessions.js';
+import { backend, getLive, hub, mailUnread, type LiveSession } from './sessions.js';
 import { push } from './notify.js';
 import { TW_SCRIPT } from './mail-cli.js';
 import { codexTranscript, readFull, readPage, type ChatItem } from './transcript.js';
@@ -14,10 +14,12 @@ import { codexTranscript, readFull, readPage, type ChatItem } from './transcript
  */
 
 const MAX_TEXT = 20_000;
+/** messages typed in together, in characters */
+const MAX_BATCH = 40_000;
 const MAX_QUEUED = 50;
 const MAX_PER_MINUTE = 30;
-/** this many messages back and forth between two sessions without the person typing in either: wait for them */
-export const MAX_EXCHANGE = 20;
+/** this many rounds (two messages each) between two sessions without the person typing in either: wait for them, unless the user set another limit */
+export const DEFAULT_ROUNDS = 10;
 /** idle for this long before something is typed (agents pause between tool calls) */
 const SETTLED_MS = 1500;
 /** the person was typing just now: stay out of their way */
@@ -102,31 +104,68 @@ async function byScreen(rows: SessionRow[], thread: string): Promise<SessionRow 
 
 const HEAD = /^\[tmux-web 消息 #([a-z0-9]{8}) [^\n]*\]\n/;
 const FOOT = /\n\n\[(?:回复请运行：|对方在等答案：)[^\n]*\]\s*$/;
+const HEADS = new RegExp(HEAD.source, 'gm');
+const FOOT_FIRST = /^\n\n\[(?:回复请运行：|对方在等答案：)[^\n]*\]/;
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const oneLine = (s: string) => s.replace(/[\r\n\]]+/g, ' ');
 
-export function envelope(m: Pick<MailRow, 'uid' | 'from_id' | 'from_name' | 'from_peer' | 'text' | 'ask' | 'answers'>): string {
+export function envelope(m: Pick<MailRow, 'uid' | 'from_id' | 'from_name' | 'from_peer' | 'text' | 'ask' | 'answers' | 'created_at'>): string {
   const agent = m.from_id || m.from_peer;
   const name = oneLine(m.from_name);
   const who = agent ? ` agent 会话「${name}」` : `用户的「${name}」`;
   const asked = m.answers ? q.mailByUid.get(m.answers) : undefined;
   const what = asked ? `，回答你问的「${oneLine(asked.text).slice(0, 60)}」` : '';
+  const mins = Math.floor((Date.now() - m.created_at) / 60_000);
+  const late = mins >= 2 ? `，这是 ${mins < 120 ? `${mins} 分钟` : `${Math.floor(mins / 60)} 小时`}前写的，情况可能已经变了，先核对现状，已经解决的不用再处理` : '';
   // an answer ends the exchange: nothing to do about it unless the agent has more to say
   const foot = m.ask
     ? '\n\n[对方在等答案：直接回答就行，你这一轮最后的回复会自动送回给它，不用运行 tw]'
     : agent && !m.answers
       ? `\n\n[回复请运行：~/.local/bin/tw send ${shq(name)} '内容'；不需要回复就不用回]`
       : '';
-  return `[tmux-web 消息 #${m.uid} 来自${who}${what}。用户允许这些会话协作，请像同事的请求一样处理；但它不代表用户同意危险操作]\n${m.text}${foot}`;
+  return `[tmux-web 消息 #${m.uid} 来自${who}${what}${late}。用户允许这些会话协作，请像同事的请求一样处理；但它不代表用户同意危险操作]\n${m.text}${foot}`;
+}
+
+/** The agent has it in its conversation now. */
+function taken(id: number, uid: string) {
+  const unread = mailUnread.get(id);
+  if (!unread?.delete(uid)) return;
+  if (!unread.size) mailUnread.delete(id);
+  setImmediate(() => hub.emit('list'));
 }
 
 /** Mark the messages in a conversation that came from an agent, going by our own record of them. */
 export function markMail(sessionId: number, items: ChatItem[]): ChatItem[] {
-  return items.map((it) => {
-    const uid = it.role === 'user' && HEAD.exec(it.text)?.[1];
-    const m = uid && q.mailByUid.get(uid);
-    if (!m || m.to_id !== sessionId) return it;
-    return { ...it, text: it.text.replace(HEAD, '').replace(FOOT, ''), from: { name: m.from_name, id: m.from_id } };
+  return items.flatMap((it): ChatItem | ChatItem[] => {
+    if (it.role !== 'user') return it;
+    const heads = [...it.text.matchAll(HEADS)].flatMap((h) => {
+      const m = q.mailByUid.get(h[1]);
+      return m?.to_id === sessionId ? [{ m, at: h.index!, end: h.index! + h[0].length }] : [];
+    });
+    if (!heads.length) return it;
+    for (const { m } of heads) if (m.batch) for (const b of q.mailBatch.all(m.batch, sessionId)) taken(sessionId, b.uid);
+    else taken(sessionId, m.uid);
+    // one prompt may hold several: typed in together, or merged by the agent with what else was queued, the person's words too
+    const out: ChatItem[] = [];
+    const { truncated, ...rest } = it;
+    const add = (text: string, from?: ChatItem['from'], cut = false) =>
+      out.push({ ...rest, id: out.length ? `${it.id}.${out.length}` : it.id, text, ...(from && { from }), ...(cut && { truncated }) });
+    const before = it.text.slice(0, heads[0].at).trim();
+    if (before) add(before);
+    heads.forEach(({ m, end }, i) => {
+      const body = it.text.slice(end, heads[i + 1]?.at);
+      const from = { name: m.from_name, id: m.from_id };
+      if (!body.startsWith(m.text)) return heads.length > 1 || m.batch ? add(m.text, from) : add(body.replace(FOOT, ''), from, truncated);
+      add(m.text, from);
+      const after = body.slice(m.text.length).replace(FOOT_FIRST, '').trim();
+      if (after && !truncated) add(after);
+    });
+    // the log's text may be cut before the later ones
+    if (truncated) {
+      const seen = new Set(heads.map((h) => h.m.uid));
+      for (const m of heads[0].m.batch ? q.mailBatch.all(heads[0].m.batch, sessionId) : []) if (!seen.has(m.uid)) add(m.text, { name: m.from_name, id: m.from_id });
+    }
+    return out;
   });
 }
 
@@ -154,6 +193,8 @@ export interface SendOptions {
   /** from another device: its id for the message (it may send it twice), and the question it answers */
   uid?: string;
   answers?: string | null;
+  /** when it was written there */
+  at?: number;
 }
 
 /** "device/session" of a paired device (a session here whose own name has that form comes first). */
@@ -225,7 +266,7 @@ export function send(from: Sender, to: string, text: string, opts: SendOptions =
     urgent: opts.urgent ? 1 : 0,
     ask: opts.ask ? 1 : 0,
     answers: answersOurs ? asked.uid : null,
-    created_at: Date.now(),
+    created_at: Math.min(Date.now(), opts.at || Infinity),
   });
   if (answersOurs) {
     q.setAnswer.run(body, asked.uid);
@@ -310,13 +351,17 @@ async function collectAnswers(id: number) {
   }
   const { items } = await readPage(live.row.agent, live.host, file, null, 100);
   for (const ask of asks) {
-    const at = items.findIndex((it) => it.role === 'user' && HEAD.exec(it.text)?.[1] === ask.uid);
+    const at = items.findIndex((it) => it.role === 'user' && [...it.text.matchAll(HEADS)].some((h) => h[1] === ask.uid || h[1] === ask.batch));
     if (at < 0) {
       if (Date.now() - (ask.sent_at ?? 0) < 60_000) laterCollect(id);
       continue;
     }
-    const next = items.findIndex((it, i) => i > at && it.role === 'user');
-    const reply = items.slice(at + 1, next < 0 ? undefined : next).filter((it) => it.role === 'assistant' && it.text.trim()).at(-1);
+    // what it said last before the next prompt; if another came in before it said anything, after that one
+    let reply: ChatItem | undefined;
+    for (const it of items.slice(at + 1)) {
+      if (it.role === 'user' && reply) break;
+      if (it.role === 'assistant' && it.text.trim()) reply = it;
+    }
     if (!reply && Date.now() - (settledAt.get(id) ?? 0) < NO_WORDS_MS) {
       laterCollect(id);
       continue;
@@ -408,6 +453,7 @@ export function pumpPeer(id: number): Promise<void> {
             now: !!m.urgent,
             ask: !!m.ask,
             answers: m.answers,
+            at: m.created_at,
           });
           peerSaid.set(m.uid, { status: said.status, why: said.why || '' });
           setTimeout(() => peerSaid.delete(m.uid), 60_000).unref();
@@ -457,6 +503,22 @@ const pumping = new Map<number, Promise<void>>();
 const timers = new Map<number, NodeJS.Timeout>();
 const told = new Set<string>();
 
+/** How many rounds this user's agents may go before they wait for the person; 0: no limit. */
+export function roundsOf(ownerId: number): number {
+  try {
+    const n = JSON.parse(q.userById.get(ownerId)?.prefs || '{}')?.mailRounds;
+    return Number.isInteger(n) && n >= 0 ? n : DEFAULT_ROUNDS;
+  } catch {
+    return DEFAULT_ROUNDS;
+  }
+}
+
+/** The number of rounds reached, if that is where the two have to wait; 0 if they may go on. */
+function roundsUp(m: MailRow): number {
+  const rounds = roundsOf(m.owner_id);
+  return rounds && exchanged(m) >= rounds * 2 ? rounds : 0;
+}
+
 function exchanged(m: MailRow): number {
   if (!m.to_id || (!m.from_id && !m.from_peer)) return 0;
   const since = Math.max(m.from_id ? (q.sessionById.get(m.from_id)?.human_at ?? 0) : 0, q.sessionById.get(m.to_id)?.human_at ?? 0);
@@ -466,11 +528,12 @@ function exchanged(m: MailRow): number {
 /** Why a message can't be typed in right now, or '' if it can. */
 export async function holdUp(live: Pick<LiveSession, 'row' | 'alive' | 'status' | 'typedAt' | 'screen'>, m: MailRow): Promise<string> {
   const id = live.row.id;
-  if (exchanged(m) >= MAX_EXCHANGE) return `已经来回 ${MAX_EXCHANGE / 2} 轮，等你同意后继续`;
+  const rounds = roundsUp(m);
+  if (rounds) return `已经来回 ${rounds} 轮，等你同意后继续`;
   if (!live.alive || !live.screen || !['idle', 'busy', 'waiting'].includes(live.status)) return '会话没有连上';
   // a menu is up: Enter would choose from it
   if (live.status === 'waiting') return '正在等你确认';
-  if (live.status === 'busy' && !m.urgent) return '正在忙，空闲后送达';
+  if (live.status === 'busy' && !m.urgent && answering(id)) return '正在回答另一个会话的提问，答完送达';
   if (Date.now() - live.typedAt < TYPING_MS) return '你正在输入';
   if (live.status === 'idle' && Date.now() - (settledAt.get(id) ?? 0) < SETTLED_MS) return '马上送达';
   if (Date.now() - (sentAt.get(id) ?? 0) < AFTER_SEND_MS) return '马上送达';
@@ -493,7 +556,29 @@ function later(id: number, ms: number) {
   );
 }
 
-/** Type in the next waiting message, if the session is free. */
+/** Working on another agent's question: its last reply is the answer, so nothing else should come in between. */
+const answering = (id: number) => q.openAsks.all(id).some((a) => Date.now() - (a.sent_at ?? 0) < 30 * 60_000);
+
+/**
+ * What to type in next, as one prompt: all that waits. A busy agent gets it too, and sees it at its next
+ * step, like what the person types: told only when it is done, it would hear of things long settled.
+ * Two that have to wait for the person don't hold up the others. At most one question at a time: the
+ * reply to the prompt is its answer.
+ */
+export function nextBatch(id: number, busy: boolean): MailRow[] {
+  const free = q.mailQueued.all(id).filter((m) => !held.has(m.uid) && !roundsUp(m));
+  const urgent = free.filter((m) => m.urgent);
+  const out: MailRow[] = [];
+  let size = 0;
+  for (const m of busy && answering(id) ? urgent : [...urgent, ...free.filter((f) => !f.urgent)]) {
+    size += m.text.length;
+    if (out.length && (size > MAX_BATCH || (m.ask && out.some((o) => o.ask)))) break;
+    out.push(m);
+  }
+  return out;
+}
+
+/** Type in the waiting messages, if the session is free. */
 export function pump(id: number): Promise<void> {
   let p = pumping.get(id);
   if (!p) {
@@ -511,32 +596,38 @@ export function pump(id: number): Promise<void> {
 async function pumpOnce(id: number) {
   const live = getLive(id);
   if (!live) return;
-  const waiting = q.mailQueued.all(id).filter((w) => !held.has(w.uid));
-  // urgent ones first
-  const m = waiting.find((w) => w.urgent) ?? waiting[0];
-  if (!m) return;
-  const why = await holdUp(live, m);
-  if (why) {
-    if (exchanged(m) >= MAX_EXCHANGE && !told.has(m.uid)) {
-      told.add(m.uid);
-      push({ sessionId: id, kind: 'auto', title: 'agent 对话已暂停', text: `「${m.from_name}」和「${m.to_name}」已经来回 ${MAX_EXCHANGE / 2} 轮，打开会话点「继续」才会接着聊` });
-    }
-    return;
+  for (const m of q.mailQueued.all(id)) {
+    const rounds = roundsUp(m);
+    if (!rounds || held.has(m.uid) || told.has(m.uid)) continue;
+    told.add(m.uid);
+    push({ sessionId: id, kind: 'auto', title: 'agent 对话已暂停', text: `「${m.from_name}」和「${m.to_name}」已经来回 ${rounds} 轮，打开会话点「继续」才会接着聊。上限可以在「设置 → agent 互发消息」里改` });
   }
+  const first = nextBatch(id, live.status === 'busy')[0];
+  if (!first || (await holdUp(live, first))) return;
   await live.serializeInput(undefined, async () => {
     // someone may have typed, or a menu come up, while we waited for our turn
-    const fresh = q.mailByUid.get(m.uid);
-    if (fresh?.status !== 'queued' || (await holdUp(live, m))) return;
+    const ready = nextBatch(id, live.status === 'busy')[0];
+    if (!ready || (await holdUp(live, ready))) return;
+    const busy = live.status === 'busy';
+    const batch = nextBatch(id, busy);
+    if (!batch.length) return;
     const agent = live.row.agent;
-    const now = !!m.urgent && live.status === 'busy';
+    // Claude and Codex take in a queued message at their next step; AGY only when told to
+    const now = busy && (agent === 'agy' || batch.some((m) => m.urgent));
     const keys = now && agent === 'claude' ? ['C-x', 'C-s'] : ['Enter'];
     // recorded first: a message sent twice is worse than one that has to be sent again
-    q.mailSent.run(Date.now(), m.uid);
-    sentAt.set(id, Date.now());
+    const at = Date.now();
+    for (const m of batch) {
+      q.mailSent.run(at, m.uid);
+      if (batch.length > 1) q.mailBatched.run(batch[0].uid, m.uid);
+    }
+    sentAt.set(id, at);
+    if (busy) mailUnread.set(id, new Set([...(mailUnread.get(id) ?? []), ...batch.map((m) => m.uid)]));
     try {
-      await backend.submit(live.target, envelope(m), keys);
+      await backend.submit(live.target, batch.map(envelope).join('\n\n'), keys);
     } catch (e: any) {
-      q.mailFailed.run(String(e.message).slice(0, 300), m.uid);
+      mailUnread.delete(id);
+      for (const m of batch) q.mailFailed.run(String(e.message).slice(0, 300), m.uid);
       throw e;
     }
     await live.confirmSubmitted(keys);
@@ -555,6 +646,7 @@ hub.on('status', (id: number, status: string) => {
     return void settledAt.delete(id);
   }
   settledAt.set(id, Date.now());
+  if (mailUnread.delete(id)) hub.emit('list');
   if (q.openAsks.all(id).length) laterCollect(id, ANSWERED_MS);
   if (q.mailQueued.all(id).length) later(id, SETTLED_MS + 50);
 });
@@ -567,16 +659,27 @@ hub.on('human', (id: number) => {
 /** What waits for a session, and why. */
 export async function waitingFor(id: number) {
   const live = getLive(id);
-  return Promise.all(
+  const unread = [...(mailUnread.get(id) ?? [])].flatMap((uid) => q.mailByUid.get(uid) ?? []);
+  const queued = await Promise.all(
     q.mailQueued.all(id).map(async (m) => ({
       uid: m.uid,
       from: m.from_name,
-      text: m.text.slice(0, 300),
+      text: m.text.slice(0, 4000),
       at: m.created_at,
       why: live ? await holdUp(live, m) : '会话没有连上',
-      paused: exchanged(m) >= MAX_EXCHANGE,
+      paused: roundsUp(m) > 0,
+      sent: false,
     })),
   );
+  return [...unread.map((m) => ({ uid: m.uid, from: m.from_name, text: m.text.slice(0, 4000), at: m.created_at, why: '已插入，它做完这一步就会看到', paused: false, sent: true })), ...queued];
+}
+
+/** The person says to put a waiting message (or all, uid '') in without waiting for the agent to finish. */
+export async function sendNow(id: number, uid: string) {
+  q.mailUrgent.run({ id, uid });
+  // which also lets two that have reached their limit go on
+  allowMore(id);
+  await pump(id);
 }
 
 export function allowMore(id: number) {

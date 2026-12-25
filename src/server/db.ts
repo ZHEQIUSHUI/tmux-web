@@ -101,6 +101,8 @@ export interface MailRow {
   error: string;
   created_at: number;
   sent_at: number | null;
+  /** typed in together with others, as one prompt: the first one's uid */
+  batch: string | null;
 }
 
 /** Another tmux-web, paired so that the agents of one account on both can write to each other. */
@@ -284,6 +286,7 @@ db.transaction(() => {
     db.exec(`insert into agent_mail (uid, owner_id, from_id, from_name, to_id, to_name, text, urgent, status, error, created_at, sent_at)
       select uid, owner_id, from_id, from_name, to_id, to_name, text, urgent, status, error, created_at, sent_at from agent_mail_1; drop table agent_mail_1`);
 })();
+addColumn('agent_mail', 'batch', 'alter table agent_mail add column batch text');
 
 /** `wanted`, or with -1, -2 … if the user has a session of that name already (names are addresses for agents). */
 export function freeName(ownerId: number, wanted: string, exceptId = 0): string {
@@ -380,6 +383,10 @@ export const q = {
   ),
   deletePeer: db.prepare('delete from peers where id = ? and owner_id = ?'),
   mailSent: db.prepare("update agent_mail set status = 'sent', sent_at = ? where uid = ?"),
+  /** the person wants it in now; uid '' = all that wait for the session */
+  mailUrgent: db.prepare<[{ id: number; uid: string }]>("update agent_mail set urgent = 1 where to_id = @id and status = 'queued' and (@uid = '' or uid = @uid)"),
+  mailBatched: db.prepare('update agent_mail set batch = ? where uid = ?'),
+  mailBatch: db.prepare<[string, number], MailRow>('select * from agent_mail where batch = ? and to_id = ? order by urgent desc, created_at, rowid'),
   mailFailed: db.prepare("update agent_mail set status = 'failed', error = ? where uid = ?"),
   cancelMail: db.prepare("update agent_mail set status = 'cancelled' where uid = ? and to_id = ? and status = 'queued'"),
 

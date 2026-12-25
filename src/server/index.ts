@@ -43,7 +43,7 @@ import { shrink, thumbWidth } from './thumb.js';
 import { hostStats } from './stats.js';
 import { latestVersion, releaseFile } from './app-updates.js';
 import { notices, noticesFor, visible, visible as visibleNotice, type Notice } from './notify.js';
-import { allowMore, awaitAnswer, dispatch, MailError, markMail, send as sendMail, peerFetch, sessionOfThread, sessionOfToken, waitingFor, whatPeerSaid } from './mail.js';
+import { allowMore, awaitAnswer, dispatch, MailError, markMail, send as sendMail, sendNow, peerFetch, sessionOfThread, sessionOfToken, waitingFor, whatPeerSaid } from './mail.js';
 import { accept, farSessions, forget, pair, unpair } from './peers.js';
 import { parsePreviewPath, previewCookie, proxyHttp, proxyUpgrade, readPreviewCookie, type ProxyTarget } from './proxy.js';
 
@@ -73,6 +73,7 @@ function publicUser(u: UserRow) {
 const PREFS: Record<string, (v: unknown) => boolean> = {
   recentMin: (v) => typeof v === 'number' && v > 0 && v <= 24 * 60,
   recentOff: (v) => typeof v === 'boolean',
+  mailRounds: (v) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 1000,
 };
 function readPrefs(u: UserRow): Record<string, unknown> {
   try {
@@ -889,6 +890,7 @@ route('POST', '/_tw/api/agent/relay', (req, res) =>
       urgent: b.now === true,
       ask: b.ask === true,
       answers: typeof b.answers === 'string' ? b.answers : null,
+      at: Number(b.at) || undefined,
     });
     const told = await sendAndTell(m);
     sendJson(req, res, 200, { status: told.status === 'failed' ? 'queued' : told.status, why: told.why });
@@ -949,6 +951,13 @@ route('DELETE', '/_tw/api/sessions/:id/mail/:uid', (req, res, [id, uid]) => {
   q.cancelMail.run(uid, row.id);
   hub.emit('list');
   sendJson(req, res, 200, { ok: true });
+});
+/** Type waiting messages in now, even while the agent works: {uid}, or all. */
+route('POST', '/_tw/api/sessions/:id/mail/now', async (req, res, [id]) => {
+  const { row } = sessionFor(requireUser(req), id, 'control');
+  const { uid } = await readJson(req);
+  await sendNow(row.id, typeof uid === 'string' ? uid : '');
+  sendJson(req, res, 200, await waitingFor(row.id));
 });
 /** Two agents have gone back and forth for long: let them go on. */
 route('POST', '/_tw/api/sessions/:id/mail/continue', (req, res, [id]) => {

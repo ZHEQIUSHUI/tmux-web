@@ -754,15 +754,13 @@ label select {
 .mail-body.open {
   display: block;
 }
-.mail-text {
-  display: block;
-  color: var(--dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .msg.pending .bubble {
   opacity: 0.6;
+}
+.msg.pending.mail .bubble {
+  opacity: 1;
+  background: var(--line);
+  color: var(--dim);
 }
 .msg.pending.lost .bubble {
   opacity: 1;
@@ -4753,16 +4751,6 @@ button,
   text-align: left;
   background: color-mix(in srgb, var(--warn, #d97706) 12%, var(--panel));
   border-top: 1px solid color-mix(in srgb, var(--warn, #d97706) 40%, var(--line));
-  color: var(--text);
-}
-.mail-banner {
-  padding: 6px 12px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  text-align: left;
-  background: color-mix(in srgb, var(--agent) 70%, var(--panel));
-  border-top: 1px solid var(--line);
   color: var(--text);
 }
 .ac-banner-text {

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { db, freeName, q, separateNames } from '../src/server/db.js';
-import { awaitAnswer, envelope, findSession, holdUp, markMail, MAX_EXCHANGE, send, sessionOfToken, sessionToken } from '../src/server/mail.js';
+import { awaitAnswer, envelope, findSession, DEFAULT_ROUNDS, holdUp, markMail, nextBatch, send, sessionOfToken, sessionToken } from '../src/server/mail.js';
 import { TW_SCRIPT } from '../src/server/mail-cli.js';
 import { Screen } from '../src/server/screen.js';
 import { contactText } from '../src/web/contact.js';
@@ -104,7 +104,7 @@ test('nothing is typed while a menu is up, a draft is there, or the person is ty
   const live = async (status: string, lines = [SEP, '❯ ', SEP], typedAt = 0) => ({ row: other, alive: true, status: status as any, typedAt, screen: await screen(lines) });
   assert.match(await holdUp(await live('waiting'), m), /确认/);
   assert.match(await holdUp(await live('waiting'), urgent), /确认/);
-  assert.match(await holdUp(await live('busy'), m), /忙/);
+  assert.equal(await holdUp(await live('busy'), m), '');
   assert.equal(await holdUp(await live('busy'), urgent), '');
   assert.match(await holdUp(await live('busy', [SEP, '❯ abc', SEP]), urgent), /没发完/);
   assert.match(await holdUp(await live('busy', ['$ ']), urgent), /输入框/);
@@ -115,7 +115,7 @@ test('nothing is typed while a menu is up, a draft is there, or the person is ty
 test('two agents stop after many messages until the person is back', async () => {
   const a = user();
   const [me, other] = [session(a, 'me'), session(a, 'other')];
-  for (let i = 0; i < MAX_EXCHANGE; i++) {
+  for (let i = 0; i < DEFAULT_ROUNDS * 2; i++) {
     const [x, y] = i % 2 ? [me, other] : [other, me];
     const m = send({ ownerId: a, row: x, label: '' }, y.name, `${i}`);
     q.mailSent.run(Date.now() - 1000, m.uid);
@@ -123,8 +123,48 @@ test('two agents stop after many messages until the person is back', async () =>
   const m = send({ ownerId: a, row: me, label: '' }, 'other', 'one more', { urgent: true });
   const live = { row: other, alive: true, status: 'busy' as const, typedAt: 0, screen: await screen([SEP, '❯ ', SEP]) };
   assert.match(await holdUp(live, m), /同意/);
+  // the user's own limit, 0 for none
+  q.setPrefs.run('{"mailRounds":11}', a);
+  assert.equal(await holdUp(live, m), '');
+  q.setPrefs.run('{"mailRounds":3}', a);
+  assert.match(await holdUp(live, m), /来回 3 轮/);
+  q.setPrefs.run('{"mailRounds":0}', a);
+  assert.equal(await holdUp(live, m), '');
+  q.setPrefs.run('{}', a);
+  assert.match(await holdUp(live, m), /来回 10 轮/);
   q.setHuman.run(Date.now(), me.id);
   assert.equal(await holdUp(live, m), '');
+});
+
+test('what waits goes in as one prompt and is shown one by one', () => {
+  const a = user();
+  const [x, y, z] = [session(a, 'x'), session(a, 'y'), session(a, 'z')];
+  const say = (row: typeof x, text: string, o = {}) => send({ ownerId: a, row, label: '' }, 'z', text, o);
+  const ms = [say(x, 'one'), say(y, 'two', { ask: true }), say(x, 'three')];
+  const ask2 = say(x, 'four', { ask: true });
+  assert.deepEqual(nextBatch(z.id, false).map((m) => m.uid), ms.map((m) => m.uid));
+  assert.equal(nextBatch(z.id, true).length, 3);
+  for (const m of ms) {
+    q.mailSent.run(1, m.uid);
+    q.mailBatched.run(ms[0].uid, m.uid);
+  }
+  assert.deepEqual(nextBatch(z.id, false).map((m) => m.uid), [ask2.uid]);
+  // busy with a question: only urgent ones come in between
+  q.mailSent.run(Date.now(), ms[1].uid);
+  assert.deepEqual(nextBatch(z.id, true), []);
+  const now = say(y, 'now', { urgent: true });
+  assert.deepEqual(nextBatch(z.id, true).map((m) => m.uid), [now.uid]);
+  const text = ms.map(envelope).join('\n\n');
+  const shown = markMail(z.id, [{ id: '7:0', role: 'user', text: text.slice(0, 200), truncated: true }]);
+  assert.deepEqual(shown.map((i) => [i.id, i.text, i.from?.name, i.truncated]), [['7:0', 'one', 'x', undefined], ['7:0.1', 'two', 'y', undefined], ['7:0.2', 'three', 'x', undefined]]);
+  // not cut, merged by the agent with the person's own words
+  const mixed = markMail(z.id, [{ id: '8:0', role: 'user', text: `mine\n${text}\nmine too` }]);
+  assert.deepEqual(mixed.map((i) => [i.text, i.from?.name]), [['mine', undefined], ['one', 'x'], ['two', 'y'], ['three', 'x'], ['mine too', undefined]]);
+  assert.match(envelope({ ...now, created_at: Date.now() - 5 * 60_000 }), /5 分钟前写的/);
+  assert.ok(!envelope(now).includes('分钟前'));
+  // two that have gone on for too long don't hold up the others
+  q.setPrefs.run('{"mailRounds":1}', a);
+  assert.deepEqual(nextBatch(z.id, false).map((m) => m.uid), [now.uid]);
 });
 
 test('the tw command is valid shell and says so outside a session', () => {

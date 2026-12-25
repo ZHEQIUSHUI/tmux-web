@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { api } from './api';
+import { api, type Me } from './api';
 import { ago } from './lib';
 import { Modal } from './ui';
 
@@ -30,7 +30,7 @@ const state = (m: MailLine) =>
 
 /** What your agents have written to each other, and the other devices they can reach. */
 export function AgentMailModal({ onClose, onPick }: { onClose: () => void; onPick: (id: number) => void }) {
-  const [tab, setTab] = useState<'log' | 'peers'>('log');
+  const [tab, setTab] = useState<'log' | 'peers' | 'limit'>('log');
   return (
     <Modal title="agent 互发消息" onClose={onClose}>
       <div class="tabs">
@@ -40,9 +40,55 @@ export function AgentMailModal({ onClose, onPick }: { onClose: () => void; onPic
         <button class={tab === 'peers' ? 'on' : ''} onClick={() => setTab('peers')}>
           其他设备
         </button>
+        <button class={tab === 'limit' ? 'on' : ''} onClick={() => setTab('limit')}>
+          次数上限
+        </button>
       </div>
-      {tab === 'log' ? <Log onPick={onPick} /> : <Peers />}
+      {tab === 'log' ? <Log onPick={onPick} /> : tab === 'peers' ? <Peers /> : <Limit />}
     </Modal>
+  );
+}
+
+/** How long two agents may talk without the person (kept with the account). */
+function Limit() {
+  const [rounds, setRounds] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => void api<Me>('GET', '/_tw/api/me').then((m) => setRounds(String(m.prefs?.mailRounds ?? 10)), (e) => setErr(e.message)), []);
+  const save = async (e: Event) => {
+    e.preventDefault();
+    const n = Number(rounds);
+    setErr('');
+    setSaved(false);
+    if (!rounds?.trim() || !Number.isInteger(n) || n < 0 || n > 1000) return setErr('请填 0 到 1000 之间的整数');
+    await api('PUT', '/_tw/api/me/prefs', { mailRounds: n }).then(
+      () => setSaved(true),
+      (e) => setErr(e.message),
+    );
+  };
+  return (
+    <form class="form" onSubmit={save} style="margin-top:10px">
+      <label>
+        两个会话最多自动来回多少轮（0 = 不限）
+        <input
+          type="number"
+          min={0}
+          max={1000}
+          step={1}
+          value={rounds ?? ''}
+          disabled={rounds === null}
+          onInput={(e) => {
+            setRounds((e.target as HTMLInputElement).value);
+            setSaved(false);
+          }}
+        />
+      </label>
+      <span class="dim small">到了上限会暂停并通知你。你在其中任何一个会话里说句话，或者点「继续」，就重新计数。跨设备的对话，两台设备各按自己的上限算。</span>
+      {err && <p class="error">{err}</p>}
+      <button class="primary" disabled={rounds === null}>
+        {saved ? '已保存' : '保存'}
+      </button>
+    </form>
   );
 }
 

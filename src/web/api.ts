@@ -11,7 +11,7 @@ export interface Me {
   /** server-side launch defaults, shown in the new-session dialog */
   defaults?: { codexArgs?: string; agyArgs?: string };
   /** view settings kept on the server for the account, the same on every device */
-  prefs?: { recentMin?: number; recentOff?: boolean };
+  prefs?: { recentMin?: number; recentOff?: boolean; mailRounds?: number };
 }
 
 export interface AutoContinueConfig {
@@ -95,6 +95,8 @@ export interface WaitingMail {
   why: string;
   /** the two have gone back and forth for long: needs your go-ahead */
   paused: boolean;
+  /** typed in already, but the agent is still at its current step */
+  sent: boolean;
 }
 
 export interface ChatItem {

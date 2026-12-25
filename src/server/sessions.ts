@@ -993,6 +993,8 @@ export class LiveSession extends EventEmitter {
 
 /** Broadcasts list/status changes to the sidebar streams. events: 'list', 'status' (id, status) */
 export const hub = new EventEmitter();
+/** agent messages typed in while the agent works, which it has not taken in yet (mail.ts): session → uids */
+export const mailUnread = new Map<number, Set<string>>();
 hub.setMaxListeners(1000);
 
 const live = new Map<number, LiveSession>();
@@ -1049,7 +1051,7 @@ export function sessionView(user: UserRow) {
       note: row.note,
       /** may exchange messages with the owner's other agents; how many wait to be typed in here */
       agentMail: !!row.agent_mail,
-      mailWaiting: waitingMail.get(row.id) ?? 0,
+      mailWaiting: (waitingMail.get(row.id) ?? 0) + (mailUnread.get(row.id)?.size ?? 0),
       folderId: folderOf.get(row.id) ?? null,
       // out of 最近 until its activity moves past this
       recentHiddenAt: hiddenAt.get(row.id) ?? null,
