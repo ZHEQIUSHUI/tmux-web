@@ -25,6 +25,12 @@ button[aria-pressed='true'] { color: #1c1c1e; }
 [data-theme='light'] { color-scheme: light; }
 [data-theme='dark'] button[aria-pressed='true'] { color: #fff; }
 [data-theme='light'] button[aria-pressed='true'] { color: #1c1c1e; }
+/* a phone: a small, quiet picture, and one row under it */
+@media (max-width: 599px) {
+  body:not(.wall) canvas { opacity: 0.85; }
+  nav { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 12px; }
+  button { padding: 6px; }
+}
 @media (hover: hover) { nav { transition: opacity 0.2s; } nav:hover { opacity: 1; } }
 </style>
 </head>

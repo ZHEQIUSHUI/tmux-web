@@ -15,6 +15,8 @@ struct HomeView: View {
   /// The tree gets what the servers leave free, within limits; none on a screen too low for both.
   private func sceneHeight(_ size: CGSize) -> CGFloat? {
     guard size.height > 480 else { return nil }
+    // (a phone: a small picture at the foot of the list)
+    if size.width < 600 { return min(size.height * 0.3, 220) }
     let servers = 50 + CGFloat(max(1, store.profiles.count)) * 84
     return min(max(size.height - servers, 290), size.height * 0.62, size.width * 1.1)
   }

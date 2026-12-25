@@ -320,6 +320,7 @@ uniform float uT, uMask, uBot, uTopY, uPx, uStars;
 uniform vec3 uSun[3], uCol[3];
 uniform float uSize[3];
 uniform vec3 uSkyT, uSkyM, uSkyL, uAmb, uBg;
+uniform float uVeil;        // 1 in a phone's small picture: only a breath of sky and land, the tree stands on the page itself
 uniform vec2 uRes;          // the picture's size in pixels where it fades out all round; else x is 0, or -1 where it fills the screen
 uniform float uLeaf, uBloom, uFresh, uTurn, uLitter, uSnow, uDry, uFlow, uFall, uCloud, uFlies;
 const vec3 WHITE=vec3(.8,.82,.86);
@@ -350,17 +351,19 @@ float gone(float y){
   float m=fbm(e*vec2(asp,1.)*1.7+vec2(uT*.02,3.))-.5;
   vec2 q=pow(abs(e),vec2(2.4)); float d=pow(q.x+q.y,1./2.4)+m*.26*min(1.,1.15/asp);
   float a=clamp((d-.2)/.8,0.,1.); a=a*a*a*(a*(a*6.-15.)+10.); return max(a,smoothstep(.9,1.,max(abs(e.x),abs(e.y)))); }
+// ... the fainter, the further the hour's light is from the page's: no black hole in a white page at night
+float veil(){ return uVeil*mix(.3,.82,smoothstep(.12,.55,abs(dot(uBg-pow(uSkyM,vec3(1./2.2)),vec3(.3,.55,.15))))); }
 // Straight from a night sky to a white page leads through grey; go by way of the colour's own bright hue.
 vec3 leave(vec3 c, float a){
   if(uRes.x<.5) return mix(c,uBg,a);
   const vec3 L=vec3(.3,.55,.15); float top=max(c.r,max(c.g,c.b))+.02;
   vec3 via=mix(mix(c,vec3(1),.06)*min(.92/top,3.),uBg,.55); via=mix(mix(c,uBg,.5),via,smoothstep(.1,.6,dot(uBg-c,L)));
   return mix(mix(c,via,a),mix(via,uBg,a),a); }
-vec4 done(vec3 c, float y){
+vec4 done(vec3 c, float y, float thin){
   if(uMask>.5) return vec4(0,0,0,1);
   c=c/(1.+max(max(c.r,max(c.g,c.b))-.75,0.)*.8);
   c=pow(max(c,0.),vec3(1./2.2));
-  return vec4(leave(c,gone(y)),1);
+  return vec4(leave(c,1.-(1.-gone(y))*(1.-thin)),1);
 }
 `;
 const FULL = `in vec2 a0; out vec2 v; void main(){ v=(a0-uV.zw)/uV.xy; gl_Position=vec4(a0,0,1); }`;
@@ -378,7 +381,7 @@ const SKY = `in vec2 v; out vec4 o; void main(){
   vec2 q=vec2(v.x*1.1-uT*.006,v.y*3.2); float f=fbm(q+fbm(q*1.7)*.6);
   float cl=smoothstep(.56-.2*uCloud,.88-.2*uCloud,f)*smoothstep(.12,.45,v.y);
   c=mix(c,skyAt(v.y*.45)*.75+uAmb*.25+lit*.1,cl*.6);
-  o=done(mix(c+glow,disc.rgb,disc.a),v.y); }`;
+  o=done(mix(c+glow,disc.rgb,disc.a),v.y,veil()*(1.-.8*disc.a)); }`;
 
 const LAND = `in vec2 v; out vec4 o; void main(){
   vec3 c=vec3(0), s=vec3(0); float a=0.;
@@ -395,7 +398,7 @@ const LAND = `in vec2 v; out vec4 o; void main(){
   vec3 g=mix(vec3(.05,.085,.02),vec3(.12,.095,.045),uDry)*(uAmb*.9+s*.35)*(.75+.5*noise(v*vec2(14.,60.)));
   g=mix(g,WHITE*(uAmb*.85+s*.17)*(.86+.2*fbm(v*vec2(5.,26.)))*(1.-.2*exp(-v.x*v.x*7.)),smoothstep(0.,.6,uSnow));
   c=mix(c,g,e); a=max(a,e);
-  if(a<.01) discard; o=done(c,v.y); o.a=a; }`;
+  if(a<.01) discard; o=done(c,v.y,veil()); o.a=a; }`;
 
 const TRAIL_V = `in vec4 a0; in vec3 a1; out vec4 v; void main(){ v=vec4(a1*a0.w,a0.z); gl_Position=vec4(a0.xy*uV.xy+uV.zw,0,1); }`;
 const TRAIL = `in vec4 v; out vec4 o; void main(){ float e=1.-v.a*v.a; o=vec4(pow(v.rgb*e,vec3(1./1.6))*(uRes.x>.5?1.-gone(0.):1.),1); }`;
@@ -413,7 +416,7 @@ const LIMB = `in vec3 p,A,B; in vec4 q; out vec4 o; void main(){
   vec3 c=alb*uAmb*(.3+.8*B.y)*(.7+.3*n.y);
   for(int i=0;i<3;i++){ vec3 L,I=sunAt(i,p,L); c+=alb*I*max(dot(n,L)*.8+.2,0.)*openTo(L,A,B); }
   c*=.55+.45*smoothstep(-.01,.09,p.y);
-  o=done(c,p.y); }`;
+  o=done(c,p.y,0.); }`;
 
 const LEAF_V = `in vec2 a0; in vec3 a1,a2,a3,a4,a5,a6; out vec2 u; out vec3 p,n,A,B; out float hue, kind, tint;
 void main(){
@@ -459,7 +462,7 @@ const LEAF = `in vec2 u; in vec3 p,n,A,B; in float hue, kind, tint; out vec4 o; 
     vec3 H=normalize(L+vec3(0,0,1));
     c+=I*op*(alb*max(d,0.)*2.1 + alb*thru*max(-d,0.)*1.15 + .06*pow(max(dot(N,H),0.),24.)); }
   if(kind>.5) c+=alb*uAmb*(kind>2.5?.6:.22);
-  o=done(c,p.y); o.a=cov; }`;
+  o=done(c,p.y,0.); o.a=cov; }`;
 
 const GRASS_V = `in vec4 a0; in float a1; out vec3 p; out vec2 q; void main(){
   float x=a0.x, dep=a0.y, near=down(1.); p=vec3(x,meadow(x)-down(dep),dep*.9-.06);
@@ -472,7 +475,7 @@ const GRASS = `in vec3 p; in vec2 q; out vec4 o; void main(){
   alb=mix(alb,WHITE*.9,smoothstep(0.,.6,uSnow)*(1.-.75*q.x*step(.9,q.y)));
   for(int i=0;i<3;i++){ vec3 L,I=sunAt(i,p,L); s+=I*(.35+.65*abs(L.x)); }
   float shade=1.-.55*exp(-p.x*p.x*5.)*(.3+.7*uLeaf); s*=mix(1.,.36,uSnow);
-  o=done(alb*(uAmb*1.1+s*.5*shade),p.y); }`;
+  o=done(alb*(uAmb*1.1+s*.5*shade),p.y,veil()); }`;
 
 // Snowflakes, or on a summer night fireflies over the grass.
 const MOTE_V = `in vec4 a0; uniform float uFly; out float a; out float d; void main(){ d=a0.z; vec2 p; float W=1./uV.x+.1;
@@ -509,6 +512,8 @@ const TINT = [
 const WEIGHT = [1.15, 1, 0.82];
 const TRAIL_LEN = 170;
 
+type Fit = 'page' | 'alone' | 'wall';
+
 export interface Scene {
   /** show another season or hour; the picture drifts over to it */
   show(m: Moment): void;
@@ -522,7 +527,50 @@ export interface Scene {
 /** Draw into `canvas` until stopped. The meadow melts into the background of `page` below it; 'alone': the
  *  picture melts into it on every side; 'wall': it fills the screen, behind a desktop's icons and bars.
  *  Returns null where WebGL 2 is missing. */
-export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment: Moment, fit: 'page' | 'alone' | 'wall' = 'page'): Scene | null {
+export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment: Moment, fit: Fit = 'page'): Scene | null {
+  let scene = run(canvas, page, moment, fit);
+  if (!scene) return null;
+  let paused = false;
+  let fps: number | undefined;
+  // The system can take the graphics away (an app in the background, a restarted driver), which leaves a black
+  // canvas: hide it, and begin again once they are back.
+  const lost = (e: Event) => {
+    e.preventDefault();
+    canvas.style.visibility = 'hidden';
+    scene?.stop(true);
+    scene = null;
+  };
+  const back = () => {
+    scene?.stop(true);
+    scene = run(canvas, page, moment, fit);
+    if (fps !== undefined) scene?.pace(fps);
+    if (paused) scene?.pause(true);
+    canvas.style.visibility = '';
+  };
+  canvas.addEventListener('webglcontextlost', lost);
+  canvas.addEventListener('webglcontextrestored', back);
+  return {
+    show: (m) => {
+      moment = m;
+      scene?.show(m);
+    },
+    pause: (on) => {
+      paused = on;
+      scene?.pause(on);
+    },
+    pace: (most) => {
+      fps = most;
+      scene?.pace(most);
+    },
+    stop: () => {
+      canvas.removeEventListener('webglcontextlost', lost);
+      canvas.removeEventListener('webglcontextrestored', back);
+      scene?.stop();
+    },
+  };
+}
+
+function run(canvas: HTMLCanvasElement, page: HTMLElement, moment: Moment, fit: Fit): (Scene & { stop(gone?: boolean): void }) | null {
   const alone = fit === 'alone';
   const wall = fit === 'wall';
   const ctx = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'low-power' });
@@ -622,6 +670,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
   const [cut, smear] = [target(), target()];
 
   let [w, h, S, lw, lh] = [0, 0, 1, 1, 1];
+  let veil = 0;
   const V = [1, 1, 0, 0];
   const resize = () => {
     // (a whole screen is a lot of pixels, and nobody looks at it closely)
@@ -630,6 +679,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
     w = canvas.width = Math.max(2, Math.round(canvas.clientWidth * dpr));
     h = canvas.height = Math.max(2, Math.round(canvas.clientHeight * dpr));
     S = wall ? Math.min(h * 0.5, w * 0.5) : alone ? Math.min(h * 0.54, w * 0.6) : Math.min(h * 0.6, w * 0.7);
+    veil = alone && canvas.clientWidth < 600 ? 1 : 0;
     V[0] = (2 * S) / w;
     V[1] = (2 * S) / h;
     V[3] = -1 + (wall ? 0.46 : 0.3);
@@ -741,6 +791,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
       gl.uniform1f(p.u('uT'), T0 + time);
       gl.uniform1f(p.u('uMask'), mask);
       gl.uniform2f(p.u('uRes'), alone ? w : wall ? -1 : 0, h);
+      gl.uniform1f(p.u('uVeil'), veil);
       gl.uniform1f(p.u('uBot'), (-1 - V[3]) / V[1]);
       gl.uniform1f(p.u('uTopY'), (1 - V[3]) / V[1]);
       gl.uniform1f(p.u('uPx'), 1 / S);
@@ -891,11 +942,6 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
   resize();
   ro.observe(canvas);
   frame(last);
-  const lost = (e: Event) => {
-    e.preventDefault();
-    cancelAnimationFrame(raf);
-  };
-  canvas.addEventListener('webglcontextlost', lost);
   // No frames come while the tab is hidden; don't mistake that for slowness.
   const shown = () => {
     last = performance.now();
@@ -916,14 +962,13 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
   const scheme = matchMedia('(prefers-color-scheme: dark)');
   const relit = () => show(moment);
   scheme.addEventListener('change', relit);
-  const stop = () => {
+  const stop = (gone = false) => {
     scheme.removeEventListener('change', relit);
     cancelAnimationFrame(raf);
     clearTimeout(timer);
     ro.disconnect();
-    canvas.removeEventListener('webglcontextlost', lost);
     document.removeEventListener('visibilitychange', shown);
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    if (!gone) gl.getExtension('WEBGL_lose_context')?.loseContext();
   };
   const pause = (on: boolean) => {
     if (on === paused) return;

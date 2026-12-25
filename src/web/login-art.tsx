@@ -13,7 +13,9 @@ export function LoginScene({ moment }: { moment: Moment }) {
       .then((m) => {
         const c = ref.current;
         if (gone || !c) return;
-        scene.current = m.startScene(c, c.closest<HTMLElement>('.login')!, wanted.current);
+        // on a phone a small picture that dissolves on every side, not half a screen of sky
+        const phone = matchMedia('(max-width: 760px)').matches;
+        scene.current = m.startScene(c, c.closest<HTMLElement>('.login')!, wanted.current, phone ? 'alone' : 'page');
         if (scene.current) c.classList.add('on');
       })
       .catch((e) => console.warn('login scene', e));

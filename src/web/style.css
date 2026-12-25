@@ -285,8 +285,15 @@ select:focus {
   }
 }
 @media (max-width: 760px) {
+  .login {
+    justify-content: center;
+    padding-bottom: 8vh;
+  }
   .login-scene {
-    height: 50vh;
+    height: clamp(150px, 27vh, 230px);
+  }
+  .login-scene.on {
+    opacity: 0.85;
   }
   .login h1 {
     font-size: 28px;

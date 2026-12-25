@@ -172,7 +172,8 @@ fun HomeScreen(m: AppModel, a: Actions) {
       // The tree gets what the servers leave free, within limits; none on a screen too low for both, or while searching.
       val columns = maxOf(1, ((maxWidth - 20.dp) / 332.dp).toInt())
       val servers = 70.dp + 128.dp * ((list.size + columns - 1) / columns)
-      val scene = if (searching || maxHeight < 480.dp) null else (maxHeight - 80.dp - servers).coerceIn(260.dp, minOf(maxHeight * 0.6f, maxWidth * 1.2f).coerceAtLeast(260.dp))
+      // (a phone: a small picture at the foot of the list)
+      val scene = if (searching || maxHeight < 480.dp) null else if (maxWidth < 600.dp) minOf(maxHeight * 0.3f, 220.dp) else (maxHeight - 80.dp - servers).coerceIn(260.dp, minOf(maxHeight * 0.6f, maxWidth * 1.2f).coerceAtLeast(260.dp))
       Column(Modifier.fillMaxSize()) {
         PullToRefreshBox(isRefreshing = pulled && m.probing > 0, onRefresh = { pulled = true; a.probeAll() }, modifier = Modifier.weight(1f).fillMaxWidth()) {
           LazyVerticalGrid(
