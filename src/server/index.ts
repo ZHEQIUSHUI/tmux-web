@@ -37,7 +37,7 @@ import {
 } from './sessions.js';
 import { agyUsage } from './agy-usage.js';
 import { claudeUsage } from './claude-usage.js';
-import { agyState, agySubagents, claudeState, codexArgsState, codexState, followLog, readFull, readImage, readPage, searchLog, transcriptLogKey } from './transcript.js';
+import { agyState, agySubagents, claudeState, claudeSubagents, codexArgsState, codexState, followLog, readFull, readImage, readPage, searchLog, transcriptLogKey } from './transcript.js';
 import { changes, diff, fileSize, imageFile, insideCwd, listDir, readPart, search, streamFile, streamPart } from './files.js';
 import { shrink, thumbWidth } from './thumb.js';
 import { hostStats } from './stats.js';
@@ -617,14 +617,14 @@ route('GET', '/_tw/api/sessions/:id/agy-state', async (req, res, [id]) => {
   }
 });
 
-/** AGY's subagents and live progress, derived from parent & subagent transcripts. */
+/** AGY's and Claude Code's subagents and live progress, from the parent's and their own transcripts. */
 route('GET', '/_tw/api/sessions/:id/subagents', async (req, res, [id]) => {
   const { row, live } = sessionFor(requireUser(req), id, 'view');
-  if (row.agent !== 'agy' || !live.host) return sendJson(req, res, 200, { subagents: [], at: Date.now() });
+  if ((row.agent !== 'agy' && row.agent !== 'claude') || !live.host) return sendJson(req, res, 200, { subagents: [], at: Date.now() });
   const file = await live.transcriptPath().catch(() => null);
   if (!file) return sendJson(req, res, 200, { subagents: [], at: Date.now() });
   try {
-    sendJson(req, res, 200, { subagents: await agySubagents(live.host, file), at: Date.now() });
+    sendJson(req, res, 200, { subagents: await (row.agent === 'agy' ? agySubagents : claudeSubagents)(live.host, file), at: Date.now() });
   } catch (e: any) {
     throw new HttpError(502, e.message);
   }

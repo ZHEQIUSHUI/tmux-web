@@ -445,9 +445,9 @@ export function ClaudeBar({
 }) {
   const isAgy = agent === 'agy';
   const isCodex = agent === 'codex';
-  const subTotal = isAgy ? (subagents?.length ?? 0) : 0;
-  const subRunning = isAgy ? (subagents?.filter((s) => s.status === 'running').length ?? 0) : 0;
-  const subErr = isAgy ? (subagents?.filter((s) => s.status === 'error').length ?? 0) : 0;
+  const subTotal = !isCodex ? (subagents?.length ?? 0) : 0;
+  const subRunning = !isCodex ? (subagents?.filter((s) => s.status === 'running').length ?? 0) : 0;
+  const subErr = !isCodex ? (subagents?.filter((s) => s.status === 'error').length ?? 0) : 0;
   const agyGroup = isAgy
     ? (() => {
         const gs = agyUsage?.groups || [];
@@ -586,7 +586,7 @@ function subAge(at?: number): string {
   return hr < 48 ? `${hr}小时前` : `${Math.round(hr / 24)}天前`;
 }
 
-function AgySubagentsBar({
+function SubagentsBar({
   list,
   open,
   expandedId,
@@ -1255,6 +1255,7 @@ export function ChatView({
   const isAgy = session.agent === 'agy';
   const hasBar = isClaude || isCodex || isAgy;
   const hasUsage = isClaude || isAgy;
+  const hasSubs = isClaude || isAgy;
   // shown right away when you press send; removed once the agent's log has the message
   const pending = usePending(session.id);
   const [mail, setMail] = useWaitingMail(session.id, session.mailWaiting ?? 0);
@@ -1582,7 +1583,7 @@ export function ChatView({
     if (hasUsage && document.visibilityState === 'visible') void loadUsage();
   }, [id, idle]);
 
-  // AGY subagents: track live status & progress from parent + subagent transcripts
+  // AGY's and Claude's subagents: track live status & progress from parent + subagent transcripts
   const [subagents, setSubagents] = useState<AgySubagent[]>([]);
   const [subOpen, setSubOpen] = useState(false);
   const [subExpanded, setSubExpanded] = useState<string | null>(null);
@@ -1592,7 +1593,7 @@ export function ChatView({
   const subInFlight = useRef(false);
   const loadSubagents = useCallback(
     (manual = false) => {
-      if (!isAgy) return Promise.resolve();
+      if (!hasSubs) return Promise.resolve();
       if (subInFlight.current && !manual) return Promise.resolve();
       subInFlight.current = true;
       if (manual) setSubRefreshing(true);
@@ -1619,7 +1620,7 @@ export function ChatView({
           if (manual) setSubRefreshing(false);
         });
     },
-    [id, isAgy],
+    [id, hasSubs],
   );
   useEffect(() => {
     setSubagents([]);
@@ -1627,18 +1628,18 @@ export function ChatView({
     setSubExpanded(null);
     subUserToggled.current = false;
     subRunningIds.current = '';
-    if (isAgy) void loadSubagents();
-  }, [id, isAgy, loadSubagents]);
+    if (hasSubs) void loadSubagents();
+  }, [id, hasSubs, loadSubagents]);
   useEffect(() => {
-    if (!isAgy) return;
+    if (!hasSubs) return;
     const t = setTimeout(() => {
       if (document.visibilityState === 'visible') void loadSubagents();
     }, 450);
     return () => clearTimeout(t);
-  }, [id, isAgy, lastAssistant, state.status, loadSubagents]);
-  const hasRunningSub = isAgy && subagents.some((s) => s.status === 'running');
+  }, [id, hasSubs, lastAssistant, state.status, loadSubagents]);
+  const hasRunningSub = hasSubs && subagents.some((s) => s.status === 'running');
   useEffect(() => {
-    if (!isAgy) return;
+    if (!hasSubs) return;
     const intervalMs = hasRunningSub ? 2500 : state.status === 'busy' ? 4000 : 0;
     const onVis = () => {
       if (document.visibilityState === 'visible') void loadSubagents();
@@ -1653,7 +1654,7 @@ export function ChatView({
       document.removeEventListener('visibilitychange', onVis);
       if (t) clearInterval(t);
     };
-  }, [id, isAgy, hasRunningSub, state.status, loadSubagents]);
+  }, [id, hasSubs, hasRunningSub, state.status, loadSubagents]);
 
   const [customChoice, setCustomChoice] = useState<{ n: number; text: string } | null>(null);
   useEffect(() => {
@@ -1946,7 +1947,7 @@ export function ChatView({
   const messages = useRef<HTMLDivElement>(null);
   useHighlight(messages, search ? query : '', [blocks]);
   const live = state.status === 'busy' || state.status === 'waiting';
-  const runningSubs = useMemo(() => (isAgy ? subagents.filter((s) => s.status === 'running') : []), [isAgy, subagents]);
+  const runningSubs = useMemo(() => (hasSubs ? subagents.filter((s) => s.status === 'running') : []), [hasSubs, subagents]);
 
   return (
     <div class="chat">
@@ -1957,10 +1958,10 @@ export function ChatView({
           usage={usage}
           agyUsage={agyUsageData}
           autoContinue={state.autoContinue ?? session.autoContinue}
-          subagents={isAgy ? subagents : undefined}
+          subagents={hasSubs ? subagents : undefined}
           subagentsOpen={subOpen}
           onToggleSubagents={
-            isAgy
+            hasSubs
               ? () => {
                   subUserToggled.current = true;
                   setSubOpen((v) => !v);
@@ -1973,8 +1974,8 @@ export function ChatView({
           onRestart={session.access === 'control' && !isCodex ? restartClaude : undefined}
         />
       )}
-      {isAgy && (
-        <AgySubagentsBar
+      {hasSubs && (
+        <SubagentsBar
           list={subagents}
           open={subOpen}
           expandedId={subExpanded}
@@ -2170,7 +2171,7 @@ export function ChatView({
               </div>
             )
           )}
-          {isAgy && !live && runningSubs.length > 0 && (
+          {hasSubs && !live && runningSubs.length > 0 && (
             <div class="live subagents">
               <div class="live-head">
                 <span class="sub-dot running" />

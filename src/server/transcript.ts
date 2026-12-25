@@ -1098,6 +1098,125 @@ export async function agySubagents(host: Host, parentFile: string): Promise<AgyS
   );
 }
 
+// ---------- Claude Code subagents ----------
+
+const oneLine = (s: string, max: number) => s.replace(/\s+/g, ' ').trim().slice(0, max);
+
+/**
+ * One of Claude Code's subagents, from its own log (`tail`: the end of it, `first`: the start of its first
+ * line, which holds the task) and its .meta.json. `startedAt`: when the Claude process that has this
+ * conversation open started, 0 if none has. Agents of an earlier process are gone.
+ */
+export function parseClaudeSubagent(id: string, meta: Record<string, any>, first: string, tail: string, mtimeMs: number, steps: number, startedAt: number, now: number): AgySubagent {
+  const recent: AgySubagentStep[] = [];
+  let last: 'turn' | 'end' | 'error' | 'stopped' = 'turn';
+  let model = '';
+  let activity = '';
+  let report = '';
+  let lastAt = 0;
+  for (const line of tail.split('\n')) {
+    let o: Record<string, any>;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue; // blank, or cut at the start
+    }
+    if (o?.type !== 'assistant' && o?.type !== 'user') continue;
+    const at = Date.parse(o.timestamp) || 0;
+    if (at > lastAt) lastAt = at;
+    const when = at ? { at } : {};
+    const content = o.message?.content;
+    const blocks: any[] = Array.isArray(content) ? content : typeof content === 'string' ? [{ type: 'text', text: content }] : [];
+    if (o.type === 'user') {
+      last = blocks.some((b) => b?.type === 'text' && /^\[Request interrupted by user/.test(b.text)) ? 'stopped' : 'turn';
+      for (const b of blocks)
+        if (b?.type === 'tool_result' && b.is_error && last !== 'stopped') {
+          const text = oneLine(blockText(b.content), 220);
+          if (text) recent.push({ role: 'error', tool: 'error', text, ...when });
+        }
+      continue;
+    }
+    if (o.message?.model && o.message.model !== '<synthetic>') model = o.message.model;
+    const stop = o.message?.stop_reason;
+    last = o.isApiErrorMessage || stop === 'refusal' ? 'error' : stop && stop !== 'tool_use' ? 'end' : 'turn';
+    for (const b of blocks) {
+      if (b?.type === 'text' && b.text?.trim()) {
+        const text = oneLine(b.text, 600);
+        recent.push({ role: last === 'error' ? 'error' : 'assistant', text: text.slice(0, 220), ...when });
+        activity = text.slice(0, 160);
+        if (last === 'end') report = text;
+      } else if (b?.type === 'tool_use' && b.name === 'SubagentHandback') {
+        // how newer versions hand in the result
+        if (typeof b.input?.message === 'string') report = oneLine(b.input.message, 600);
+      } else if (b?.type === 'tool_use') {
+        const sum = oneLine(toolSummary(b.name, b.input), 200);
+        recent.push({ role: 'tool', tool: b.name, text: sum || b.name, ...when });
+        activity = sum ? `${b.name}: ${sum.slice(0, 140)}` : b.name;
+      }
+    }
+  }
+  const at = lastAt || mtimeMs;
+  // `finished` is there from the end of a run until it is sent on with another message; older versions don't write it
+  const status: AgySubagent['status'] =
+    last === 'stopped' ? 'killed' : last === 'error' ? 'error' : meta.finished || (last === 'end' && now - at > 12_000) ? 'done' : !startedAt || at < startedAt ? 'killed' : 'running';
+  let prompt = '';
+  const task = /"role":"user","content":"((?:[^"\\]|\\.)*)/.exec(first)?.[1];
+  if (task) {
+    try {
+      prompt = oneLine(unwrapPasted(JSON.parse(`"${task}"`)), 260);
+    } catch {
+      /* cut inside an escape */
+    }
+  }
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  const done = status === 'done' ? report : '';
+  return {
+    id,
+    role: str(meta.description) || str(meta.agentType) || '子 Agent',
+    type: str(meta.agentType) || 'subagent',
+    model: model || (str(meta.model) === 'inherit' ? undefined : str(meta.model)) || undefined,
+    workspace: str(meta.worktreePath) || undefined,
+    status,
+    prompt: prompt || undefined,
+    activity: (done ? done.slice(0, 160) : activity) || (status === 'running' ? '正在分析任务…' : undefined),
+    steps: steps || undefined,
+    lastMessage: done || undefined,
+    startedAt: Date.parse(/"timestamp":"([^"]+)"/.exec(first)?.[1] ?? '') || undefined,
+    updatedAt: at,
+    recent: recent.slice(-8),
+  };
+}
+
+/** Claude Code's subagents of the last day (the 12 latest), which it logs next to the conversation: <session>/subagents/. */
+export async function claudeSubagents(host: Host, parentFile: string): Promise<AgySubagent[]> {
+  const base = parentFile.replace(/\.jsonl$/, '');
+  const out = await host.shText(
+    // api-request lines repeat the whole request; a line with a huge tool result only tells that the turn goes on
+    `cd "$1/subagents" 2>/dev/null || exit 0; export LC_ALL=C; started=0; ` +
+      `for s in $(grep -ls "\\"sessionId\\":\\"$2\\"" "\${1%/projects/*}"/sessions/*.json 2>/dev/null | tr ' ' '?'); do ` +
+      `p=$(sed -n 's/^{"pid":\\([0-9]*\\).*/\\1/p' "$s"); [ -n "$p" ] && ps -p "$p" >/dev/null 2>&1 && started=$(sed -n 's/.*"startedAt":\\([0-9]*\\).*/\\1/p' "$s"); done; ` +
+      `printf '%s %s\\n' "$(date +%s)" "\${started:-0}"; ` +
+      `for m in $(ls -t agent-*.jsonl 2>/dev/null | head -n 12); do [ -n "$(find "$m" -mmin -1440)" ] || break; j="\${m%.jsonl}.meta.json"; [ -f "$j" ] || continue; ` +
+      `printf '\\n@SUB %s %s %s\\n' "\${m%.jsonl}" "$(stat -c %Y "$m" 2>/dev/null || stat -f %m "$m")" "$(grep -v '^{"type":"api-request' "$m" | grep -c '"type":"tool_use"')"; ` +
+      `tr -d '\\n' < "$j"; echo; head -c 3000 "$m" | head -n 1; echo; ` +
+      `tail -c 300000 "$m" | grep -v '^{"type":"api-request' | awk 'length($0) < 30000 { print; next } /"type":"tool_result"/ { print "{\\"type\\":\\"user\\"}" }' | tail -n 30; done; true`,
+    [base, base.slice(base.lastIndexOf('/') + 1)],
+  );
+  const [head, ...parts] = out.split('\n@SUB ');
+  const [clock, started] = head.trim().split(' ').map(Number);
+  const now = clock * 1000 || Date.now();
+  const list = parts.flatMap((part) => {
+    const [info, meta, first, ...tail] = part.split('\n');
+    const [name, mtime, steps] = info.split(' ');
+    try {
+      return [parseClaudeSubagent(name.slice(6), JSON.parse(meta), first, tail.join('\n'), Number(mtime) * 1000, Number(steps), started || 0, now)];
+    } catch {
+      return []; // its .meta.json is being written
+    }
+  });
+  return sortSubagents(list);
+}
+
 // ---------- Codex state (model, permission/sandbox policy, context usage) ----------
 
 /** Map Codex approval + sandbox + collaboration mode to a normalized permission mode key. */

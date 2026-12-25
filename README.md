@@ -17,6 +17,7 @@
 - **默认工作目录是 `~/workspace`**：新建会话时自动创建并使用它；继续历史会话时仍使用原对话的工作目录
 - **Mac / Windows / 安卓 App 可以在局域网里互相共享配置**：选择服务器和 SSH 私钥，设置端口与访问密码后，另一台设备输入地址和密码即可导入；完全相同的配置和私钥会自动跳过
 - **agent 之间互发消息**：同一账号下的 Claude、Codex、AGY 会话可以用 `tw send <会话名> "内容"` 互相联系，对方在忙也能及时看到，停在确认菜单或输入框有草稿时不打扰；`tw ask` 直接等到答案；和另一台 tmux-web 配对后可以跨设备联系；网页上用另一种底色显示（见 [docs/API.md](docs/API.md)）
+- **子 Agent 进度**：Claude Code 和 AGY 派出的子 Agent 在对话上方列出，能看到各自在运行、已完成还是出错，正在做哪一步、任务内容和回报
 - 手机端按终端 App 的方式设计：会话卡片列表、终端附加键栏（Ctrl/Alt/Esc/方向键/粘贴）、双指缩放字号，可以添加到主屏幕
 
 也可以用 App：[Mac](mac/README.md)、[Windows](windows/README.md) 和 [安卓](android/README.md)。它们自动维持 SSH 端口转发并打开网页，提醒会变成系统通知，并且会自动更新；三个版本都可以直接内置 EasyTier，不用另外打开 EasyTier App。下载：[最新版本](https://github.com/ZHEQIUSHUI/tmux-web/releases/latest)。
