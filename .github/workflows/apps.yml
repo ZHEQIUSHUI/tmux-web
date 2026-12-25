@@ -73,6 +73,7 @@ jobs:
       - name: 编译
         working-directory: android
         run: |
+          set -o pipefail
           build() { ./gradlew --no-daemon assembleRelease -PversionName=${{ needs.version.outputs.version }} -PversionCode=${{ needs.version.outputs.code }} 2>&1 | tee build.log; }
           # once more if it fails (downloads do); what went wrong as an annotation, readable without logging in
           why() { grep -E -A4 '^e: |What went wrong|error:' build.log | head -12 | tr '\n' ' ' | sed "s/^/::$1::/"; echo; }
