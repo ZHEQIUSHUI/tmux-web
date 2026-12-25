@@ -5,7 +5,7 @@ import path from 'node:path';
 import { tmp } from './helpers.js';
 import { Host } from '../src/server/host.js';
 import { agentCommand, parseAgyHistory } from '../src/server/sessions.js';
-import { agyConversationOf, agyState, agyTranscript, parseLine, transcriptLogKey } from '../src/server/transcript.js';
+import { agyConversationOf, agyState, agySubagents, agyTranscript, enrichAgySubagent, parseAgySubagents, parseLine, transcriptLogKey } from '../src/server/transcript.js';
 import { parseAgyUsage } from '../src/server/agy-usage.js';
 import { Screen, findChoices, steadyPreview } from '../src/server/screen.js';
 
@@ -309,4 +309,162 @@ test('agy: screen recognizes busy, footer modes, arrow trust prompt, and ignores
       { n: 3, label: 'Other (type custom answer)', selected: false, checked: false, custom: true },
     ],
   });
+});
+
+test('agy: parseAgySubagents tracks launch, reply, follow-up message, list sync, and kill; ignores task messages', () => {
+  const subA = '11111111-1111-4111-8111-111111111111';
+  const subB = '22222222-2222-4222-8222-222222222222';
+  const parentLines = [
+    JSON.stringify({
+      type: 'PLANNER_RESPONSE',
+      created_at: '2026-12-25T03:10:00Z',
+      tool_calls: [
+        { name: 'invoke_subagent', args: { TypeName: '"research"', Role: '"Codebase Researcher"', Model: '"flash"', Prompt: '"Inspect chat.tsx"' } },
+        { name: 'invoke_subagent', args: { TypeName: '"self"', Role: '"Test Runner"', Prompt: '"Run unit tests"' } },
+      ],
+    }),
+    JSON.stringify({
+      type: 'GENERIC',
+      created_at: '2026-12-25T03:10:01Z',
+      content: `Created the following subagent:\n{\n  "conversationId": "${subA}",\n  "logAbsoluteUri": "file:///tmp/${subA}.jsonl"\n}\nThe subagent will send you a message.`,
+    }),
+    JSON.stringify({
+      type: 'GENERIC',
+      created_at: '2026-12-25T03:10:02Z',
+      content: `Created the following subagent:\n{\n  "conversationId": "${subB}"\n}`,
+    }),
+    // Background task message with /task- must be ignored as a subagent
+    JSON.stringify({
+      type: 'SYSTEM_MESSAGE',
+      created_at: '2026-12-25T03:10:10Z',
+      content: `[Message] timestamp=2026-12-25T03:10:10Z sender=${id}/task-99 priority=MESSAGE_PRIORITY_HIGH content=Task finished`,
+    }),
+    // Subagent A replies inside a GENERIC tool result's appended <SYSTEM_MESSAGE>
+    JSON.stringify({
+      type: 'GENERIC',
+      created_at: '2026-12-25T03:10:20Z',
+      content: `You have 2 active subagent(s):\n[{"role":"Codebase Researcher","type":"research","conversationId":"${subA}","state":"idle","lastStepTime":"2026-12-25T03:10:19Z"},{"role":"Test Runner","type":"self","conversationId":"${subB}","state":"running","lastStepTime":"2026-12-25T03:10:18Z"}]\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-25T03:10:20Z sender=${subA} priority=MESSAGE_PRIORITY_HIGH content=Found 3 files\n</SYSTEM_MESSAGE>`,
+    }),
+  ];
+
+  const mid = parseAgySubagents(parentLines.join('\n'));
+  assert.equal(mid.length, 2);
+  // Running subagent B sorts ahead of done subagent A
+  assert.equal(mid[0].id, subB);
+  assert.equal(mid[0].role, 'Test Runner');
+  assert.equal(mid[0].status, 'running');
+  assert.equal(mid[1].id, subA);
+  assert.equal(mid[1].role, 'Codebase Researcher');
+  assert.equal(mid[1].model, 'flash');
+  assert.equal(mid[1].status, 'done');
+  assert.equal(mid[1].lastMessage, 'Found 3 files');
+
+  // Follow-up send_message wakes A back to running; kill marks B killed
+  parentLines.push(
+    JSON.stringify({
+      type: 'PLANNER_RESPONSE',
+      created_at: '2026-12-25T03:11:00Z',
+      tool_calls: [
+        { name: 'send_message', args: { Recipient: `"${subA}"`, Message: '"Check style.css too"' } },
+        { name: 'manage_subagents', args: { Action: '"kill"', ConversationIds: `["${subB}"]` } },
+      ],
+    }),
+  );
+  const after = parseAgySubagents(parentLines.join('\n'));
+  const aAfter = after.find((s) => s.id === subA)!;
+  const bAfter = after.find((s) => s.id === subB)!;
+  assert.equal(aAfter.status, 'running');
+  assert.match(aAfter.activity ?? '', /Check style\.css too/);
+  assert.equal(bAfter.status, 'killed');
+
+  // Timeline parseLine formats invoke_subagent cleanly and shows subagent reply meta line
+  const launchItems = parseLine('agy', parentLines[0], 0);
+  assert.equal(launchItems[0].tool, 'invoke_subagent');
+  assert.match(launchItems[0].text, /Codebase Researcher \(research\): Inspect chat\.tsx/);
+  const replyMeta = parseLine(
+    'agy',
+    JSON.stringify({
+      type: 'SYSTEM_MESSAGE',
+      created_at: '2026-12-25T03:12:00Z',
+      content: `[Message] timestamp=2026-12-25T03:12:00Z sender=${subA} priority=MESSAGE_PRIORITY_HIGH content=All clean`,
+    }),
+    500,
+  );
+  assert.deepEqual(replyMeta.map((x) => [x.role, x.text]), [['meta', '子 Agent 回复：All clean']]);
+});
+
+test('agy: enrichAgySubagent & agySubagents pull live progress from subagent transcripts', async () => {
+  const home = path.join(tmp, 'agy-sub-home');
+  const parentId = '33333333-3333-4333-8333-333333333333';
+  const subId = '44444444-4444-4444-8444-444444444444';
+  const parentDir = path.join(home, `.gemini/antigravity-cli/brain/${parentId}/.system_generated/logs`);
+  const subDir = path.join(home, `.gemini/antigravity-cli/brain/${subId}/.system_generated/logs`);
+  fs.mkdirSync(parentDir, { recursive: true });
+  fs.mkdirSync(subDir, { recursive: true });
+
+  const parentFile = path.join(parentDir, 'transcript_full.jsonl');
+  fs.writeFileSync(
+    parentFile,
+    [
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-12-25T03:20:00Z',
+        tool_calls: [{ name: 'invoke_subagent', args: { TypeName: '"research"', Role: '"Log Inspector"', Prompt: '"Check errors"' } }],
+      }),
+      JSON.stringify({
+        type: 'GENERIC',
+        created_at: '2026-12-25T03:20:01Z',
+        content: `Created the following subagent:\n{"conversationId":"${subId}"}`,
+      }),
+    ].join('\n') + '\n',
+  );
+
+  const subFile = path.join(subDir, 'transcript_full.jsonl');
+  fs.writeFileSync(
+    subFile,
+    [
+      JSON.stringify({ step_index: 0, type: 'USER_INPUT', created_at: '2026-12-25T03:20:01Z', content: 'Check errors' }),
+      JSON.stringify({
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        model: 'gemini-4-neon-high',
+        created_at: '2026-12-25T03:20:03Z',
+        tool_calls: [{ name: 'run_command', args: { CommandLine: '"npm test"' } }],
+      }),
+    ].join('\n') + '\n',
+  );
+
+  const oldHome = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    const subs = await agySubagents(local, parentFile);
+    assert.equal(subs.length, 1);
+    assert.equal(subs[0].id, subId);
+    assert.equal(subs[0].status, 'running');
+    assert.equal(subs[0].model, 'gemini-4-neon-high');
+    assert.equal(subs[0].steps, 2);
+    assert.equal(subs[0].activity, 'run_command: npm test');
+    assert.equal(subs[0].recent?.length, 1);
+  } finally {
+    process.env.HOME = oldHome;
+  }
+
+  // Error detection and never resurrecting killed subagents
+  const errored = enrichAgySubagent(
+    { id: subId, role: 'Log Inspector', type: 'research', status: 'running', updatedAt: 1000 },
+    JSON.stringify({ step_index: 2, type: 'ERROR_MESSAGE', created_at: '2026-12-25T03:21:00Z', content: 'API 503' }),
+    2000,
+    false,
+    5000,
+  );
+  assert.equal(errored.status, 'error');
+  assert.equal(errored.activity, 'API 503');
+
+  const staysKilled = enrichAgySubagent(
+    { id: subId, role: 'Log Inspector', type: 'research', status: 'killed', updatedAt: 1000 },
+    JSON.stringify({ step_index: 2, type: 'USER_INPUT', created_at: '2026-12-25T03:21:00Z', content: 'hi' }),
+    Date.now(),
+  );
+  assert.equal(staysKilled.status, 'killed');
 });

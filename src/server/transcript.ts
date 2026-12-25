@@ -58,6 +58,28 @@ function clip(item: Omit<ChatItem, 'id'>, full: boolean): Omit<ChatItem, 'id'> {
 
 function toolSummary(name: string, input: Record<string, unknown> | undefined): string {
   if (!input) return '';
+  if (name === 'invoke_subagent') {
+    const role = typeof input.Role === 'string' ? input.Role.trim() : '';
+    const type = typeof input.TypeName === 'string' ? input.TypeName.trim() : '';
+    const prompt = typeof input.Prompt === 'string' ? input.Prompt.replace(/\s+/g, ' ').trim() : '';
+    const head = role ? `${role}${type ? ` (${type})` : ''}` : type || 'subagent';
+    return prompt ? `${head}: ${prompt.slice(0, 180)}` : head;
+  }
+  if (name === 'manage_subagents') {
+    const action = typeof input.Action === 'string' ? input.Action : '';
+    const ids = Array.isArray(input.ConversationIds) ? input.ConversationIds.length : 0;
+    return ids ? `${action} (${ids})` : action || 'manage_subagents';
+  }
+  if (name === 'send_message') {
+    const to = typeof input.Recipient === 'string' ? input.Recipient.slice(0, 8) : '';
+    const msg = typeof input.Message === 'string' ? input.Message.replace(/\s+/g, ' ').trim().slice(0, 180) : '';
+    return to ? `→ ${to}: ${msg}` : msg;
+  }
+  if (name === 'define_subagent') {
+    const subName = typeof input.Name === 'string' ? input.Name : '';
+    const desc = typeof input.Description === 'string' ? input.Description.replace(/\s+/g, ' ').trim().slice(0, 160) : '';
+    return subName ? `${subName}${desc ? `: ${desc}` : ''}` : desc;
+  }
   const pick =
     input.command ??
     input.CommandLine ??
@@ -288,6 +310,13 @@ function parseAgy(o: Record<string, any>): Omit<ChatItem, 'id'>[] {
     if (!raw || /All your subagents and background tasks have been stopped/i.test(raw)) return [];
     const taskDone = /Task id "[^"]+" finished with result:[\s\S]*?(Command exited with code \d+|Duration:[^\n]+)/.exec(raw);
     if (taskDone) return [{ role: 'meta', text: `后台任务完成：${taskDone[1].trim()}` }];
+    const subMsgs = extractAgyMessages(raw);
+    if (subMsgs.length) {
+      return subMsgs.map((m) => {
+        const snippet = m.content.replace(/\s+/g, ' ').trim().slice(0, 160);
+        return { role: 'meta', text: `子 Agent 回复${snippet ? `：${snippet}` : ''}` };
+      });
+    }
     return [];
   }
   if (type === 'ERROR_MESSAGE') {
@@ -654,6 +683,419 @@ export async function agyState(host: Host, file: string): Promise<ClaudeState> {
   }
   if (/^gemini-/i.test(st.model) || st.contextTokens > 200_000) st.contextWindow = 1_000_000;
   return st;
+}
+
+export interface AgySubagentStep {
+  role: 'tool' | 'assistant' | 'error';
+  tool?: string;
+  text: string;
+  at?: number;
+}
+
+export interface AgySubagent {
+  id: string;
+  role: string;
+  type: string;
+  model?: string;
+  workspace?: string;
+  status: 'running' | 'idle' | 'done' | 'error' | 'killed';
+  prompt?: string;
+  activity?: string;
+  steps?: number;
+  lastMessage?: string;
+  startedAt?: number;
+  updatedAt?: number;
+  recent?: AgySubagentStep[];
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function extractAgyMessages(raw: string): { at: number; sender: string; content: string }[] {
+  if (!raw || !raw.includes('[Message]')) return [];
+  const out: { at: number; sender: string; content: string }[] = [];
+  const re = /\[Message\]\s+timestamp=([^\s]+)\s+sender=([^\s]+)\s+priority=[^\s]+\s+content=([\s\S]*?)(?=\r?\n\[Message\]|\r?\n?<\/SYSTEM_MESSAGE>|$)/g;
+  for (let m = re.exec(raw); m; m = re.exec(raw)) {
+    const sender = m[2].trim();
+    if (!UUID_RE.test(sender)) continue;
+    const at = Date.parse(m[1]) || 0;
+    out.push({ at, sender, content: m[3].trim() });
+  }
+  return out;
+}
+
+function normalizeSubagentState(raw: string): AgySubagent['status'] {
+  const s = raw.toLowerCase().trim();
+  if (s === 'running' || s === 'working' || s === 'busy' || s === 'active' || s === 'starting') return 'running';
+  if (s === 'error' || s === 'failed') return 'error';
+  if (s === 'killed' || s === 'stopped' || s === 'terminated') return 'killed';
+  if (s === 'done' || s === 'completed') return 'done';
+  return 'idle';
+}
+
+function sortSubagents(list: AgySubagent[]): AgySubagent[] {
+  const rank: Record<AgySubagent['status'], number> = { running: 0, error: 1, idle: 2, done: 3, killed: 4 };
+  return [...list].sort((a, b) => rank[a.status] - rank[b.status] || (b.updatedAt ?? b.startedAt ?? 0) - (a.updatedAt ?? a.startedAt ?? 0));
+}
+
+/** Parse subagent launches, replies, list snapshots, and kills from an AGY parent transcript tail. */
+export function parseAgySubagents(text: string, skipFirstLine = false): AgySubagent[] {
+  const lines = text.split('\n').slice(skipFirstLine ? 1 : 0);
+  const map = new Map<string, AgySubagent>();
+  const pendingLaunches: { role: string; type: string; model?: string; workspace?: string; prompt?: string; startedAt?: number }[] = [];
+
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    if (
+      !line.includes('subagent') &&
+      !line.includes('send_message') &&
+      !line.includes('[Message]') &&
+      !line.includes('conversationId') &&
+      !line.includes('Killed roles')
+    ) {
+      continue;
+    }
+    let o: Record<string, any>;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const type = String(o.type || '');
+    const rawAt = o.timestamp ?? o.created_at;
+    const at = typeof rawAt === 'string' ? Date.parse(rawAt) : typeof rawAt === 'number' ? rawAt : 0;
+
+    if (type === 'PLANNER_RESPONSE' && Array.isArray(o.tool_calls)) {
+      for (const tc of o.tool_calls) {
+        if (!tc || typeof tc !== 'object') continue;
+        const name = String(tc.name || '');
+        const args: Record<string, unknown> = {};
+        if (tc.args && typeof tc.args === 'object') {
+          for (const [k, v] of Object.entries(tc.args)) args[k] = unquoteAgyArg(v);
+        }
+        if (name === 'invoke_subagent') {
+          pendingLaunches.push({
+            role: typeof args.Role === 'string' && args.Role.trim() ? args.Role.trim() : typeof args.TypeName === 'string' ? args.TypeName.trim() : 'Subagent',
+            type: typeof args.TypeName === 'string' && args.TypeName.trim() ? args.TypeName.trim() : 'subagent',
+            model: typeof args.Model === 'string' && args.Model !== 'inherit' ? args.Model : undefined,
+            workspace: typeof args.Workspace === 'string' && args.Workspace !== 'inherit' ? args.Workspace : undefined,
+            prompt: typeof args.Prompt === 'string' ? args.Prompt.replace(/\s+/g, ' ').trim().slice(0, 260) : undefined,
+            startedAt: at || undefined,
+          });
+        } else if (name === 'send_message') {
+          const to = typeof args.Recipient === 'string' ? args.Recipient.trim() : '';
+          if (UUID_RE.test(to)) {
+            const cur = map.get(to);
+            if (cur && cur.status !== 'killed') {
+              cur.status = 'running';
+              if (at) cur.updatedAt = at;
+              const msg = typeof args.Message === 'string' ? args.Message.replace(/\s+/g, ' ').trim().slice(0, 140) : '';
+              if (msg) cur.activity = `收到新指令：${msg}`;
+            }
+          }
+        } else if (name === 'manage_subagents') {
+          const action = typeof args.Action === 'string' ? args.Action : '';
+          if (action === 'kill_all') {
+            for (const sub of map.values()) {
+              if (sub.status !== 'killed') {
+                sub.status = 'killed';
+                if (at) sub.updatedAt = at;
+              }
+            }
+          } else if (action === 'kill' && Array.isArray(args.ConversationIds)) {
+            for (const rawId of args.ConversationIds) {
+              const cid = typeof rawId === 'string' ? rawId.trim() : '';
+              const cur = map.get(cid);
+              if (cur) {
+                cur.status = 'killed';
+                if (at) cur.updatedAt = at;
+              }
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    const raw = typeof o.content === 'string' ? o.content : '';
+    if (!raw) continue;
+
+    if (type === 'GENERIC' || type === 'SYSTEM_MESSAGE') {
+      if (/All your subagents and background tasks have been stopped/i.test(raw)) {
+        for (const sub of map.values()) {
+          if (sub.status !== 'killed') {
+            sub.status = 'killed';
+            if (at) sub.updatedAt = at;
+          }
+        }
+      }
+
+      // invoke_subagent result
+      const created = /Created the following subagent:\s*(\{[\s\S]*?\})/.exec(raw);
+      if (created) {
+        try {
+          const info = JSON.parse(created[1]);
+          const cid = typeof info.conversationId === 'string' ? info.conversationId.trim() : '';
+          if (UUID_RE.test(cid)) {
+            const launch = pendingLaunches.shift();
+            const existing = map.get(cid);
+            map.set(cid, {
+              id: cid,
+              role: launch?.role ?? existing?.role ?? 'Subagent',
+              type: launch?.type ?? existing?.type ?? 'subagent',
+              model: launch?.model ?? existing?.model,
+              workspace: launch?.workspace ?? existing?.workspace,
+              prompt: launch?.prompt ?? existing?.prompt,
+              status: 'running',
+              startedAt: launch?.startedAt ?? existing?.startedAt ?? (at || undefined),
+              updatedAt: at || launch?.startedAt || existing?.updatedAt,
+              activity: '已启动，执行中…',
+            });
+          }
+        } catch {
+          /* ignore malformed JSON */
+        }
+      }
+
+      // manage_subagents(list) result
+      const listed = /You have \d+ active subagent\(s\):\s*\r?\n(\[[^\n]*\])/.exec(raw);
+      if (listed) {
+        try {
+          const arr = JSON.parse(listed[1]);
+          if (Array.isArray(arr)) {
+            const activeIds = new Set<string>();
+            for (const entry of arr) {
+              const cid = typeof entry?.conversationId === 'string' ? entry.conversationId.trim() : '';
+              if (!UUID_RE.test(cid)) continue;
+              activeIds.add(cid);
+              const existing = map.get(cid);
+              const stepAt = typeof entry.lastStepTime === 'string' ? Date.parse(entry.lastStepTime) || 0 : 0;
+              map.set(cid, {
+                ...(existing ?? { id: cid, role: 'Subagent', type: 'subagent', status: 'idle' }),
+                role: typeof entry.role === 'string' && entry.role.trim() ? entry.role.trim() : existing?.role ?? 'Subagent',
+                type: typeof entry.type === 'string' && entry.type.trim() ? entry.type.trim() : existing?.type ?? 'subagent',
+                status: typeof entry.state === 'string' ? normalizeSubagentState(entry.state) : existing?.status ?? 'idle',
+                updatedAt: Math.max(existing?.updatedAt ?? 0, stepAt, at) || undefined,
+              });
+            }
+            for (const [cid, sub] of map) {
+              if (!activeIds.has(cid) && sub.status !== 'killed') {
+                sub.status = 'killed';
+                if (at) sub.updatedAt = Math.max(sub.updatedAt ?? 0, at);
+              }
+            }
+          }
+        } catch {
+          /* ignore malformed JSON */
+        }
+      }
+
+      // manage_subagents(kill) fallback by role name when the tool call was outside the tail window
+      const killedRoles = /Killed roles:\s*([^\n]+)/.exec(raw);
+      if (killedRoles) {
+        const names = new Set(
+          killedRoles[1]
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        );
+        for (const sub of map.values()) {
+          if (names.has(sub.role) && sub.status !== 'killed') {
+            sub.status = 'killed';
+            if (at) sub.updatedAt = Math.max(sub.updatedAt ?? 0, at);
+          }
+        }
+      }
+
+      // Subagent replies delivered as [Message] inside SYSTEM_MESSAGE or appended to GENERIC
+      for (const msg of extractAgyMessages(raw)) {
+        const existing = map.get(msg.sender);
+        const ts = msg.at || at || undefined;
+        const snippet = msg.content.replace(/\s+/g, ' ').trim().slice(0, 260);
+        if (existing) {
+          if (existing.status !== 'killed') existing.status = 'done';
+          if (snippet) {
+            existing.lastMessage = snippet;
+            existing.activity = snippet;
+          }
+          if (ts) existing.updatedAt = Math.max(existing.updatedAt ?? 0, ts);
+        } else {
+          map.set(msg.sender, {
+            id: msg.sender,
+            role: `Subagent ${msg.sender.slice(0, 6)}`,
+            type: 'subagent',
+            status: 'done',
+            lastMessage: snippet || undefined,
+            activity: snippet || undefined,
+            updatedAt: ts,
+          });
+        }
+      }
+    }
+  }
+
+  return sortSubagents([...map.values()]);
+}
+
+/** Merge live progress, recent steps, and refined status from a subagent's own transcript tail. */
+export function enrichAgySubagent(sub: AgySubagent, tailText: string, mtimeMs: number, skipFirstLine = false, now = Date.now()): AgySubagent {
+  const lines = tailText.split('\n').slice(skipFirstLine ? 1 : 0);
+  const recent: AgySubagentStep[] = [];
+  let maxStep = 0;
+  let model = sub.model;
+  let lastRecordType = '';
+  let lastRecordStatus = '';
+  let lastHadTools = false;
+  let lastActivity = '';
+  let lastRecordAt = 0;
+
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let o: Record<string, any>;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const stepIdx = Number(o.step_index);
+    if (Number.isFinite(stepIdx) && stepIdx + 1 > maxStep) maxStep = stepIdx + 1;
+    const type = String(o.type || '');
+    const rawAt = o.timestamp ?? o.created_at;
+    const at = typeof rawAt === 'string' ? Date.parse(rawAt) : typeof rawAt === 'number' ? rawAt : 0;
+    if (at > lastRecordAt) lastRecordAt = at;
+
+    if (type === 'PLANNER_RESPONSE') {
+      if (typeof o.model === 'string' && o.model) model = o.model;
+      const calls = Array.isArray(o.tool_calls) ? o.tool_calls.filter((tc: any) => tc && typeof tc === 'object') : [];
+      const text = typeof o.content === 'string' ? o.content.replace(/\s+/g, ' ').trim() : '';
+      lastRecordType = type;
+      lastRecordStatus = String(o.status || '');
+      lastHadTools = calls.length > 0;
+      if (text) {
+        recent.push({ role: 'assistant', text: text.slice(0, 220), ...(at ? { at } : {}) });
+        if (!calls.length) lastActivity = text.slice(0, 160);
+      }
+      for (const tc of calls) {
+        const name = String(tc.name || 'tool');
+        let args: Record<string, unknown> | undefined;
+        if (tc.args && typeof tc.args === 'object') {
+          args = {};
+          for (const [k, v] of Object.entries(tc.args)) args[k] = unquoteAgyArg(v);
+        }
+        const sum = toolSummary(name, args).replace(/\s+/g, ' ').trim();
+        const label = sum ? `${name}: ${sum.slice(0, 140)}` : name;
+        recent.push({ role: 'tool', tool: name, text: sum.slice(0, 200) || name, ...(at ? { at } : {}) });
+        lastActivity = label;
+      }
+    } else if (type === 'ERROR_MESSAGE') {
+      const err = (typeof o.content === 'string' ? o.content : typeof o.error === 'string' ? o.error : '').replace(/\s+/g, ' ').trim();
+      lastRecordType = type;
+      lastRecordStatus = 'ERROR';
+      lastHadTools = false;
+      if (err) {
+        recent.push({ role: 'error', text: err.slice(0, 220), ...(at ? { at } : {}) });
+        lastActivity = err.slice(0, 160);
+      }
+    } else if (type === 'GENERIC') {
+      lastRecordType = type;
+      lastRecordStatus = String(o.status || '');
+      lastHadTools = false;
+      if (typeof o.exit_code === 'number' && o.exit_code !== 0) {
+        const raw = (typeof o.content === 'string' ? o.content : '').replace(/\s+/g, ' ').trim().slice(0, 160);
+        if (raw) recent.push({ role: 'error', tool: 'error', text: raw, ...(at ? { at } : {}) });
+      }
+    } else if (type === 'USER_INPUT') {
+      lastRecordType = type;
+      lastRecordStatus = String(o.status || '');
+      lastHadTools = false;
+      if (!lastActivity) lastActivity = '正在分析任务…';
+    }
+  }
+
+  const latestAt = Math.max(sub.updatedAt ?? 0, lastRecordAt, mtimeMs) || undefined;
+  let status = sub.status;
+  if (status !== 'killed') {
+    if (lastRecordType === 'ERROR_MESSAGE' && (status === 'running' || lastRecordAt >= (sub.updatedAt ?? 0))) {
+      status = 'error';
+    } else if (status === 'running') {
+      if (lastRecordType === 'PLANNER_RESPONSE' && !lastHadTools && lastRecordStatus === 'DONE' && latestAt && now - latestAt > 12_000) {
+        status = 'idle';
+      }
+    } else if (status === 'done' || status === 'idle') {
+      const freshAfterReply = mtimeMs > (sub.updatedAt ?? 0) + 2000 && now - mtimeMs < 120_000;
+      const midTurn = lastRecordType === 'USER_INPUT' || lastRecordType === 'GENERIC' || (lastRecordType === 'PLANNER_RESPONSE' && (lastHadTools || lastRecordStatus === 'RUNNING'));
+      if (freshAfterReply && midTurn) status = 'running';
+    }
+  }
+
+  let activity = sub.activity;
+  if (status === 'running' && lastActivity) {
+    activity = lastRecordType === 'GENERIC' && lastActivity ? `${lastActivity}（继续推理中…）` : lastActivity;
+  } else if (status === 'error' && lastActivity) {
+    activity = lastActivity;
+  } else if (!activity && lastActivity) {
+    activity = lastActivity;
+  }
+
+  return {
+    ...sub,
+    model,
+    status,
+    steps: maxStep || sub.steps,
+    activity,
+    updatedAt: latestAt,
+    recent: recent.slice(-8),
+  };
+}
+
+/** Read AGY subagents for a parent transcript and enrich active/recent ones from their own logs in one round trip. */
+export async function agySubagents(host: Host, parentFile: string): Promise<AgySubagent[]> {
+  const { data, size } = await host.readTail(parentFile, 4 * 1024 * 1024);
+  const parsed = parseAgySubagents(data.toString('utf8'), data.length < size);
+  if (!parsed.length) return [];
+
+  const toInspect = parsed.filter((s) => UUID_RE.test(s.id)).slice(0, 12);
+  if (!toInspect.length) return parsed;
+
+  const out = await host
+    .shText(
+      `for id in "$@"; do ` +
+        `d="$HOME/.gemini/antigravity-cli/brain/$id/.system_generated/logs"; ` +
+        `f=""; ` +
+        `if [ -f "$d/transcript_full.jsonl" ]; then f="$d/transcript_full.jsonl"; ` +
+        `elif [ -f "$d/transcript.jsonl" ]; then f="$d/transcript.jsonl"; fi; ` +
+        `if [ -n "$f" ]; then ` +
+        `m=$(stat -c '%Y %s' "$f" 2>/dev/null || stat -f '%m %z' "$f" 2>/dev/null || echo "0 0"); ` +
+        `printf '\\n@SUB %s %s\\n' "$id" "$m"; ` +
+        `tail -c 32768 "$f" 2>/dev/null; ` +
+        `fi; ` +
+        `done; true`,
+      toInspect.map((s) => s.id),
+    )
+    .catch(() => '');
+
+  const tails = new Map<string, { mtimeMs: number; size: number; text: string }>();
+  if (out) {
+    for (const part of out.split('\n@SUB ')) {
+      const cleaned = part.startsWith('@SUB ') ? part.slice(5) : part;
+      const nl = cleaned.indexOf('\n');
+      if (nl === -1) continue;
+      const head = cleaned.slice(0, nl).trim().split(/\s+/);
+      const id = head[0];
+      if (!id || !UUID_RE.test(id)) continue;
+      const mtimeMs = (Number(head[1]) || 0) * 1000;
+      const fileSize = Number(head[2]) || 0;
+      tails.set(id, { mtimeMs, size: fileSize, text: cleaned.slice(nl + 1) });
+    }
+  }
+
+  const now = Date.now();
+  return sortSubagents(
+    parsed.map((sub) => {
+      const t = tails.get(sub.id);
+      if (!t) return sub;
+      return enrichAgySubagent(sub, t.text, t.mtimeMs, t.size > 32768, now);
+    }),
+  );
 }
 
 // ---------- Codex state (model, permission/sandbox policy, context usage) ----------

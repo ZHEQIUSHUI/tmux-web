@@ -4776,6 +4776,346 @@ button,
   flex: none;
 }
 
+/* ---------- AGY Subagents Status Bar ---------- */
+.cbar-sub {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  margin-right: 8px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--dim);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.cbar-sub:hover,
+.cbar-sub.open {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  color: var(--text);
+}
+.cbar-sub.running {
+  border-color: color-mix(in srgb, var(--busy) 55%, var(--line));
+  background: color-mix(in srgb, var(--busy) 10%, var(--bg));
+  color: var(--text);
+}
+.cbar-sub.err {
+  border-color: color-mix(in srgb, var(--err, #dc2626) 55%, var(--line));
+  color: var(--err, #dc2626);
+}
+.cbar-sub-caret {
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+.sub-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--dim);
+}
+.sub-dot.running {
+  background: var(--busy);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--busy) 55%, transparent);
+  animation: sub-pulse 1.6s ease-out infinite;
+}
+.sub-dot.done,
+.sub-dot.idle {
+  background: var(--idle);
+}
+.sub-dot.error {
+  background: var(--err, #dc2626);
+}
+.sub-dot.killed {
+  background: var(--dim);
+  opacity: 0.55;
+}
+@keyframes sub-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--busy) 55%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.subbar {
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--side) 85%, var(--bg));
+  padding: 6px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.subbar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.subbar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--text);
+}
+.sub-chip {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--dim);
+}
+.sub-chip.running {
+  color: var(--busy);
+  border-color: color-mix(in srgb, var(--busy) 45%, var(--line));
+}
+.sub-chip.done {
+  color: var(--idle);
+  border-color: color-mix(in srgb, var(--idle) 40%, var(--line));
+}
+.sub-chip.error {
+  color: var(--err, #dc2626);
+  border-color: color-mix(in srgb, var(--err, #dc2626) 45%, var(--line));
+}
+.subbar-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.subbar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 230px;
+  overflow-y: auto;
+}
+.sub-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.sub-card.running {
+  border-color: color-mix(in srgb, var(--busy) 45%, var(--line));
+}
+.sub-card.error {
+  border-color: color-mix(in srgb, var(--err, #dc2626) 45%, var(--line));
+}
+.sub-card.killed {
+  opacity: 0.72;
+}
+.sub-card-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.sub-card-head:hover {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.sub-role {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sub-meta-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.sub-tag {
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--dim);
+}
+.sub-state {
+  font-size: 11px;
+  font-weight: 500;
+}
+.sub-state.running {
+  color: var(--busy);
+}
+.sub-state.done,
+.sub-state.idle {
+  color: var(--idle);
+}
+.sub-state.error {
+  color: var(--err, #dc2626);
+}
+.sub-state.killed {
+  color: var(--dim);
+}
+.sub-right {
+  margin-left: auto;
+  flex: none;
+  font-size: 11px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.sub-activity {
+  padding: 0 9px 6px 23px;
+  font-size: 11.5px;
+  font-family: var(--mono);
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sub-detail {
+  border-top: 1px solid var(--line);
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: color-mix(in srgb, var(--bg) 60%, var(--panel));
+  font-size: 12px;
+}
+.sub-sec {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.sub-sec-k {
+  flex: none;
+  width: 52px;
+  font-size: 11px;
+  color: var(--dim);
+}
+.sub-sec-v {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  line-height: 1.45;
+  word-break: break-word;
+}
+.sub-steps {
+  flex: 1;
+  min-width: 0;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.sub-step {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+.sub-step-tag {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--dim);
+}
+.sub-step.error .sub-step-tag {
+  color: var(--err, #dc2626);
+  border-color: color-mix(in srgb, var(--err, #dc2626) 40%, var(--line));
+}
+.sub-step-text {
+  min-width: 0;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sub-id-row {
+  align-items: center;
+}
+.sub-id {
+  font-size: 11px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live.subagents {
+  border-color: color-mix(in srgb, var(--busy) 40%, var(--line));
+}
+.live-sub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px 8px;
+}
+.live-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.live-sub-row:hover {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+}
+.live-sub-role {
+  font-weight: 600;
+  flex: none;
+}
+.live-sub-steps {
+  flex: none;
+  font-size: 11px;
+  color: var(--dim);
+}
+.live-sub-act {
+  min-width: 0;
+  flex: 1;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sub-dot.running {
+    animation: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   button,
   .session-item,

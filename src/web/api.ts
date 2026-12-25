@@ -29,6 +29,29 @@ export interface AutoContinueState extends AutoContinueConfig {
   paused: boolean;
 }
 
+export interface AgySubagentStep {
+  role: 'tool' | 'assistant' | 'error';
+  tool?: string;
+  text: string;
+  at?: number;
+}
+
+export interface AgySubagent {
+  id: string;
+  role: string;
+  type: string;
+  model?: string;
+  workspace?: string;
+  status: 'running' | 'idle' | 'done' | 'error' | 'killed';
+  prompt?: string;
+  activity?: string;
+  steps?: number;
+  lastMessage?: string;
+  startedAt?: number;
+  updatedAt?: number;
+  recent?: AgySubagentStep[];
+}
+
 export interface SessionInfo {
   id: number;
   name: string;

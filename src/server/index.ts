@@ -37,7 +37,7 @@ import {
 } from './sessions.js';
 import { agyUsage } from './agy-usage.js';
 import { claudeUsage } from './claude-usage.js';
-import { agyState, claudeState, codexArgsState, codexState, followLog, readFull, readImage, readPage, searchLog, transcriptLogKey } from './transcript.js';
+import { agyState, agySubagents, claudeState, codexArgsState, codexState, followLog, readFull, readImage, readPage, searchLog, transcriptLogKey } from './transcript.js';
 import { changes, diff, fileSize, imageFile, insideCwd, listDir, readPart, search, streamFile, streamPart } from './files.js';
 import { shrink, thumbWidth } from './thumb.js';
 import { hostStats } from './stats.js';
@@ -612,6 +612,19 @@ route('GET', '/_tw/api/sessions/:id/agy-state', async (req, res, [id]) => {
   if (!file || !live.host) return sendJson(req, res, 200, ids);
   try {
     sendJson(req, res, 200, { ...(await agyState(live.host, file)), ...ids });
+  } catch (e: any) {
+    throw new HttpError(502, e.message);
+  }
+});
+
+/** AGY's subagents and live progress, derived from parent & subagent transcripts. */
+route('GET', '/_tw/api/sessions/:id/subagents', async (req, res, [id]) => {
+  const { row, live } = sessionFor(requireUser(req), id, 'view');
+  if (row.agent !== 'agy' || !live.host) return sendJson(req, res, 200, { subagents: [], at: Date.now() });
+  const file = await live.transcriptPath().catch(() => null);
+  if (!file) return sendJson(req, res, 200, { subagents: [], at: Date.now() });
+  try {
+    sendJson(req, res, 200, { subagents: await agySubagents(live.host, file), at: Date.now() });
   } catch (e: any) {
     throw new HttpError(502, e.message);
   }

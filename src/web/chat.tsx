@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { api, resolveJumpItemId, type AutoContinueConfig, type AutoContinueState, type ChatItem, type JumpTarget, type Page, type SessionInfo, type Status, type WaitingMail } from './api';
+import { api, resolveJumpItemId, type AgySubagent, type AutoContinueConfig, type AutoContinueState, type ChatItem, type JumpTarget, type Page, type SessionInfo, type Status, type WaitingMail } from './api';
 import { downloadUrl, mediaKind, renderMarkdown, shown, splitImages } from './markdown';
 import { markdownForUpload, parseAttachments, withoutLeadingImageBang } from './attachment';
 import { ChatAttachments } from './attachments';
@@ -422,6 +422,9 @@ export function ClaudeBar({
   usage,
   agyUsage,
   autoContinue,
+  subagents,
+  subagentsOpen = false,
+  onToggleSubagents,
   update,
   restart = '',
   onOpen,
@@ -432,6 +435,9 @@ export function ClaudeBar({
   usage?: ClaudeUsage | null;
   agyUsage?: AgyUsage | null;
   autoContinue?: AutoContinueState | AutoContinueConfig | null;
+  subagents?: AgySubagent[];
+  subagentsOpen?: boolean;
+  onToggleSubagents?: () => void;
   update: boolean;
   restart?: Restart;
   onOpen: () => void;
@@ -439,6 +445,9 @@ export function ClaudeBar({
 }) {
   const isAgy = agent === 'agy';
   const isCodex = agent === 'codex';
+  const subTotal = isAgy ? (subagents?.length ?? 0) : 0;
+  const subRunning = isAgy ? (subagents?.filter((s) => s.status === 'running').length ?? 0) : 0;
+  const subErr = isAgy ? (subagents?.filter((s) => s.status === 'error').length ?? 0) : 0;
   const agyGroup = isAgy
     ? (() => {
         const gs = agyUsage?.groups || [];
@@ -542,6 +551,139 @@ export function ClaudeBar({
           <Icon.more />
         </span>
       </button>
+      {subTotal > 0 && onToggleSubagents && (
+        <button
+          type="button"
+          class={`cbar-sub${subRunning > 0 ? ' running' : subErr > 0 ? ' err' : ''}${subagentsOpen ? ' open' : ''}`}
+          onClick={onToggleSubagents}
+          title={subRunning > 0 ? `${subRunning} 个子 Agent 正在运行，点击展开/收起` : `共 ${subTotal} 个子 Agent，点击查看状态`}
+        >
+          <span class={`sub-dot ${subRunning > 0 ? 'running' : subErr > 0 ? 'error' : 'done'}`} />
+          <span>{subRunning > 0 ? `子Agent ${subRunning} 运行中` : `子Agent ${subTotal}`}</span>
+          <span class="cbar-sub-caret">{subagentsOpen ? '▴' : '▾'}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+const SUB_STATUS_LABEL: Record<AgySubagent['status'], string> = {
+  running: '运行中',
+  done: '已回复',
+  idle: '空闲',
+  error: '异常',
+  killed: '已结束',
+};
+
+function subAge(at?: number): string {
+  if (!at) return '';
+  const sec = Math.max(0, Math.round((Date.now() - at) / 1000));
+  if (sec < 5) return '刚刚';
+  if (sec < 60) return `${sec}秒前`;
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min}分钟前`;
+  const hr = Math.round(min / 60);
+  return hr < 48 ? `${hr}小时前` : `${Math.round(hr / 24)}天前`;
+}
+
+function AgySubagentsBar({
+  list,
+  open,
+  expandedId,
+  refreshing,
+  onToggle,
+  onExpand,
+  onRefresh,
+}: {
+  list: AgySubagent[];
+  open: boolean;
+  expandedId: string | null;
+  refreshing: boolean;
+  onToggle: () => void;
+  onExpand: (id: string | null) => void;
+  onRefresh: () => void;
+}) {
+  if (!list.length || !open) return null;
+  const running = list.filter((s) => s.status === 'running').length;
+  const done = list.filter((s) => s.status === 'done' || s.status === 'idle').length;
+  const err = list.filter((s) => s.status === 'error').length;
+  return (
+    <div class="subbar">
+      <div class="subbar-head">
+        <span class="subbar-title">
+          子 Agent
+          {running > 0 && <span class="sub-chip running">{running} 运行中</span>}
+          {done > 0 && <span class="sub-chip done">{done} 已完成</span>}
+          {err > 0 && <span class="sub-chip error">{err} 异常</span>}
+        </span>
+        <span class="subbar-ops">
+          <button type="button" class="link small" onClick={onRefresh} disabled={refreshing} title="刷新子 Agent 状态">
+            {refreshing ? '刷新中…' : '↻ 刷新'}
+          </button>
+          <button type="button" class="link small" onClick={onToggle}>
+            收起 ▴
+          </button>
+        </span>
+      </div>
+      <div class="subbar-list">
+        {list.map((sub) => {
+          const expanded = expandedId === sub.id;
+          const age = subAge(sub.updatedAt ?? sub.startedAt);
+          return (
+            <div key={sub.id} class={`sub-card ${sub.status}${expanded ? ' expanded' : ''}`}>
+              <button type="button" class="sub-card-head" onClick={() => onExpand(expanded ? null : sub.id)}>
+                <span class={`sub-dot ${sub.status}`} />
+                <span class="sub-role">{sub.role}</span>
+                <span class="sub-meta-tags">
+                  {sub.type && sub.type !== 'subagent' && <span class="sub-tag">{sub.type}</span>}
+                  {sub.model && <span class="sub-tag">{modelName(sub.model)}</span>}
+                  <span class={`sub-state ${sub.status}`}>{SUB_STATUS_LABEL[sub.status]}</span>
+                </span>
+                <span class="sub-right">
+                  {sub.steps ? `${sub.steps}步` : ''}
+                  {sub.steps && age ? ' · ' : ''}
+                  {age}
+                </span>
+              </button>
+              {sub.activity && <div class="sub-activity">{sub.activity}</div>}
+              {expanded && (
+                <div class="sub-detail">
+                  {sub.prompt && (
+                    <div class="sub-sec">
+                      <span class="sub-sec-k">任务</span>
+                      <span class="sub-sec-v">{sub.prompt}</span>
+                    </div>
+                  )}
+                  {sub.lastMessage && (
+                    <div class="sub-sec">
+                      <span class="sub-sec-k">回报</span>
+                      <span class="sub-sec-v">{sub.lastMessage}</span>
+                    </div>
+                  )}
+                  {!!sub.recent?.length && (
+                    <div class="sub-sec">
+                      <span class="sub-sec-k">最近步骤</span>
+                      <ul class="sub-steps">
+                        {sub.recent.map((st, idx) => (
+                          <li key={idx} class={`sub-step ${st.role}`}>
+                            <span class="sub-step-tag">{st.tool || (st.role === 'error' ? '错误' : '回复')}</span>
+                            <span class="sub-step-text">{st.text}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  <div class="sub-sec sub-id-row">
+                    <span class="sub-sec-k">ID</span>
+                    <code class="sub-id">{sub.id}</code>
+                    <CopyBtn text={sub.id} title="复制子 Agent 会话 ID" />
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -1440,6 +1582,79 @@ export function ChatView({
     if (hasUsage && document.visibilityState === 'visible') void loadUsage();
   }, [id, idle]);
 
+  // AGY subagents: track live status & progress from parent + subagent transcripts
+  const [subagents, setSubagents] = useState<AgySubagent[]>([]);
+  const [subOpen, setSubOpen] = useState(false);
+  const [subExpanded, setSubExpanded] = useState<string | null>(null);
+  const [subRefreshing, setSubRefreshing] = useState(false);
+  const subUserToggled = useRef(false);
+  const subRunningIds = useRef('');
+  const subInFlight = useRef(false);
+  const loadSubagents = useCallback(
+    (manual = false) => {
+      if (!isAgy) return Promise.resolve();
+      if (subInFlight.current && !manual) return Promise.resolve();
+      subInFlight.current = true;
+      if (manual) setSubRefreshing(true);
+      return api<{ subagents: AgySubagent[] }>('GET', `/_tw/api/sessions/${id}/subagents`)
+        .then((res) => {
+          const list = Array.isArray(res?.subagents) ? res.subagents : [];
+          setSubagents(list);
+          const runKey = list
+            .filter((s) => s.status === 'running')
+            .map((s) => s.id)
+            .sort()
+            .join(',');
+          if (runKey && runKey !== subRunningIds.current) {
+            subUserToggled.current = false;
+            setSubOpen(true);
+          } else if (runKey && !subUserToggled.current) {
+            setSubOpen(true);
+          }
+          subRunningIds.current = runKey;
+        })
+        .catch(() => {})
+        .finally(() => {
+          subInFlight.current = false;
+          if (manual) setSubRefreshing(false);
+        });
+    },
+    [id, isAgy],
+  );
+  useEffect(() => {
+    setSubagents([]);
+    setSubOpen(false);
+    setSubExpanded(null);
+    subUserToggled.current = false;
+    subRunningIds.current = '';
+    if (isAgy) void loadSubagents();
+  }, [id, isAgy, loadSubagents]);
+  useEffect(() => {
+    if (!isAgy) return;
+    const t = setTimeout(() => {
+      if (document.visibilityState === 'visible') void loadSubagents();
+    }, 450);
+    return () => clearTimeout(t);
+  }, [id, isAgy, lastAssistant, state.status, loadSubagents]);
+  const hasRunningSub = isAgy && subagents.some((s) => s.status === 'running');
+  useEffect(() => {
+    if (!isAgy) return;
+    const intervalMs = hasRunningSub ? 2500 : state.status === 'busy' ? 4000 : 0;
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void loadSubagents();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    const t = intervalMs
+      ? setInterval(() => {
+          if (document.visibilityState === 'visible') void loadSubagents();
+        }, intervalMs)
+      : null;
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      if (t) clearInterval(t);
+    };
+  }, [id, isAgy, hasRunningSub, state.status, loadSubagents]);
+
   const [customChoice, setCustomChoice] = useState<{ n: number; text: string } | null>(null);
   useEffect(() => {
     if (state.status !== 'waiting' || !state.choices) setCustomChoice(null);
@@ -1731,6 +1946,7 @@ export function ChatView({
   const messages = useRef<HTMLDivElement>(null);
   useHighlight(messages, search ? query : '', [blocks]);
   const live = state.status === 'busy' || state.status === 'waiting';
+  const runningSubs = useMemo(() => (isAgy ? subagents.filter((s) => s.status === 'running') : []), [isAgy, subagents]);
 
   return (
     <div class="chat">
@@ -1741,10 +1957,34 @@ export function ChatView({
           usage={usage}
           agyUsage={agyUsageData}
           autoContinue={state.autoContinue ?? session.autoContinue}
+          subagents={isAgy ? subagents : undefined}
+          subagentsOpen={subOpen}
+          onToggleSubagents={
+            isAgy
+              ? () => {
+                  subUserToggled.current = true;
+                  setSubOpen((v) => !v);
+                }
+              : undefined
+          }
           update={update}
           restart={restart}
           onOpen={() => setPanel(true)}
           onRestart={session.access === 'control' && !isCodex ? restartClaude : undefined}
+        />
+      )}
+      {isAgy && (
+        <AgySubagentsBar
+          list={subagents}
+          open={subOpen}
+          expandedId={subExpanded}
+          refreshing={subRefreshing}
+          onToggle={() => {
+            subUserToggled.current = true;
+            setSubOpen((v) => !v);
+          }}
+          onExpand={setSubExpanded}
+          onRefresh={() => void loadSubagents(true)}
         />
       )}
       {panel && (
@@ -1929,6 +2169,44 @@ export function ChatView({
                 </pre>
               </div>
             )
+          )}
+          {isAgy && !live && runningSubs.length > 0 && (
+            <div class="live subagents">
+              <div class="live-head">
+                <span class="sub-dot running" />
+                <span>{runningSubs.length} 个子 Agent 正在后台执行…</span>
+                <span class="live-head-actions">
+                  <button
+                    type="button"
+                    class="link live-resume"
+                    onClick={() => {
+                      subUserToggled.current = true;
+                      setSubOpen(true);
+                    }}
+                  >
+                    查看详情
+                  </button>
+                </span>
+              </div>
+              <div class="live-sub-list">
+                {runningSubs.map((sub) => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    class="live-sub-row"
+                    onClick={() => {
+                      subUserToggled.current = true;
+                      setSubOpen(true);
+                      setSubExpanded(sub.id);
+                    }}
+                  >
+                    <span class="live-sub-role">{sub.role}</span>
+                    {sub.steps ? <span class="live-sub-steps">{sub.steps}步</span> : null}
+                    <span class="live-sub-act">{sub.activity || '执行中…'}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
         </div>
         {away && (
