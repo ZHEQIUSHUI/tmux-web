@@ -1588,8 +1588,6 @@ export function ChatView({
   const [subOpen, setSubOpen] = useState(false);
   const [subExpanded, setSubExpanded] = useState<string | null>(null);
   const [subRefreshing, setSubRefreshing] = useState(false);
-  const subUserToggled = useRef(false);
-  const subRunningIds = useRef('');
   const subInFlight = useRef(false);
   const subFull = useRef(''); // the one that is open: only it comes with its long texts
   const loadSubagents = useCallback(
@@ -1601,19 +1599,7 @@ export function ChatView({
       return api<{ subagents: AgySubagent[] }>('GET', `/_tw/api/sessions/${id}/subagents${subFull.current ? `?full=${encodeURIComponent(subFull.current)}` : ''}`)
         .then((res) => {
           const list = Array.isArray(res?.subagents) ? res.subagents : [];
-          setSubagents(list);
-          const runKey = list
-            .filter((s) => s.status === 'running')
-            .map((s) => s.id)
-            .sort()
-            .join(',');
-          if (runKey && runKey !== subRunningIds.current) {
-            subUserToggled.current = false;
-            setSubOpen(true);
-          } else if (runKey && !subUserToggled.current) {
-            setSubOpen(true);
-          }
-          subRunningIds.current = runKey;
+          setSubagents(list); // never opens the panel by itself: it covers the conversation
         })
         .catch(() => {})
         .finally(() => {
@@ -1628,8 +1614,6 @@ export function ChatView({
     setSubOpen(false);
     setSubExpanded(null);
     subFull.current = '';
-    subUserToggled.current = false;
-    subRunningIds.current = '';
     if (hasSubs) void loadSubagents();
   }, [id, hasSubs, loadSubagents]);
   useEffect(() => {
@@ -1965,7 +1949,6 @@ export function ChatView({
           onToggleSubagents={
             hasSubs
               ? () => {
-                  subUserToggled.current = true;
                   setSubOpen((v) => !v);
                 }
               : undefined
@@ -1983,7 +1966,6 @@ export function ChatView({
           expandedId={subExpanded}
           refreshing={subRefreshing}
           onToggle={() => {
-            subUserToggled.current = true;
             setSubOpen((v) => !v);
           }}
           onExpand={(sub) => {
@@ -2187,7 +2169,6 @@ export function ChatView({
                     type="button"
                     class="link live-resume"
                     onClick={() => {
-                      subUserToggled.current = true;
                       setSubOpen(true);
                     }}
                   >
@@ -2202,9 +2183,10 @@ export function ChatView({
                     type="button"
                     class="live-sub-row"
                     onClick={() => {
-                      subUserToggled.current = true;
+                      subFull.current = sub.id;
                       setSubOpen(true);
                       setSubExpanded(sub.id);
+                      void loadSubagents(true);
                     }}
                   >
                     <span class="live-sub-role">{sub.role}</span>
