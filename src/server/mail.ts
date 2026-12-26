@@ -5,7 +5,7 @@ import type { Host } from './host.js';
 import { backend, getLive, hub, mailUnread, type LiveSession } from './sessions.js';
 import { push } from './notify.js';
 import { TW_SCRIPT } from './mail-cli.js';
-import { codexTranscript, readFull, readPage, type ChatItem } from './transcript.js';
+import { codexTranscript, readFull, readPage, searchLog, type ChatItem } from './transcript.js';
 
 /**
  * Messages between agents, whatever their make: one runs `tw send <session> "..."` in its shell, the
@@ -132,6 +132,34 @@ function taken(id: number, uid: string) {
   if (!unread?.delete(uid)) return;
   if (!unread.size) mailUnread.delete(id);
   setImmediate(() => hub.emit('list'));
+}
+
+/** Which of these messages the conversation's own log has as prompts: those the agent has taken in. */
+export async function inLog(agent: SessionRow['agent'], host: Host, file: string, uids: string[]): Promise<string[]> {
+  const seen = await Promise.all(uids.map(async (uid) => (await searchLog(agent, host, file, `[tmux-web 消息 #${uid} `)).some((h) => h.role === 'user')));
+  return uids.filter((_, i) => seen[i]);
+}
+
+const watching = new Map<number, NodeJS.Timeout>();
+/** Look for them there ourselves: no page may be open to see them come by, and with background work a session can stay busy for hours. */
+function watchUnread(id: number, wait = 3000) {
+  clearTimeout(watching.get(id));
+  watching.set(
+    id,
+    setTimeout(async () => {
+      watching.delete(id);
+      const uids = [...(mailUnread.get(id) ?? [])];
+      const live = getLive(id);
+      if (!uids.length || !live) return;
+      try {
+        const file = await live.transcriptPath();
+        if (file && live.host) for (const uid of await inLog(live.row.agent, live.host, file, uids)) taken(id, uid);
+      } catch {
+        /* host away: next time */
+      }
+      if (mailUnread.has(id) && !watching.has(id)) watchUnread(id, Math.min(wait * 1.5, 30_000));
+    }, wait).unref(),
+  );
 }
 
 /** Mark the messages in a conversation that came from an agent, going by our own record of them. */
@@ -630,6 +658,7 @@ async function pumpOnce(id: number) {
       for (const m of batch) q.mailFailed.run(String(e.message).slice(0, 300), m.uid);
       throw e;
     }
+    if (busy) watchUnread(id);
     await live.confirmSubmitted(keys);
     if (now && agent === 'agy') {
       await new Promise((r) => setTimeout(r, 140));

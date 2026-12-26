@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { db, freeName, q, separateNames } from '../src/server/db.js';
-import { awaitAnswer, envelope, findSession, DEFAULT_ROUNDS, holdUp, markMail, nextBatch, send, sessionOfToken, sessionToken } from '../src/server/mail.js';
+import { Host } from '../src/server/host.js';
+import { awaitAnswer, envelope, inLog, findSession, DEFAULT_ROUNDS, holdUp, markMail, nextBatch, send, sessionOfToken, sessionToken } from '../src/server/mail.js';
 import { TW_SCRIPT } from '../src/server/mail-cli.js';
 import { Screen } from '../src/server/screen.js';
 import { contactText } from '../src/web/contact.js';
@@ -222,4 +223,22 @@ test('other devices: addressed by name, a repeated message counts once', () => {
   assert.throws(() => send(from, 'nobody', '好', { uid: 'abcdefgi' }), /没有叫/);
   // no passing on to a third device
   assert.throws(() => send(from, '4090/训练', '好', { uid: 'abcdefgj' }), /没有叫/);
+});
+
+test('taken in: only once the log has it as a prompt, not while it is queued or quoted', async () => {
+  const a = user();
+  const [me, other] = [session(a, 'me'), session(a, 'other')];
+  const m = send({ ownerId: a, row: me, label: 'me' }, 'other', '看看 "这个"\n第二行');
+  const text = `<pasted_content id="1">\n${envelope(q.mailByUid.get(m.uid)!)}\n</pasted_content>`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-mail-'));
+  const file = path.join(dir, 'log.jsonl');
+  const local = new Host({ id: 1, name: 'l', kind: 'local', address: '', port: 22, ssh_user: '' } as any);
+  const put = (o: object) => fs.appendFileSync(file, JSON.stringify(o) + '\n');
+  put({ type: 'queue-operation', operation: 'enqueue', content: text });
+  put({ type: 'last-prompt', lastPrompt: text });
+  put({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `收到 [tmux-web 消息 #${m.uid} 来自…` }] } });
+  assert.deepEqual(await inLog(other.agent, local, file, [m.uid]), []);
+  put({ type: 'attachment', attachment: { type: 'queued_command', prompt: text } });
+  assert.deepEqual(await inLog(other.agent, local, file, [m.uid, 'aaaaaaaa']), [m.uid]);
+  fs.rmSync(dir, { recursive: true });
 });
