@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Host } from '../src/server/host.js';
-import { claudeSubagents, parseClaudeSubagent } from '../src/server/transcript.js';
+import { claudeSubagents, parseClaudeSubagent, trimSubagents } from '../src/server/transcript.js';
 
 const at = (s: number) => new Date(1_800_000_000_000 + s * 1000).toISOString();
 const line = (type: 'user' | 'assistant', s: number, content: unknown, more: Record<string, unknown> = {}, msg: Record<string, unknown> = {}) =>
@@ -21,7 +21,7 @@ const parse = (tail: string[], m: object = meta, started = 1, now = NOW) => pars
 test('claude subagent: what it is doing and how it ended', () => {
   const run = parse([task, bash]);
   assert.equal(run.status, 'running'); // a command may take long
-  assert.deepEqual([run.role, run.type, run.model, run.prompt, run.activity], ['查日志', 'general-purpose', 'claude-haiku-5-5', '看看 "日志" 第二行', 'Bash: npm test']);
+  assert.deepEqual([run.role, run.type, run.model, run.prompt, run.activity], ['查日志', 'general-purpose', 'claude-haiku-5-5', '看看 "日志"\n第二行', 'Bash: npm test']);
   // the Claude process it ran in is gone, or was started again since
   assert.equal(parse([task, bash], meta, 0).status, 'killed');
   assert.equal(parse([task, bash], meta, NOW).status, 'killed');
@@ -68,8 +68,19 @@ test('claude subagents: read from the files next to the conversation', async () 
     fs.writeFileSync(path.join(root, 'sessions', '1.json'), JSON.stringify({ pid: process.pid, sessionId: sid, startedAt: now - 60_000 }));
     const subs = await claudeSubagents(local, parent);
     assert.deepEqual(subs.map((s) => [s.id, s.status, s.steps]).sort(), [['a1', 'running', 1], ['a2', 'done', 2], ['a3', 'running', 1]]);
-    assert.equal(subs.find((s) => s.id === 'a1')?.prompt, '看看 "日志" 第二行');
+    assert.equal(subs.find((s) => s.id === 'a1')?.prompt, '看看 "日志"\n第二行');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('subagents: only the open one comes with its long texts', () => {
+  const long = '第一行\n' + '字'.repeat(3000);
+  const steps = Array.from({ length: 20 }, (_, i) => line('assistant', 10 + i, [{ type: 'text', text: long }], {}, { stop_reason: i < 19 ? 'tool_use' : 'end_turn' }));
+  const sub = parse(steps, { ...meta, finished: true });
+  assert.equal(sub.lastMessage, long);
+  const [open] = trimSubagents([sub], 'a1');
+  assert.deepEqual([open.lastMessage, open.recent!.length], [long, 20]);
+  const [shut] = trimSubagents([sub], '');
+  assert.deepEqual([shut.lastMessage!.length, shut.recent!.length, shut.recent![0].text.length], [600, 8, 220]);
 });

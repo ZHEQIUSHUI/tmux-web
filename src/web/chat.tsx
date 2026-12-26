@@ -625,7 +625,7 @@ function SubagentsBar({
           </button>
         </span>
       </div>
-      <div class="subbar-list">
+      <div class={`subbar-list${list.some((s) => s.id === expandedId) ? ' reading' : ''}`}>
         {list.map((sub) => {
           const expanded = expandedId === sub.id;
           const age = subAge(sub.updatedAt ?? sub.startedAt);
@@ -1591,13 +1591,14 @@ export function ChatView({
   const subUserToggled = useRef(false);
   const subRunningIds = useRef('');
   const subInFlight = useRef(false);
+  const subFull = useRef(''); // the one that is open: only it comes with its long texts
   const loadSubagents = useCallback(
     (manual = false) => {
       if (!hasSubs) return Promise.resolve();
       if (subInFlight.current && !manual) return Promise.resolve();
       subInFlight.current = true;
       if (manual) setSubRefreshing(true);
-      return api<{ subagents: AgySubagent[] }>('GET', `/_tw/api/sessions/${id}/subagents`)
+      return api<{ subagents: AgySubagent[] }>('GET', `/_tw/api/sessions/${id}/subagents${subFull.current ? `?full=${encodeURIComponent(subFull.current)}` : ''}`)
         .then((res) => {
           const list = Array.isArray(res?.subagents) ? res.subagents : [];
           setSubagents(list);
@@ -1626,6 +1627,7 @@ export function ChatView({
     setSubagents([]);
     setSubOpen(false);
     setSubExpanded(null);
+    subFull.current = '';
     subUserToggled.current = false;
     subRunningIds.current = '';
     if (hasSubs) void loadSubagents();
@@ -1984,7 +1986,11 @@ export function ChatView({
             subUserToggled.current = true;
             setSubOpen((v) => !v);
           }}
-          onExpand={setSubExpanded}
+          onExpand={(sub) => {
+            subFull.current = sub ?? '';
+            setSubExpanded(sub);
+            if (sub) void loadSubagents(true);
+          }}
           onRefresh={() => void loadSubagents(true)}
         />
       )}

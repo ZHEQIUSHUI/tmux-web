@@ -708,6 +708,28 @@ export interface AgySubagent {
   recent?: AgySubagentStep[];
 }
 
+const oneLine = (s: string, max: number) => s.replace(/\s+/g, ' ').trim().slice(0, max);
+/** Text to read in full: its lines stay. */
+const fullText = (s: string, max: number) => (s.trim().length > max ? s.trim().slice(0, max) + '…' : s.trim());
+const SUB_TASK = 4000;
+const SUB_REPORT = 12_000;
+const SUB_STEP = 1200;
+const SUB_STEPS = 30;
+
+/** The list is polled every few seconds: only the one that is open (`full`) comes with its long texts. */
+export function trimSubagents(list: AgySubagent[], full: string): AgySubagent[] {
+  return list.map((s) =>
+    s.id === full
+      ? s
+      : {
+          ...s,
+          prompt: s.prompt && oneLine(s.prompt, 260),
+          lastMessage: s.lastMessage && oneLine(s.lastMessage, 600),
+          recent: s.recent?.slice(-8).map((r) => ({ ...r, text: oneLine(r.text, 220) })),
+        },
+  );
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function extractAgyMessages(raw: string): { at: number; sender: string; content: string }[] {
@@ -778,7 +800,7 @@ export function parseAgySubagents(text: string, skipFirstLine = false): AgySubag
             type: typeof args.TypeName === 'string' && args.TypeName.trim() ? args.TypeName.trim() : 'subagent',
             model: typeof args.Model === 'string' && args.Model !== 'inherit' ? args.Model : undefined,
             workspace: typeof args.Workspace === 'string' && args.Workspace !== 'inherit' ? args.Workspace : undefined,
-            prompt: typeof args.Prompt === 'string' ? args.Prompt.replace(/\s+/g, ' ').trim().slice(0, 260) : undefined,
+            prompt: typeof args.Prompt === 'string' ? fullText(args.Prompt, SUB_TASK) : undefined,
             startedAt: at || undefined,
           });
         } else if (name === 'send_message') {
@@ -914,7 +936,7 @@ export function parseAgySubagents(text: string, skipFirstLine = false): AgySubag
         if (existing) {
           if (existing.status !== 'killed') existing.status = 'done';
           if (snippet) {
-            existing.lastMessage = snippet;
+            existing.lastMessage = fullText(msg.content, SUB_REPORT);
             existing.activity = snippet;
           }
           if (ts) existing.updatedAt = Math.max(existing.updatedAt ?? 0, ts);
@@ -924,7 +946,7 @@ export function parseAgySubagents(text: string, skipFirstLine = false): AgySubag
             role: `Subagent ${msg.sender.slice(0, 6)}`,
             type: 'subagent',
             status: 'done',
-            lastMessage: snippet || undefined,
+            lastMessage: fullText(msg.content, SUB_REPORT) || undefined,
             activity: snippet || undefined,
             updatedAt: ts,
           });
@@ -966,13 +988,13 @@ export function enrichAgySubagent(sub: AgySubagent, tailText: string, mtimeMs: n
     if (type === 'PLANNER_RESPONSE') {
       if (typeof o.model === 'string' && o.model) model = o.model;
       const calls = Array.isArray(o.tool_calls) ? o.tool_calls.filter((tc: any) => tc && typeof tc === 'object') : [];
-      const text = typeof o.content === 'string' ? o.content.replace(/\s+/g, ' ').trim() : '';
+      const text = typeof o.content === 'string' ? fullText(o.content, SUB_STEP) : '';
       lastRecordType = type;
       lastRecordStatus = String(o.status || '');
       lastHadTools = calls.length > 0;
       if (text) {
-        recent.push({ role: 'assistant', text: text.slice(0, 220), ...(at ? { at } : {}) });
-        if (!calls.length) lastActivity = text.slice(0, 160);
+        recent.push({ role: 'assistant', text, ...(at ? { at } : {}) });
+        if (!calls.length) lastActivity = oneLine(text, 160);
       }
       for (const tc of calls) {
         const name = String(tc.name || 'tool');
@@ -983,24 +1005,24 @@ export function enrichAgySubagent(sub: AgySubagent, tailText: string, mtimeMs: n
         }
         const sum = toolSummary(name, args).replace(/\s+/g, ' ').trim();
         const label = sum ? `${name}: ${sum.slice(0, 140)}` : name;
-        recent.push({ role: 'tool', tool: name, text: sum.slice(0, 200) || name, ...(at ? { at } : {}) });
+        recent.push({ role: 'tool', tool: name, text: sum.slice(0, SUB_STEP) || name, ...(at ? { at } : {}) });
         lastActivity = label;
       }
     } else if (type === 'ERROR_MESSAGE') {
-      const err = (typeof o.content === 'string' ? o.content : typeof o.error === 'string' ? o.error : '').replace(/\s+/g, ' ').trim();
+      const err = (typeof o.content === 'string' ? o.content : typeof o.error === 'string' ? o.error : '').trim();
       lastRecordType = type;
       lastRecordStatus = 'ERROR';
       lastHadTools = false;
       if (err) {
-        recent.push({ role: 'error', text: err.slice(0, 220), ...(at ? { at } : {}) });
-        lastActivity = err.slice(0, 160);
+        recent.push({ role: 'error', text: fullText(err, SUB_STEP), ...(at ? { at } : {}) });
+        lastActivity = oneLine(err, 160);
       }
     } else if (type === 'GENERIC') {
       lastRecordType = type;
       lastRecordStatus = String(o.status || '');
       lastHadTools = false;
       if (typeof o.exit_code === 'number' && o.exit_code !== 0) {
-        const raw = (typeof o.content === 'string' ? o.content : '').replace(/\s+/g, ' ').trim().slice(0, 160);
+        const raw = typeof o.content === 'string' ? fullText(o.content, SUB_STEP) : '';
         if (raw) recent.push({ role: 'error', tool: 'error', text: raw, ...(at ? { at } : {}) });
       }
     } else if (type === 'USER_INPUT') {
@@ -1043,7 +1065,7 @@ export function enrichAgySubagent(sub: AgySubagent, tailText: string, mtimeMs: n
     steps: maxStep || sub.steps,
     activity,
     updatedAt: latestAt,
-    recent: recent.slice(-8),
+    recent: recent.slice(-SUB_STEPS),
   };
 }
 
@@ -1066,7 +1088,7 @@ export async function agySubagents(host: Host, parentFile: string): Promise<AgyS
         `if [ -n "$f" ]; then ` +
         `m=$(stat -c '%Y %s' "$f" 2>/dev/null || stat -f '%m %z' "$f" 2>/dev/null || echo "0 0"); ` +
         `printf '\\n@SUB %s %s\\n' "$id" "$m"; ` +
-        `tail -c 32768 "$f" 2>/dev/null; ` +
+        `tail -c 131072 "$f" 2>/dev/null; ` +
         `fi; ` +
         `done; true`,
       toInspect.map((s) => s.id),
@@ -1093,14 +1115,12 @@ export async function agySubagents(host: Host, parentFile: string): Promise<AgyS
     parsed.map((sub) => {
       const t = tails.get(sub.id);
       if (!t) return sub;
-      return enrichAgySubagent(sub, t.text, t.mtimeMs, t.size > 32768, now);
+      return enrichAgySubagent(sub, t.text, t.mtimeMs, t.size > 131072, now);
     }),
   );
 }
 
 // ---------- Claude Code subagents ----------
-
-const oneLine = (s: string, max: number) => s.replace(/\s+/g, ' ').trim().slice(0, max);
 
 /**
  * One of Claude Code's subagents, from its own log (`tail`: the end of it, `first`: the start of its first
@@ -1131,7 +1151,7 @@ export function parseClaudeSubagent(id: string, meta: Record<string, any>, first
       last = blocks.some((b) => b?.type === 'text' && /^\[Request interrupted by user/.test(b.text)) ? 'stopped' : 'turn';
       for (const b of blocks)
         if (b?.type === 'tool_result' && b.is_error && last !== 'stopped') {
-          const text = oneLine(blockText(b.content), 220);
+          const text = fullText(blockText(b.content), SUB_STEP);
           if (text) recent.push({ role: 'error', tool: 'error', text, ...when });
         }
       continue;
@@ -1141,15 +1161,14 @@ export function parseClaudeSubagent(id: string, meta: Record<string, any>, first
     last = o.isApiErrorMessage || stop === 'refusal' ? 'error' : stop && stop !== 'tool_use' ? 'end' : 'turn';
     for (const b of blocks) {
       if (b?.type === 'text' && b.text?.trim()) {
-        const text = oneLine(b.text, 600);
-        recent.push({ role: last === 'error' ? 'error' : 'assistant', text: text.slice(0, 220), ...when });
-        activity = text.slice(0, 160);
-        if (last === 'end') report = text;
+        recent.push({ role: last === 'error' ? 'error' : 'assistant', text: fullText(b.text, SUB_STEP), ...when });
+        activity = oneLine(b.text, 160);
+        if (last === 'end') report = fullText(b.text, SUB_REPORT);
       } else if (b?.type === 'tool_use' && b.name === 'SubagentHandback') {
         // how newer versions hand in the result
-        if (typeof b.input?.message === 'string') report = oneLine(b.input.message, 600);
+        if (typeof b.input?.message === 'string') report = fullText(b.input.message, SUB_REPORT);
       } else if (b?.type === 'tool_use') {
-        const sum = oneLine(toolSummary(b.name, b.input), 200);
+        const sum = oneLine(toolSummary(b.name, b.input), SUB_STEP);
         recent.push({ role: 'tool', tool: b.name, text: sum || b.name, ...when });
         activity = sum ? `${b.name}: ${sum.slice(0, 140)}` : b.name;
       }
@@ -1163,7 +1182,7 @@ export function parseClaudeSubagent(id: string, meta: Record<string, any>, first
   const task = /"role":"user","content":"((?:[^"\\]|\\.)*)/.exec(first)?.[1];
   if (task) {
     try {
-      prompt = oneLine(unwrapPasted(JSON.parse(`"${task}"`)), 260);
+      prompt = fullText(unwrapPasted(JSON.parse(`"${task}"`)), SUB_TASK);
     } catch {
       /* cut inside an escape */
     }
@@ -1178,12 +1197,12 @@ export function parseClaudeSubagent(id: string, meta: Record<string, any>, first
     workspace: str(meta.worktreePath) || undefined,
     status,
     prompt: prompt || undefined,
-    activity: (done ? done.slice(0, 160) : activity) || (status === 'running' ? '正在分析任务…' : undefined),
+    activity: (done ? oneLine(done, 160) : activity) || (status === 'running' ? '正在分析任务…' : undefined),
     steps: steps || undefined,
     lastMessage: done || undefined,
     startedAt: Date.parse(/"timestamp":"([^"]+)"/.exec(first)?.[1] ?? '') || undefined,
     updatedAt: at,
-    recent: recent.slice(-8),
+    recent: recent.slice(-SUB_STEPS),
   };
 }
 
@@ -1198,8 +1217,8 @@ export async function claudeSubagents(host: Host, parentFile: string): Promise<A
       `printf '%s %s\\n' "$(date +%s)" "\${started:-0}"; ` +
       `for m in $(ls -t agent-*.jsonl 2>/dev/null | head -n 12); do [ -n "$(find "$m" -mmin -1440)" ] || break; j="\${m%.jsonl}.meta.json"; [ -f "$j" ] || continue; ` +
       `printf '\\n@SUB %s %s %s\\n' "\${m%.jsonl}" "$(stat -c %Y "$m" 2>/dev/null || stat -f %m "$m")" "$(grep -v '^{"type":"api-request' "$m" | grep -c '"type":"tool_use"')"; ` +
-      `tr -d '\\n' < "$j"; echo; head -c 3000 "$m" | head -n 1; echo; ` +
-      `tail -c 300000 "$m" | grep -v '^{"type":"api-request' | awk 'length($0) < 30000 { print; next } /"type":"tool_result"/ { print "{\\"type\\":\\"user\\"}" }' | tail -n 30; done; true`,
+      `tr -d '\\n' < "$j"; echo; head -c 12000 "$m" | head -n 1; echo; ` +
+      `tail -c 300000 "$m" | grep -v '^{"type":"api-request' | awk 'length($0) < 30000 { print; next } /"type":"tool_result"/ { print "{\\"type\\":\\"user\\"}" }' | tail -n 90; done; true`,
     [base, base.slice(base.lastIndexOf('/') + 1)],
   );
   const [head, ...parts] = out.split('\n@SUB ');

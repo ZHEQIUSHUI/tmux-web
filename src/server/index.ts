@@ -37,7 +37,7 @@ import {
 } from './sessions.js';
 import { agyUsage } from './agy-usage.js';
 import { claudeUsage } from './claude-usage.js';
-import { agyState, agySubagents, claudeState, claudeSubagents, codexArgsState, codexState, followLog, readFull, readImage, readPage, searchLog, transcriptLogKey } from './transcript.js';
+import { agyState, agySubagents, claudeState, claudeSubagents, trimSubagents, codexArgsState, codexState, followLog, readFull, readImage, readPage, searchLog, transcriptLogKey } from './transcript.js';
 import { changes, diff, fileSize, imageFile, insideCwd, listDir, readPart, search, streamFile, streamPart } from './files.js';
 import { shrink, thumbWidth } from './thumb.js';
 import { hostStats } from './stats.js';
@@ -624,7 +624,9 @@ route('GET', '/_tw/api/sessions/:id/subagents', async (req, res, [id]) => {
   const file = await live.transcriptPath().catch(() => null);
   if (!file) return sendJson(req, res, 200, { subagents: [], at: Date.now() });
   try {
-    sendJson(req, res, 200, { subagents: await (row.agent === 'agy' ? agySubagents : claudeSubagents)(live.host, file), at: Date.now() });
+    const list = await (row.agent === 'agy' ? agySubagents : claudeSubagents)(live.host, file);
+    const full = new URL(req.url ?? '/', 'http://x').searchParams.get('full') ?? '';
+    sendJson(req, res, 200, { subagents: trimSubagents(list, full), at: Date.now() });
   } catch (e: any) {
     throw new HttpError(502, e.message);
   }

@@ -4909,8 +4909,15 @@ button,
   gap: 5px;
   max-height: 230px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* one is open: room to read it */
+.subbar-list.reading {
+  max-height: min(55vh, 560px);
 }
 .sub-card {
+  /* keeps its height, so that the list scrolls */
+  flex: none;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--panel);
@@ -5020,7 +5027,8 @@ button,
   min-width: 0;
   color: var(--text);
   line-height: 1.45;
-  word-break: break-word;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .sub-steps {
   flex: 1;
@@ -5056,9 +5064,8 @@ button,
 .sub-step-text {
   min-width: 0;
   color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .sub-id-row {
   align-items: center;
