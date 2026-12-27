@@ -12,7 +12,8 @@ export type AgentStatus = 'starting' | 'idle' | 'busy' | 'waiting' | 'offline' |
 const FOOTER_BUSY = /esc to interrupt|esc to cancel|Press up to edit queued messages/i;
 // Active spinner lines right above the input box (narrow window where footer drops "esc to interrupt",
 // Claude's "✻ Working… (12s · ↓ 1.2k tokens)", Codex's "Working (3s • ...)", AGY's "⣷  Generating..." / "⣟  Running command... 3s")
-const SPINNER_BUSY = /^\s*\S?\s*[A-Z][\w-]*…\s*\(\s*\d+[hms]|^\s*\S?\s*Working\s*\(\d+[hms]|^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]\s+\S/im;
+// its word can be anything ("Beboppin'…", "Fixing the tests…"), and the time only shows after a few seconds
+const SPINNER_BUSY = /^\s*\S?\s*[A-Z][\w-]*…\s*\(\s*\d+[hms]|^\s*[·✢✳✶✻✽*]\s+\S[^\n]*…\s*\(\s*\d+[hms]|^[✢✳✶✻✽]\s+[A-Z][^\s…]*…\s*$|^\s*\S?\s*Working\s*\(\d+[hms]|^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]\s+\S/im;
 // Claude's last line once a turn is over ("✻ Cooked for 1m 40s · done 4:53 PM", "✻ Waiting for 1 background agent to finish")
 const TURN_OVER = /^\s*[·✢✳✶✻✽*]\s+(?:\S+ for \d+[hms]\b|Waiting for \d+ background )/;
 // A confirmation without a numbered menu (for example a shell's y/n question, or AGY's "↑/↓ Navigate · ...").

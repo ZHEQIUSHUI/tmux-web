@@ -199,5 +199,5 @@ test('a finished Claude turn is over even while background agents tick below the
   assert.equal(c.talk, a.talk.replace('1 background agent', '9 background agents'));
   // still working, or no closing line: not explicit
   assert.equal((await at('✶ Generating… (17s · ↓ 1.4k tokens · thinking)', '40s')).analyze().status, 'busy');
-  assert.equal((await at('✻ Generating…', '40s')).analyze().explicitIdle, false);
+  for (const l of ["✶ Beboppin'… (1m 0s · ↓ 4.1k tokens)", "· Beboppin'… (45s · ↓ 3.3k tokens)", '✻ Fixing the tests… (12s)', '✻ Generating…']) assert.equal((await at(l, '40s')).analyze().status, 'busy', l);
 });
