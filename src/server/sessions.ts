@@ -94,7 +94,7 @@ async function readyHost(id: number): Promise<Host> {
   return host;
 }
 
-/** How long a busy agent's screen may stay still before a missing busy marker counts as idle. */
+/** How long a busy agent's conversation may stay still before a missing busy marker counts as idle. */
 const STILL_BUSY_MS = 5000;
 
 export interface AutoContinueConfig {
@@ -175,8 +175,9 @@ export class LiveSession extends EventEmitter {
   private stream: PaneStream | null = null;
   private analyzeTimer: NodeJS.Timeout | null = null;
   private recheckTimer: NodeJS.Timeout | null = null;
-  /** when the screen last changed */
-  private outputAt = 0;
+  /** the current turn as drawn above the input box, and when it last changed */
+  private talk = '';
+  private talkAt = 0;
   private retryTimer: NodeJS.Timeout | null = null;
   private retries = 0;
   private starting: Promise<void> | null = null;
@@ -277,7 +278,6 @@ export class LiveSession extends EventEmitter {
     stream.on('data', (buf: Buffer) => {
       if (!seeded) return void early.push(buf);
       screen.write(buf);
-      this.outputAt = Date.now();
       this.emit('data', buf);
       this.scheduleAnalyze();
       // a shell has no log: its screen is the activity (agents: see pollActivity)
@@ -342,7 +342,11 @@ export class LiveSession extends EventEmitter {
       if (!this.screen) return;
       await this.screen.flush();
       if (!this.screen) return;
-      const { status, preview, mode, update, background, choices, suggestion: suggested, explicitIdle, apiError } = this.screen.analyze();
+      const { status, preview, mode, update, background, choices, suggestion: suggested, explicitIdle, apiError, talk } = this.screen.analyze();
+      if (talk !== this.talk) {
+        this.talk = talk;
+        this.talkAt = Date.now();
+      }
       // a turn that is still held busy (holdBusy) has no suggestion yet; explicit idle (e.g. AGY's "? for shortcuts") drops busy right away
       const st = explicitIdle ? 'idle' : this.holdBusy(status);
       const suggestion = st === 'idle' ? suggested : '';
@@ -372,11 +376,12 @@ export class LiveSession extends EventEmitter {
 
   /**
    * A narrow window cuts "esc to interrupt" off Claude Code's footer, and a long reply can push the
-   * spinner off screen: while the screen keeps changing, a turn that was running still is.
+   * spinner off screen: while the conversation keeps changing, a turn that was running still is.
+   * Not the whole screen: the timers of background agents below the input box tick for hours after it.
    */
   private holdBusy(status: AgentStatus): AgentStatus {
     if (status !== 'idle' || this.status !== 'busy') return status;
-    const quiet = Date.now() - this.outputAt;
+    const quiet = Date.now() - this.talkAt;
     if (quiet >= STILL_BUSY_MS) return status;
     if (!this.recheckTimer)
       this.recheckTimer = setTimeout(() => {

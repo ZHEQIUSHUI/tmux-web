@@ -13,6 +13,8 @@ const FOOTER_BUSY = /esc to interrupt|esc to cancel|Press up to edit queued mess
 // Active spinner lines right above the input box (narrow window where footer drops "esc to interrupt",
 // Claude's "✻ Working… (12s · ↓ 1.2k tokens)", Codex's "Working (3s • ...)", AGY's "⣷  Generating..." / "⣟  Running command... 3s")
 const SPINNER_BUSY = /^\s*\S?\s*[A-Z][\w-]*…\s*\(\s*\d+[hms]|^\s*\S?\s*Working\s*\(\d+[hms]|^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]\s+\S/im;
+// Claude's last line once a turn is over ("✻ Cooked for 1m 40s · done 4:53 PM", "✻ Waiting for 1 background agent to finish")
+const TURN_OVER = /^\s*[·✢✳✶✻✽*]\s+(?:\S+ for \d+[hms]\b|Waiting for \d+ background )/;
 // A confirmation without a numbered menu (for example a shell's y/n question, or AGY's "↑/↓ Navigate · ...").
 // Only the very bottom of the screen counts: the conversation above can quote these words without asking us
 // anything, which used to leave Codex sessions stuck on "等待确认".
@@ -445,7 +447,7 @@ export class Screen {
   }
 
   /** Classify the agent's state and pull out the text it is producing right now. */
-  analyze(): { status: AgentStatus; preview: string; mode: string; update: boolean; background: string; choices: Choices | null; suggestion: string; explicitIdle?: boolean; apiError: string } {
+  analyze(): { status: AgentStatus; preview: string; mode: string; update: boolean; background: string; choices: Choices | null; suggestion: string; explicitIdle?: boolean; apiError: string; talk: string } {
     const lines = this.lines().filter((l) => !NOISE.some((re) => re.test(l)));
     while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
     // Claude Code's footer shows the live permission mode ("⏵⏵ auto mode on", "⏸ plan mode on", ...)
@@ -461,7 +463,9 @@ export class Screen {
     let end = lines.length;
     if (!waiting) {
       // drop the input box at the bottom: find the prompt line, then cut at the frame above it
-      for (let i = lines.length - 1; i >= Math.max(0, lines.length - 12); i--) {
+      for (let i = lines.length - 1; i >= Math.max(0, lines.length - 30); i--) {
+        // further up (a long list of background agents below the box) only the framed box itself counts
+        if (i < lines.length - 12 && !SEPARATOR.test(lines[i - 1] ?? '')) continue;
         if (PROMPT_LINE.test(lines[i]) && !OPTION.test(lines[i].replace(/^\s*│\s?/, '').replace(/\s?│\s*$/, ''))) {
           end = i;
           break;
@@ -485,7 +489,8 @@ export class Screen {
     const busy = FOOTER_BUSY.test(footerArea) || SPINNER_BUSY.test(turnTail);
     const status: AgentStatus = waiting ? 'waiting' : busy ? 'busy' : 'idle';
     // AGY's idle footer explicitly displays "? for shortcuts" once the turn finishes: no need to hold busy for 5s.
-    const explicitIdle = status === 'idle' && /\?\s*for shortcuts/i.test(footerArea);
+    // Claude's closing line says the same.
+    const explicitIdle = status === 'idle' && (/\?\s*for shortcuts/i.test(footerArea) || TURN_OVER.test(turnNonEmpty[turnNonEmpty.length - 1] ?? ''));
     const kept: string[] = [];
     // Include recent scrollback above the viewport for the preview only (status/choices still use
     // only the live screen) so long builds/logs stay scrollable instead of cutting off at 20 lines.
@@ -516,7 +521,7 @@ export class Screen {
     // background work Claude Code is keeping alive ("1 shell, 1 monitor"); "← 1 agent" is just a hint
     const background = BACKGROUND.exec(footer)?.[0] ?? '';
     const apiError = status === 'idle' ? detectApiError(turnNonEmpty) : '';
-    return { status, preview: steadyPreview(tail.join('\n')), mode, update, background, choices: waiting ? choices : null, suggestion: status === 'idle' ? this.promptSuggestion() : '', explicitIdle, apiError };
+    return { status, preview: steadyPreview(tail.join('\n')), mode, update, background, choices: waiting ? choices : null, suggestion: status === 'idle' ? this.promptSuggestion() : '', explicitIdle, apiError, talk: turnNonEmpty.join('\n') };
   }
 
   dispose() {

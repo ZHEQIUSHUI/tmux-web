@@ -182,3 +182,22 @@ test('live preview preserves scrollback lines from the current turn up to 150 li
   assert.doesNotMatch(a.preview, /earlier output/);
   s.dispose();
 });
+
+test('a finished Claude turn is over even while background agents tick below the input box', async () => {
+  const at = (end: string, clock: string, more: string[] = []) =>
+    screen(['❯ go', '● All done.', end, SEP, '❯ ', SEP, '  ⏵⏵ bypass permissions on · 8 background tasks ·', '  ● main', `  ◯ general-purpose      6h 26m ${clock} · ↓ 327.1k toke…`, ...more]);
+  const a = (await at('✻ Waiting for 1 background agent to finish', '40s')).analyze();
+  const b = (await at('✻ Waiting for 1 background agent to finish', '41s')).analyze();
+  assert.equal(a.status, 'idle');
+  assert.equal(a.explicitIdle, true);
+  assert.equal(a.talk, b.talk);
+  assert.equal((await at('✻ Sautéed for 1m 40s · done 4:53 PM', '40s')).analyze().explicitIdle, true);
+  // a long list of agents pushes the box further up
+  const rows = Array.from({ length: 10 }, (_, i) => `  ◯ general-purpose      ${i}m 1s`);
+  const c = (await at('✻ Waiting for 9 background agents to finish', '40s', rows)).analyze();
+  assert.equal(c.explicitIdle, true);
+  assert.equal(c.talk, a.talk.replace('1 background agent', '9 background agents'));
+  // still working, or no closing line: not explicit
+  assert.equal((await at('✶ Generating… (17s · ↓ 1.4k tokens · thinking)', '40s')).analyze().status, 'busy');
+  assert.equal((await at('✻ Generating…', '40s')).analyze().explicitIdle, false);
+});
