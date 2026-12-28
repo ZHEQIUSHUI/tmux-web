@@ -468,3 +468,87 @@ test('agy: enrichAgySubagent & agySubagents pull live progress from subagent tra
   );
   assert.equal(staysKilled.status, 'killed');
 });
+
+test('agy: finished subagents delivered via USER_INPUT(SYSTEM) or final PLANNER_RESPONSE do not stay running', () => {
+  const subA = '55555555-5555-4555-8555-555555555555';
+  const subB = '66666666-6666-4666-8666-666666666666';
+  const parentLines = [
+    JSON.stringify({
+      type: 'PLANNER_RESPONSE',
+      created_at: '2026-12-28T12:00:00Z',
+      tool_calls: [
+        { name: 'invoke_subagent', args: { TypeName: '"research"', Role: '"Idle Wakeup Sub"', Prompt: '"Scan repo"' } },
+        { name: 'invoke_subagent', args: { TypeName: '"self"', Role: '"Stop On Restart Sub"', Prompt: '"Build"' } },
+      ],
+    }),
+    JSON.stringify({ type: 'GENERIC', created_at: '2026-12-28T12:00:01Z', content: `Created the following subagent:\n{"conversationId":"${subA}"}` }),
+    JSON.stringify({ type: 'GENERIC', created_at: '2026-12-28T12:00:02Z', content: `Created the following subagent:\n{"conversationId":"${subB}"}` }),
+    // Reactive wakeup when parent was idle: arrives as USER_INPUT with source=SYSTEM (array content blocks, without priority=)
+    JSON.stringify({
+      type: 'USER_INPUT',
+      source: 'SYSTEM',
+      created_at: '2026-12-28T12:01:00Z',
+      content: [{ type: 'text', text: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-28T12:01:00Z sender=${subA} content=Scan complete: 0 issues\n</SYSTEM_MESSAGE>` }],
+    }),
+  ];
+
+  const parsed = parseAgySubagents(parentLines.join('\n'));
+  const a = parsed.find((s) => s.id === subA)!;
+  const b = parsed.find((s) => s.id === subB)!;
+  assert.equal(a.status, 'done');
+  assert.equal(a.lastMessage, 'Scan complete: 0 issues');
+  assert.equal(b.status, 'running');
+
+  // Timeline parseLine also shows reactive USER_INPUT(SYSTEM) subagent reply
+  const metaItems = parseLine('agy', parentLines[3], 900);
+  assert.deepEqual(metaItems.map((x) => [x.role, x.text]), [['meta', '子 Agent 回复：Scan complete: 0 issues']]);
+
+  // Done subagent with trailing GENERIC / newer mtime must NOT flip back to running
+  const replyTs = Date.parse('2026-12-28T12:01:00Z');
+  const staysDone = enrichAgySubagent(
+    a,
+    [
+      JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-28T12:00:59Z', tool_calls: [{ name: 'send_message', args: {} }] }),
+      JSON.stringify({ step_index: 2, type: 'GENERIC', status: 'DONE', created_at: '2026-12-28T12:01:01Z', content: 'Message sent' }),
+    ].join('\n'),
+    replyTs + 4000,
+    false,
+    replyTs + 10_000,
+  );
+  assert.equal(staysDone.status, 'done');
+
+  // Running subagent whose own transcript ends with a final DONE PLANNER_RESPONSE (no tool_calls) flips to done immediately
+  const finishedInOwnLog = enrichAgySubagent(
+    b,
+    JSON.stringify({ step_index: 3, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-28T12:02:00Z', content: 'Build succeeded.' }),
+    Date.parse('2026-12-28T12:02:00Z'),
+    false,
+    Date.parse('2026-12-28T12:02:01Z'),
+  );
+  assert.equal(finishedInOwnLog.status, 'done');
+  assert.equal(finishedInOwnLog.lastMessage, 'Build succeeded.');
+
+  // Running subagent whose own transcript ends with send_message + GENERIC(>5s old) also flips to done
+  const finishedSendMsg = enrichAgySubagent(
+    b,
+    [
+      JSON.stringify({ step_index: 3, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-28T12:02:00Z', tool_calls: [{ name: 'send_message', args: { Message: '"Done"' } }] }),
+      JSON.stringify({ step_index: 4, type: 'GENERIC', status: 'DONE', created_at: '2026-12-28T12:02:01Z', content: 'Sent' }),
+    ].join('\n'),
+    Date.parse('2026-12-28T12:02:01Z'),
+    false,
+    Date.parse('2026-12-28T12:02:08Z'),
+  );
+  assert.equal(finishedSendMsg.status, 'done');
+
+  // Stop notice delivered in USER_INPUT(SYSTEM) kills remaining running subagents
+  parentLines.push(
+    JSON.stringify({
+      type: 'USER_INPUT',
+      source: 'SYSTEM',
+      created_at: '2026-12-28T12:05:00Z',
+      content: 'All your subagents and background tasks have been stopped due to server restart.',
+    }),
+  );
+  assert.equal(parseAgySubagents(parentLines.join('\n')).find((s) => s.id === subB)?.status, 'killed');
+});

@@ -559,7 +559,7 @@ export function ClaudeBar({
           title={subRunning > 0 ? `${subRunning} 个子 Agent 正在运行，点击展开/收起` : `共 ${subTotal} 个子 Agent，点击查看状态`}
         >
           <span class={`sub-dot ${subRunning > 0 ? 'running' : subErr > 0 ? 'error' : 'done'}`} />
-          <span>{subRunning > 0 ? `子Agent ${subRunning} 运行中` : `子Agent ${subTotal}`}</span>
+          <span>{subRunning > 0 ? `子Agent ${subRunning} 运行中` : subErr > 0 ? `子Agent ${subErr} 异常` : `子Agent ${subTotal} 已完成`}</span>
           <span class="cbar-sub-caret">{subagentsOpen ? '▴' : '▾'}</span>
         </button>
       )}

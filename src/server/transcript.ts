@@ -283,8 +283,20 @@ function parseAgy(o: Record<string, any>): Omit<ChatItem, 'id'>[] {
   const type = String(o.type || '');
   const source = String(o.source || '');
   if (type === 'USER_INPUT') {
-    if (source === 'SYSTEM') return [];
     const raw = typeof o.content === 'string' ? o.content : blockText(o.content);
+    if (source === 'SYSTEM') {
+      if (!raw || /All your subagents and background tasks have been stopped/i.test(raw)) return [];
+      const taskDone = /Task id "[^"]+" finished with result:[\s\S]*?(Command exited with code \d+|Duration:[^\n]+)/.exec(raw);
+      if (taskDone) return [{ role: 'meta', text: `后台任务完成：${taskDone[1].trim()}` }];
+      const subMsgs = extractAgyMessages(raw);
+      if (subMsgs.length) {
+        return subMsgs.map((m) => {
+          const snippet = m.content.replace(/\s+/g, ' ').trim().slice(0, 160);
+          return { role: 'meta', text: `子 Agent 回复${snippet ? `：${snippet}` : ''}` };
+        });
+      }
+      return [];
+    }
     const text = agyUserText(raw);
     return text ? [{ role: 'user', text }] : [];
   }
@@ -735,12 +747,14 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 function extractAgyMessages(raw: string): { at: number; sender: string; content: string }[] {
   if (!raw || !raw.includes('[Message]')) return [];
   const out: { at: number; sender: string; content: string }[] = [];
-  const re = /\[Message\]\s+timestamp=([^\s]+)\s+sender=([^\s]+)\s+priority=[^\s]+\s+content=([\s\S]*?)(?=\r?\n\[Message\]|\r?\n?<\/SYSTEM_MESSAGE>|$)/g;
-  for (let m = re.exec(raw); m; m = re.exec(raw)) {
-    const sender = m[2].trim();
+  const blockRe = /\[Message\]\s+([\s\S]*?)(?=\r?\n\[Message\]|\r?\n?<\/SYSTEM_MESSAGE>|$)/g;
+  for (let m = blockRe.exec(raw); m; m = blockRe.exec(raw)) {
+    const body = m[1];
+    const sender = /(?:^|\s)sender=([^\s]+)/.exec(body)?.[1]?.trim() ?? '';
     if (!UUID_RE.test(sender)) continue;
-    const at = Date.parse(m[1]) || 0;
-    out.push({ at, sender, content: m[3].trim() });
+    const ts = /(?:^|\s)timestamp=([^\s]+)/.exec(body)?.[1] ?? '';
+    const content = /(?:^|\s)content=([\s\S]*)$/.exec(body)?.[1]?.trim() ?? '';
+    out.push({ at: Date.parse(ts) || 0, sender, content });
   }
   return out;
 }
@@ -771,6 +785,7 @@ export function parseAgySubagents(text: string, skipFirstLine = false): AgySubag
       !line.includes('subagent') &&
       !line.includes('send_message') &&
       !line.includes('[Message]') &&
+      !line.includes('SYSTEM_MESSAGE') &&
       !line.includes('conversationId') &&
       !line.includes('Killed roles')
     ) {
@@ -783,6 +798,7 @@ export function parseAgySubagents(text: string, skipFirstLine = false): AgySubag
       continue;
     }
     const type = String(o.type || '');
+    const source = String(o.source || '');
     const rawAt = o.timestamp ?? o.created_at;
     const at = typeof rawAt === 'string' ? Date.parse(rawAt) : typeof rawAt === 'number' ? rawAt : 0;
 
@@ -838,10 +854,15 @@ export function parseAgySubagents(text: string, skipFirstLine = false): AgySubag
       continue;
     }
 
-    const raw = typeof o.content === 'string' ? o.content : '';
+    const raw = typeof o.content === 'string' ? o.content : blockText(o.content);
     if (!raw) continue;
 
-    if (type === 'GENERIC' || type === 'SYSTEM_MESSAGE') {
+    // Reactive subagent wakeups when parent is idle arrive as USER_INPUT (source: SYSTEM) with <SYSTEM_MESSAGE>.
+    const isSystemLike =
+      type === 'GENERIC' ||
+      type === 'SYSTEM_MESSAGE' ||
+      (type === 'USER_INPUT' && (source === 'SYSTEM' || raw.includes('<SYSTEM_MESSAGE>') || raw.includes('[Message]')));
+    if (isSystemLike) {
       if (/All your subagents and background tasks have been stopped/i.test(raw)) {
         for (const sub of map.values()) {
           if (sub.status !== 'killed') {
@@ -967,6 +988,8 @@ export function enrichAgySubagent(sub: AgySubagent, tailText: string, mtimeMs: n
   let lastRecordType = '';
   let lastRecordStatus = '';
   let lastHadTools = false;
+  let lastTool = '';
+  let lastFinalText = '';
   let lastActivity = '';
   let lastRecordAt = 0;
 
@@ -981,6 +1004,7 @@ export function enrichAgySubagent(sub: AgySubagent, tailText: string, mtimeMs: n
     const stepIdx = Number(o.step_index);
     if (Number.isFinite(stepIdx) && stepIdx + 1 > maxStep) maxStep = stepIdx + 1;
     const type = String(o.type || '');
+    const source = String(o.source || '');
     const rawAt = o.timestamp ?? o.created_at;
     const at = typeof rawAt === 'string' ? Date.parse(rawAt) : typeof rawAt === 'number' ? rawAt : 0;
     if (at > lastRecordAt) lastRecordAt = at;
@@ -994,10 +1018,14 @@ export function enrichAgySubagent(sub: AgySubagent, tailText: string, mtimeMs: n
       lastHadTools = calls.length > 0;
       if (text) {
         recent.push({ role: 'assistant', text, ...(at ? { at } : {}) });
-        if (!calls.length) lastActivity = oneLine(text, 160);
+        if (!calls.length) {
+          lastActivity = oneLine(text, 160);
+          lastFinalText = fullText(o.content, SUB_REPORT);
+        }
       }
       for (const tc of calls) {
         const name = String(tc.name || 'tool');
+        lastTool = name;
         let args: Record<string, unknown> | undefined;
         if (tc.args && typeof tc.args === 'object') {
           args = {};
@@ -1026,6 +1054,8 @@ export function enrichAgySubagent(sub: AgySubagent, tailText: string, mtimeMs: n
         if (raw) recent.push({ role: 'error', tool: 'error', text: raw, ...(at ? { at } : {}) });
       }
     } else if (type === 'USER_INPUT') {
+      const raw = typeof o.content === 'string' ? o.content : blockText(o.content);
+      if (source === 'SYSTEM' && !raw.includes('[Message]')) continue;
       lastRecordType = type;
       lastRecordStatus = String(o.status || '');
       lastHadTools = false;
@@ -1035,17 +1065,25 @@ export function enrichAgySubagent(sub: AgySubagent, tailText: string, mtimeMs: n
 
   const latestAt = Math.max(sub.updatedAt ?? 0, lastRecordAt, mtimeMs) || undefined;
   let status = sub.status;
+  let lastMessage = sub.lastMessage;
   if (status !== 'killed') {
     if (lastRecordType === 'ERROR_MESSAGE' && (status === 'running' || lastRecordAt >= (sub.updatedAt ?? 0))) {
       status = 'error';
     } else if (status === 'running') {
-      if (lastRecordType === 'PLANNER_RESPONSE' && !lastHadTools && lastRecordStatus === 'DONE' && latestAt && now - latestAt > 12_000) {
-        status = 'idle';
+      const finishedFinalTurn =
+        lastRecordType === 'PLANNER_RESPONSE' && !lastHadTools && lastRecordStatus !== 'RUNNING' && (lastRecordStatus === 'DONE' || (!!latestAt && now - latestAt > 5_000));
+      const finishedSendMsg = lastRecordType === 'GENERIC' && lastTool === 'send_message' && lastRecordStatus !== 'RUNNING' && !!latestAt && now - latestAt > 5_000;
+      if (finishedFinalTurn || finishedSendMsg) {
+        status = 'done';
+        if (!lastMessage && lastFinalText) lastMessage = lastFinalText;
       }
     } else if (status === 'done' || status === 'idle') {
-      const freshAfterReply = mtimeMs > (sub.updatedAt ?? 0) + 2000 && now - mtimeMs < 120_000;
-      const midTurn = lastRecordType === 'USER_INPUT' || lastRecordType === 'GENERIC' || (lastRecordType === 'PLANNER_RESPONSE' && (lastHadTools || lastRecordStatus === 'RUNNING'));
-      if (freshAfterReply && midTurn) status = 'running';
+      // Only re-promote on a genuinely newer step timestamp (not trailing file mtime or send_message GENERIC)
+      const freshAfterReply = lastRecordAt > (sub.updatedAt ?? 0) + 3000 && now - lastRecordAt < 90_000;
+      const activeNewTurn =
+        lastRecordType === 'USER_INPUT' ||
+        (lastRecordType === 'PLANNER_RESPONSE' && (lastRecordStatus === 'RUNNING' || (lastHadTools && lastTool !== 'send_message')));
+      if (freshAfterReply && activeNewTurn) status = 'running';
     }
   }
 
@@ -1054,6 +1092,8 @@ export function enrichAgySubagent(sub: AgySubagent, tailText: string, mtimeMs: n
     activity = lastRecordType === 'GENERIC' && lastActivity ? `${lastActivity}（继续推理中…）` : lastActivity;
   } else if (status === 'error' && lastActivity) {
     activity = lastActivity;
+  } else if (status === 'done' && lastMessage && (!activity || activity === '已启动，执行中…')) {
+    activity = oneLine(lastMessage, 160);
   } else if (!activity && lastActivity) {
     activity = lastActivity;
   }
@@ -1062,6 +1102,7 @@ export function enrichAgySubagent(sub: AgySubagent, tailText: string, mtimeMs: n
     ...sub,
     model,
     status,
+    lastMessage,
     steps: maxStep || sub.steps,
     activity,
     updatedAt: latestAt,
