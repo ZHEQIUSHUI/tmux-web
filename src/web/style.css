@@ -509,6 +509,7 @@ label select {
 .scroller {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
 }
 /* search in this conversation: a bar over the messages, results drop down below it */

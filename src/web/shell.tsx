@@ -819,10 +819,10 @@ function QuickSwitch({ sessions, current, onPick, onClose }: { sessions: Session
   );
 }
 
-/** Something under the finger that scrolls sideways itself (wide table, long code line). */
-function scrollsSideways(el: Element | null, stop: Element): boolean {
+/** Something under the finger that can still scroll left when the user swipes right. */
+function scrollsSidewaysRight(el: Element | null, stop: Element): boolean {
   for (; el && el !== stop; el = el.parentElement) {
-    if (el.scrollWidth > el.clientWidth + 2 && /(auto|scroll)/.test(getComputedStyle(el).overflowX)) return true;
+    if (el.scrollLeft > 1 && el.scrollWidth > el.clientWidth + 2 && /(auto|scroll)/.test(getComputedStyle(el).overflowX)) return true;
   }
   return false;
 }
@@ -890,6 +890,8 @@ function prevIsThisPage(): boolean {
 
 function SwipeBack({ onBack, children }: { onBack: () => void; children: any }) {
   const el = useRef<HTMLDivElement>(null);
+  const onBackRef = useRef(onBack);
+  onBackRef.current = onBack;
   useEffect(() => {
     const node = el.current!;
     let start: { x: number; y: number; t: number } | null = null;
@@ -906,7 +908,9 @@ function SwipeBack({ onBack, children }: { onBack: () => void; children: any }) 
       const target = e.target as Element;
       const inTerminal = !!target.closest?.('.term-wrap');
       if (inTerminal && t.clientX > EDGE) return (start = null);
-      if (!inTerminal && scrollsSideways(target, node)) return (start = null);
+      // Only defer to inner horizontal scrollers when they actually have scrollLeft > 0 to scroll back,
+      // and always allow swipe-back starting from the left edge.
+      if (!inTerminal && t.clientX > EDGE && scrollsSidewaysRight(target, node)) return (start = null);
       // inputs keep their own gestures (moving the caret, selecting)
       if (target.closest?.('textarea, input, .acc-bar, .keys, .slash-list')) return (start = null);
       start = { x: t.clientX, y: t.clientY, t: Date.now() };
@@ -924,7 +928,7 @@ function SwipeBack({ onBack, children }: { onBack: () => void; children: any }) 
         if (mx > 0 && mx > Math.abs(my) * 1.5) dragging = true;
         else return (start = null);
       }
-      e.preventDefault();
+      if (e.cancelable) e.preventDefault();
       dx = Math.max(0, mx);
       set(dx, false);
     };
@@ -935,7 +939,7 @@ function SwipeBack({ onBack, children }: { onBack: () => void; children: any }) 
       dragging = false;
       if (dx > node.clientWidth * 0.3 || (speed > 0.5 && dx > 40)) {
         set(node.clientWidth, true);
-        setTimeout(onBack, 180);
+        setTimeout(() => onBackRef.current(), 180);
       } else set(0, true);
     };
     node.addEventListener('touchstart', onStart, { passive: true });
@@ -948,7 +952,7 @@ function SwipeBack({ onBack, children }: { onBack: () => void; children: any }) 
       node.removeEventListener('touchend', onEnd);
       node.removeEventListener('touchcancel', onEnd);
     };
-  }, [onBack]);
+  }, []);
   return (
     <div class="m-push" ref={el}>
       {children}
