@@ -875,7 +875,7 @@ test('a team of one lead: it takes on whom it needs, as asked or on its own, no 
     await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [d.members[0].id] });
     assert.match(told(lead.id), /发布由你负责/);
     const rel = await hire({ role: '发布', agent: 'codex' });
-    assert.deepEqual([rel.roleKeys, rel.roleTitle, rel.worktreeBranch], [['release'], '发布', '']);
+    assert.deepEqual([rel.roleKeys, rel.roleTitle, rel.worktreeBranch, rel.subagents], [['release'], '发布', '', false]);
     assert.match(told(rel.sessionId), /发布由你负责/);
     await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [d.members[0].id] });
     assert.match(told(lead.id), /发布由「发布」负责/);

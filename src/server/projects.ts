@@ -492,7 +492,7 @@ const devLimitOf = (proj: ProjectRow) => proj.dev_limit || 5;
 const minutes = (v: unknown, was: number) => (v !== undefined && Number.isFinite(Number(v)) ? Math.min(1440, Math.max(0, Math.round(Number(v)))) : was);
 
 /** These coordinate and keep records rather than build: no subagents unless the person allows it. */
-const COORDINATORS = new Set<ProjectRoleKey>(['pm', 'info']);
+const COORDINATORS = new Set<ProjectRoleKey>(['pm', 'info', 'release']);
 
 function maySpawn(m: ProjectMemberRow, sess: SessionRow | undefined): boolean {
   const flag = NO_SUBAGENTS[m.agent];
