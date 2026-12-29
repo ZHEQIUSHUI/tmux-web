@@ -105,6 +105,11 @@ export interface ProjectTask {
   createdBy: string;
   createdAt: number;
   updatedAt: number;
+  /** the plan, as YYYY-MM-DD ('' = none) */
+  startOn: string;
+  dueOn: string;
+  /** 0: not done */
+  doneAt: number;
 }
 
 export interface ProjectEvent {
@@ -165,10 +170,13 @@ export interface ProjectSummary {
   waitingCount: number;
   openTasks: number;
   doneTasks: number;
-  members: { id: number; sessionId: number | null; roleKey: ProjectRoleKey; roleTitle: string; lead: boolean; status: AgentStatus }[];
+  taskCounts: Record<ProjectTaskStatus, number>;
+  /** where it stands, in the lead's words */
+  stage: string;
+  members: { id: number; sessionId: number | null; roleKey: ProjectRoleKey; roleTitle: string; lead: boolean; status: AgentStatus; agent: ProjectMemberRow['agent']; task: string }[];
 }
 
-export interface ProjectDetail extends ProjectSummary {
+export interface ProjectDetail extends Omit<ProjectSummary, 'members'> {
   members: ProjectMemberInfo[];
   tasks: ProjectTask[];
   kv: ProjectKvEntry[];
@@ -180,22 +188,33 @@ export interface ProjectDetail extends ProjectSummary {
 }
 
 export interface ProjectBoard {
+  /** where the whole thing is heading, in a sentence */
+  aim: string;
   stage: string;
   now: string;
   next: string;
   risk: string;
+  /** what the board is made of, in order: BOARD_PARTS and names of blocks; the lead picks what suits the project */
+  show: string[];
+  /** the lead's own: figures, tables, lists, in Markdown */
+  blocks: { name: string; text: string }[];
   by: string;
   at: number;
 }
-const BOARD_ZH = { stage: '当前阶段', now: '进展', next: '下一步', risk: '风险与阻塞' } as const;
+/** the parts that draw themselves */
+const BOARD_PARTS = ['概况', '任务', '甘特图'];
+const BOARD_ZH = { aim: '总体方向', stage: '当前阶段', now: '进展', next: '下一步', risk: '风险与阻塞' } as const;
 function boardOf(proj: ProjectRow): ProjectBoard | null {
   try {
-    return proj.board ? (JSON.parse(proj.board) as ProjectBoard) : null;
+    return proj.board ? { aim: '', show: ['概况', '任务'], blocks: [], ...(JSON.parse(proj.board) as Partial<ProjectBoard>) } as ProjectBoard : null;
   } catch {
     return null;
   }
 }
-const boardLines = (b: ProjectBoard) => (Object.keys(BOARD_ZH) as (keyof typeof BOARD_ZH)[]).filter((k) => b[k]).map((k) => `${BOARD_ZH[k]}：${b[k]}`);
+const boardLines = (b: ProjectBoard) => [
+  ...(Object.keys(BOARD_ZH) as (keyof typeof BOARD_ZH)[]).filter((k) => b[k]).map((k) => `${BOARD_ZH[k]}：${b[k]}`),
+  ...b.blocks.map((x) => `${x.name}：\n${x.text}`),
+];
 
 // ---------- presets & templates ----------
 
@@ -598,6 +617,9 @@ function formatTask(t: ProjectTaskRow, memberTitles: Map<number, string>): Proje
     createdBy: t.created_by,
     createdAt: t.created_at,
     updatedAt: t.updated_at,
+    startOn: t.start_on,
+    dueOn: t.due_on,
+    doneAt: t.done_at,
   };
 }
 
@@ -736,14 +758,12 @@ function buildSummary(proj: ProjectRow, hostNames: Map<number, string>): Project
       roleTitle: m.role_title,
       lead: !!m.is_lead,
       status,
+      agent: m.agent,
+      task: tasks.find((t) => t.assignee_member_id === m.id && t.status === 'doing')?.title ?? '',
     };
   });
-  let openTasks = 0;
-  let doneTasks = 0;
-  for (const t of tasks) {
-    if (t.status === 'done') doneTasks++;
-    else openTasks++;
-  }
+  const taskCounts: Record<ProjectTaskStatus, number> = { todo: 0, doing: 0, review: 0, blocked: 0, done: 0 };
+  for (const t of tasks) taskCounts[t.status] = (taskCounts[t.status] ?? 0) + 1;
   return {
     id: proj.id,
     name: proj.name,
@@ -761,8 +781,10 @@ function buildSummary(proj: ProjectRow, hostNames: Map<number, string>): Project
     memberCount: members.length,
     busyCount,
     waitingCount,
-    openTasks,
-    doneTasks,
+    openTasks: tasks.length - taskCounts.done,
+    doneTasks: taskCounts.done,
+    taskCounts,
+    stage: boardOf(proj)?.stage ?? '',
     members: miniMembers,
   };
 }
@@ -899,7 +921,7 @@ export function renderProjectMd(proj: ProjectRow, members: (ProjectMemberRow & {
     '- `tw team` — 查看团队成员、在线状态与待办数',
     '- `tw send <成员名> "内容"` — 给指定队友发消息',
     '- `tw ask <成员名> "问题"` — 提问并等待回复',
-    '- `tw board` — 看项目概况、成员在做什么和任务数；由主联系人用 `tw board set` 维护',
+    '- `tw board` — 看项目方向、概况、成员在做什么和任务数；由主联系人用 `tw board set` 维护',
     '- `tw task list | add | update | done` — 读写项目任务看板（自动同步 `.tw-project/BOARD.md`）',
     '- `tw info list | get <key> | set <key> <val> | del <key>` — 读写项目持久信息库（自动同步 `.tw-project/VAULT.md`）',
     '- `tw broadcast "内容"` — 全员广播（要有这项权限）',
@@ -933,9 +955,10 @@ export function renderBoardMd(proj: ProjectRow, members: ProjectMemberRow[], tas
     }
     for (const t of group) {
       const who = t.assignee_member_id ? titles.get(t.assignee_member_id) || `#${t.assignee_member_id}` : '未指派';
+      const when = t.start_on || t.due_on ? ` · ${t.start_on || '?'} 至 ${t.due_on || '?'}` : '';
       const br = t.branch ? ` · 分支 \`${t.branch}\`` : '';
       const prio = TASK_PRIORITY_ZH[t.priority] ?? t.priority;
-      lines.push(`- **#${t.id}** [${prio}] ${t.title} — 执行人：${who}${br}`);
+      lines.push(`- **#${t.id}** [${prio}] ${t.title} — 执行人：${who}${when}${br}`);
       if (t.description) lines.push(`  - ${t.description.replace(/\r?\n/g, '\n    ')}`);
     }
     lines.push('');
@@ -1068,7 +1091,11 @@ function permsText(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMember
     lead && lead.id !== m.id
       ? `- 主联系人（PM）是「${lead.role_title}」：进展和问题告诉它，由它统一向用户汇报`
       : '- 你是主联系人（PM）：用户的消息默认发给你，日常进展由你汇总后用 tw report 向用户汇报',
-    ...(!lead || lead.id === m.id ? [`- 看板由你维护，用户随时会看：任务用 tw task 建好并指派给具体的人，开始、受阻、完成时及时改状态；阶段有变化时更新概况：\`~/.local/bin/tw board set --stage "当前阶段" --now "进展" --next "下一步" --risk "风险，没有就写无"\`，只写要改的几项，每项一两句话。一两步就能做完的小事不用建任务`] : []),
+    ...(!lead || lead.id === m.id ?[
+          '- 用户没有找你说话时，你的本职是把住项目的总体方向，并让项目看板始终和实际一致。队友来消息、任务有变化时，先看看板要不要改，再安排下一步；发现大家做的事偏离目标，及时拉回来，要改方向先问用户',
+          `- 看板由你维护，用户随时会看：任务用 tw task 建好并指派给具体的人，开始、受阻、完成时及时改状态；概况有变化就更新：\`~/.local/bin/tw board set --aim "总体方向" --stage "当前阶段" --now "进展" --next "下一步" --risk "风险，没有就写无"\`，只写要改的几项，每项一句话，30 字以内，写给用户看，不要堆技术细节。一两步就能做完的小事不用建任务`,
+          `- 看板放哪些内容由你按项目决定，挑用户最该看到的，不要什么都放：\`~/.local/bin/tw board set --show "概况,任务"\` 选择显示哪几块和先后，自带的有概况、任务、甘特图；还可以自己加一块：\`~/.local/bin/tw board add "测速结果" "内容"\`（可用 Markdown 的表格、列表，再次 add 就是更新，\`tw board del "测速结果"\` 拿掉）。甘特图不是必要的，有明确工期、多项任务并行时才放；放了就给任务排日期并跟着实际改：\`~/.local/bin/tw task update <id> --start 01-05 --due 01-08\``,
+        ] : []),
     ...(keeper?.id === m.id
       ? ['- 信息看板由你维护，用户随时会看：把地址、端口、账号、路径、接口约定、踩过的坑用 `~/.local/bin/tw info set <名称> <内容> --category 类别 --note 用途` 记进去，密钥加 --secret；归好类、写清用途，合并重复的，过期的改掉或删掉。只记查证过的，不清楚就在备注里写明']
       : keeper
@@ -1115,7 +1142,7 @@ function buildOnboardingPrompt(
     '- `~/.local/bin/tw send <成员名> "内容"` — 给指定队友发消息（异步送达）',
     '- `~/.local/bin/tw ask <成员名> "问题"` — 向队友提问并等待回复',
     '- `~/.local/bin/tw board` — 查看项目看板：概况、每个成员在做什么、任务数',
-    '- `~/.local/bin/tw task list` / `add <标题> [--to 角色] [--priority high|medium|low] [--desc 说明]` / `update <id> --status doing|review|blocked|done` / `done <id>` — 维护任务看板',
+    '- `~/.local/bin/tw task list` / `add <标题> [--to 角色] [--priority high|medium|low] [--desc 说明] [--start 日期 --due 日期]` / `update <id> --status doing|review|blocked|done` / `done <id>` — 维护任务看板',
     '- `~/.local/bin/tw info list` / `get <key>` / `set <key> <value> [--category 类别] [--note 备注] [--secret]` / `del <key>` — 读写项目持久化信息库（IP、端口、密钥、路径等，/compact 或重启丢失上下文后随时查阅！）',
     '- `~/.local/bin/tw report --title "标题" "进展内容"` — 向用户发送重要阶段汇报或决策请求（会弹窗提醒用户）',
   ];
@@ -2122,6 +2149,34 @@ export async function syncToPm(
 
 // ---------- task CRUD ----------
 
+const dayOf = (at: number) => {
+  const d = new Date(at);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/** A day of the plan: 2026-01-31, or 01-31 for the nearest one; '无' or '' takes it away. */
+function planDay(raw: unknown, now = Date.now()): string {
+  const v = String(raw ?? '').trim();
+  if (!v || /^(无|没有|-)$/.test(v)) return '';
+  const m = v.match(/^(?:(\d{4})[-/.])?(\d{1,2})[-/.](\d{1,2})$/);
+  const say = () => new HttpError(400, `日期「${v}」看不懂，写成 2026-01-31 或 01-31`);
+  if (!m) throw say();
+  const at = (y: number) => new Date(y, Number(m[2]) - 1, Number(m[3]));
+  const year = new Date(now).getFullYear();
+  const d = m[1] ? at(Number(m[1])) : [year - 1, year, year + 1].map(at).sort((a, b) => Math.abs(+a - now) - Math.abs(+b - now))[0];
+  if (d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) throw say();
+  return dayOf(+d);
+}
+
+/** The plan after a change; work that starts without a planned day starts today, so the chart shows it. */
+function planOf(was: Pick<ProjectTaskRow, 'start_on' | 'due_on' | 'done_at'> | null, patch: { startOn?: unknown; dueOn?: unknown }, status: ProjectTaskStatus, now: number) {
+  let start_on = patch.startOn === undefined ? (was?.start_on ?? '') : planDay(patch.startOn, now);
+  const due_on = patch.dueOn === undefined ? (was?.due_on ?? '') : planDay(patch.dueOn, now);
+  if (patch.startOn === undefined && !start_on && status !== 'todo') start_on = due_on && due_on < dayOf(now) ? due_on : dayOf(now);
+  if (start_on && due_on && due_on < start_on) throw new HttpError(400, `截止日期 ${due_on} 早于开始日期 ${start_on}`);
+  return { start_on, due_on, done_at: status === 'done' ? was?.done_at || now : 0 };
+}
+
 export function createTask(
   user: UserRow,
   projectId: number,
@@ -2133,6 +2188,8 @@ export function createTask(
     assigneeMemberId?: number | null;
     branch?: string;
     createdBy?: string;
+    startOn?: string;
+    dueOn?: string;
   },
 ): ProjectTask {
   const proj = projectFor(user, projectId);
@@ -2166,6 +2223,7 @@ export function createTask(
       created_by: createdBy,
       created_at: now,
       updated_at: now,
+      ...planOf(null, input, status, now),
     }).lastInsertRowid,
   );
   q.touchProject.run(now, proj.id);
@@ -2187,6 +2245,8 @@ export function updateTask(
     priority?: ProjectTaskPriority;
     assigneeMemberId?: number | null;
     branch?: string;
+    startOn?: string;
+    dueOn?: string;
   },
 ): ProjectTask {
   const proj = projectFor(user, projectId);
@@ -2221,6 +2281,7 @@ export function updateTask(
     assignee_member_id: assigneeMemberId,
     branch,
     updated_at: now,
+    ...planOf(task, patch, status, now),
   });
   q.touchProject.run(now, proj.id);
   void syncProjectDocs(proj.id);
@@ -2343,26 +2404,61 @@ export function agentTeam(senderRow: SessionRow) {
 export function agentBoard(senderRow: SessionRow, input: Record<string, unknown> = {}) {
   const { proj, me } = requireSenderProject(senderRow);
   const members = q.projectMembers.all(proj.id);
-  if (input.action === 'set') {
-    if (leadOf(members)?.id !== me.id && !rolesOf(me).includes('pm')) throw new HttpError(403, `看板概况由主联系人「${leadOf(members)?.role_title}」维护，把情况告诉它`);
+  const action = String(input.action || 'show');
+  if (['set', 'add', 'del'].includes(action)) {
+    if (leadOf(members)?.id !== me.id && !rolesOf(me).includes('pm')) throw new HttpError(403, `看板由主联系人「${leadOf(members)?.role_title}」维护，把情况告诉它`);
     const old = boardOf(proj);
+    const str = (k: string) => (typeof input[k] === 'string' ? (input[k] as string).trim() : '');
+    let show = old?.show ?? ['概况', '任务'];
+    let blocks = old?.blocks ?? [];
+    let said = '看板已更新';
+    if (action === 'set') {
+      if (!str('show') && !(Object.keys(BOARD_ZH) as (keyof typeof BOARD_ZH)[]).some((k) => str(k))) throw new HttpError(400, '至少写一项：--aim、--stage、--now、--next、--risk、--show');
+      if (str('show')) {
+        const names = [...new Set(str('show').split(/[,，、]/).map((x) => x.trim()).filter(Boolean))];
+        const known = [...BOARD_PARTS, ...blocks.map((b) => b.name)];
+        const odd = names.find((n) => !known.includes(n));
+        if (odd) throw new HttpError(400, `没有「${odd}」这块；可选：${known.join('、')}。要新的先用 tw board add "名称" "内容"`);
+        if (!names.length) throw new HttpError(400, '至少留一块');
+        show = names;
+      }
+    } else {
+      const name = str('name').slice(0, 30);
+      if (!name || /[,，、]/.test(name)) throw new HttpError(400, '请写这块内容的名称，不要带逗号或顿号');
+      if (BOARD_PARTS.includes(name)) throw new HttpError(400, `「${name}」是自带的，用 tw board set --show 决定放不放`);
+      if (action === 'del') {
+        if (!blocks.some((b) => b.name === name)) throw new HttpError(404, `看板上没有「${name}」`);
+        blocks = blocks.filter((b) => b.name !== name);
+        show = show.filter((n) => n !== name);
+        if (!show.length) show = ['概况', '任务'];
+        said = `已从看板拿掉「${name}」`;
+      } else {
+        const text = str('text').slice(0, 4000);
+        if (!text) throw new HttpError(400, '内容不能为空');
+        const known = blocks.some((b) => b.name === name);
+        if (!known && blocks.length >= 8) throw new HttpError(400, '自己加的最多 8 块，先用 tw board del 拿掉不需要的');
+        blocks = known ? blocks.map((b) => (b.name === name ? { name, text } : b)) : [...blocks, { name, text }];
+        if (!show.includes(name)) show = [...show, name];
+        said = `看板上的「${name}」已${known ? '更新' : '加上'}`;
+      }
+    }
     const pick = (k: keyof typeof BOARD_ZH) => {
-      const v = typeof input[k] === 'string' ? (input[k] as string).trim().slice(0, 1000) : '';
+      const v = action === 'set' ? str(k).slice(0, 1000) : '';
       return v ? (/^(无|没有|-)[。.]?$/.test(v) ? '' : v) : (old?.[k] ?? '');
     };
-    if (!(Object.keys(BOARD_ZH) as (keyof typeof BOARD_ZH)[]).some((k) => typeof input[k] === 'string' && (input[k] as string).trim())) throw new HttpError(400, '至少写一项：--stage、--now、--next、--risk');
-    const board: ProjectBoard = { stage: pick('stage'), now: pick('now'), next: pick('next'), risk: pick('risk'), by: me.role_title, at: Date.now() };
+    const board: ProjectBoard = { aim: pick('aim'), stage: pick('stage'), now: pick('now'), next: pick('next'), risk: pick('risk'), show, blocks, by: me.role_title, at: Date.now() };
     q.setProjectBoard.run(JSON.stringify(board), board.at, proj.id);
     void syncProjectDocs(proj.id);
     hub.emit('list');
-    return { board, text: '看板概况已更新' };
+    const undated = show.includes('甘特图') ? q.projectTasks.all(proj.id).filter((t) => t.status !== 'done' && !t.due_on).length : 0;
+    return { board, text: `${said}。现在依次显示：${show.join('、')}${undated ? `。还有 ${undated} 项任务没排日期，甘特图上看不到：tw task update <id> --start 日期 --due 日期` : ''}` };
   }
   const board = boardOf(proj);
   const tasks = q.projectTasks.all(proj.id);
   const count = (st: ProjectTaskStatus) => tasks.filter((t) => t.status === st).length;
   const text = [
     `项目：${proj.name}`,
-    ...(board ? boardLines(board) : ['概况：还没有写']),
+    ...(board ? [`看板依次显示：${board.show.join('、')}`, ...boardLines(board)] : ['概况：还没有写']),
     `任务：进行中 ${count('doing')}，待验收 ${count('review')}，阻塞 ${count('blocked')}，待办 ${count('todo')}，已完成 ${count('done')}`,
     '',
     '成员\t状态\t手上的任务',
@@ -2373,6 +2469,26 @@ export function agentBoard(senderRow: SessionRow, input: Record<string, unknown>
     }),
   ].join('\n');
   return { board, text };
+}
+
+/** The person arranges the board on the page: the parts and their order, blocks added, changed or taken away. */
+export function setBoardParts(user: UserRow, projectId: number, input: { show?: unknown; blocks?: unknown }): ProjectDetail {
+  const proj = projectFor(user, projectId);
+  const old = boardOf(proj);
+  const blocks = (Array.isArray(input.blocks) ? input.blocks : (old?.blocks ?? []))
+    .map((b: any) => ({ name: String(b?.name ?? '').trim().slice(0, 30), text: String(b?.text ?? '').trim().slice(0, 4000) }))
+    .filter((b) => b.name && b.text);
+  if (blocks.some((b) => /[,，、]/.test(b.name) || BOARD_PARTS.includes(b.name))) throw new HttpError(400, '名称不能带逗号或顿号，也不能和自带的「概况」「任务」「甘特图」相同');
+  if (new Set(blocks.map((b) => b.name)).size < blocks.length) throw new HttpError(400, '已经有同名的一块');
+  if (blocks.length > 8) throw new HttpError(400, '自己加的最多 8 块');
+  const known = [...BOARD_PARTS, ...blocks.map((b) => b.name)];
+  const show = [...new Set((Array.isArray(input.show) ? input.show : (old?.show ?? ['概况', '任务'])).map(String))].filter((n) => known.includes(n));
+  const now = Date.now();
+  const board: ProjectBoard = { aim: '', stage: '', now: '', next: '', risk: '', by: '', at: 0, ...old, show, blocks };
+  q.setProjectBoard.run(JSON.stringify(board), now, proj.id);
+  void syncProjectDocs(proj.id);
+  hub.emit('list');
+  return getProjectDetail(user, proj.id);
 }
 
 export function agentBroadcast(senderRow: SessionRow, text: string, urgent = false) {
@@ -2492,13 +2608,17 @@ export function agentTasks(senderRow: SessionRow, action: string, payload: Recor
   const titles = new Map(members.map((m) => [m.id, m.role_title]));
   const act = (action || 'list').trim().toLowerCase();
 
+  // the plan is the lead's to make
+  const plan = { startOn: String(payload.start ?? '').trim() || undefined, dueOn: String(payload.due ?? '').trim() || undefined };
+  if ((plan.startOn || plan.dueOn) && leadOf(members)?.id !== me.id && !rolesOf(me).includes('pm')) throw new HttpError(403, `排期由主联系人「${leadOf(members)?.role_title}」定，把需要的时间告诉它`);
+
   if (act === 'list' || act === 'ls') {
     const tasks = q.projectTasks.all(proj.id).map((t) => formatTask(t, titles));
     const lines = tasks.length
       ? [
-          `ID\t状态\t优先级\t执行人\t分支\t标题`,
+          `ID\t状态\t优先级\t执行人\t开始\t截止\t分支\t标题`,
           ...tasks.map(
-            (t) => `#${t.id}\t${t.status}\t${t.priority}\t${t.assigneeTitle || '-'}\t${t.branch || '-'}\t${t.title}`,
+            (t) => `#${t.id}\t${t.status}\t${t.priority}\t${t.assigneeTitle || '-'}\t${t.startOn || '-'}\t${t.dueOn || '-'}\t${t.branch || '-'}\t${t.title}`,
           ),
         ]
       : ['当前项目看板暂无任务'];
@@ -2530,6 +2650,7 @@ export function agentTasks(senderRow: SessionRow, action: string, payload: Recor
         created_by: `${me.role_title}(${senderRow.name})`,
         created_at: now,
         updated_at: now,
+        ...planOf(null, plan, status, now),
       }).lastInsertRowid,
     );
     q.touchProject.run(now, proj.id);
@@ -2585,6 +2706,7 @@ export function agentTasks(senderRow: SessionRow, action: string, payload: Recor
       assignee_member_id: assigneeMemberId,
       branch,
       updated_at: now,
+      ...planOf(existing, plan, status, now),
     });
     q.touchProject.run(now, proj.id);
     void syncProjectDocs(proj.id);
@@ -2729,7 +2851,7 @@ export function runProjectHeartbeatTick(now = Date.now()): number {
         ...taskLines,
         '',
         ...(m.can_staff ? [`成员自己加的 ${members.filter((x) => x.by_pm).length}/${devLimitOf(proj)} 人：忙不过来或缺哪种人就 tw hire，你增加的人做完了就 tw dismiss。`] : []),
-        `请跟进阻塞或停滞的任务；${lead?.id === m.id ? '看板和实际不符就更新（tw task、tw board set）；如达成阶段性成果或需要用户拍板，请通过 `tw report` 向用户汇报' : `有结果或问题告诉主联系人「${lead?.role_title}」`}。若一切正常推进中，简短确认即可。`,
+        `请跟进阻塞或停滞的任务；${lead?.id === m.id ? '看板与实际不符就更新（tw task、tw board set），看看大家做的事有没有偏离总体方向；如达成阶段性成果或需要用户拍板，请通过 `tw report` 向用户汇报' : `有结果或问题告诉主联系人「${lead?.role_title}」`}。若一切正常推进中，简短确认即可。`,
       ].join('\n');
       try {
         void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目巡检「${proj.name}」` }, sess.name, prompt));

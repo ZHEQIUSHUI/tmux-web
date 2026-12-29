@@ -178,6 +178,11 @@ export interface ProjectTask {
   createdBy: string;
   createdAt: number;
   updatedAt: number;
+  /** the plan, as YYYY-MM-DD ('' = none) */
+  startOn: string;
+  dueOn: string;
+  /** 0: not done */
+  doneAt: number;
 }
 
 export interface ProjectEvent {
@@ -227,7 +232,10 @@ export interface ProjectSummary {
   waitingCount: number;
   openTasks: number;
   doneTasks: number;
-  members: { id: number; sessionId: number | null; roleKey: ProjectRoleKey; roleTitle: string; lead: boolean; status: Status }[];
+  taskCounts: Record<ProjectTaskStatus, number>;
+  /** where it stands, in the lead's words */
+  stage: string;
+  members: { id: number; sessionId: number | null; roleKey: ProjectRoleKey; roleTitle: string; lead: boolean; status: Status; agent: 'agy' | 'claude' | 'codex'; task: string }[];
 }
 
 export interface ProjectKvEntry {
@@ -242,13 +250,13 @@ export interface ProjectKvEntry {
   updatedAt: number;
 }
 
-export interface ProjectDetail extends ProjectSummary {
+export interface ProjectDetail extends Omit<ProjectSummary, 'members'> {
   members: ProjectMemberInfo[];
   tasks: ProjectTask[];
   kv: ProjectKvEntry[];
   timeline: ProjectTimelineEntry[];
   /** how the project stands, kept by its lead */
-  board: { stage: string; now: string; next: string; risk: string; by: string; at: number } | null;
+  board: { aim: string; show: string[]; blocks: { name: string; text: string }[]; stage: string; now: string; next: string; risk: string; by: string; at: number } | null;
   roundsUsed: number;
   budgetPaused: boolean;
 }

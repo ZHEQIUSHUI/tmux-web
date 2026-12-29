@@ -19,10 +19,12 @@ tw：和 tmux-web 里的其他 agent 会话互相发消息与团队协作
                                                         增加一名成员，--role 不写就是开发（要有这项权限）
   tw dismiss <名称>                                     裁掉自己增加的成员，会话和代码保留
   tw board                                              查看项目看板：概况、每个成员在做什么、任务数
-  tw board set [--stage 阶段] [--now 进展] [--next 下一步] [--risk 风险]  更新概况（主联系人）
+  tw board set [--aim 总体方向] [--stage 阶段] [--now 进展] [--next 下一步] [--risk 风险]  更新概况（主联系人）
+  tw board set --show 概况,任务,甘特图                  看板显示哪几块、什么顺序，按项目选（主联系人）
+  tw board add <名称> <内容>                            自己加一块或更新它，可用 Markdown；tw board del <名称> 拿掉（主联系人）
   tw task list                                          查看项目任务看板
-  tw task add <标题> [--to 角色/会话] [--priority high|medium|low] [--desc 说明]
-  tw task update <id> [--status todo|doing|review|blocked|done] [--to 角色/会话]
+  tw task add <标题> [--to 角色/会话] [--priority high|medium|low] [--desc 说明] [--start 日期 --due 日期]
+  tw task update <id> [--status todo|doing|review|blocked|done] [--to 角色/会话] [--start 日期 --due 日期]
   tw task done <id>                                     标记任务完成
   tw info [list]                                        查看项目持久信息库（敏感值默认脱敏）
   tw info get <key>                                     获取指定 key 的完整原文值
@@ -112,15 +114,23 @@ case "$cmd" in
     printf %s "$text" | call report --data-urlencode "title=$title" --data-urlencode "text@-" ;;
   board)
     if [ "\${1:-}" = set ]; then
-      shift; stage=; now=; next=; risk=
+      shift; show=; aim=; stage=; now=; next=; risk=
       while [ $# -gt 0 ]; do
         case "$1" in
-          --stage|--now|--next|--risk) [ $# -ge 2 ] || { usage >&2; exit 2; }; printf -v "\${1#--}" %s "$2"; shift 2 ;;
-          --stage=*|--now=*|--next=*|--risk=*) k=\${1%%=*}; printf -v "\${k#--}" %s "\${1#*=}"; shift ;;
+          --show|--aim|--stage|--now|--next|--risk) [ $# -ge 2 ] || { usage >&2; exit 2; }; printf -v "\${1#--}" %s "$2"; shift 2 ;;
+          --show=*|--aim=*|--stage=*|--now=*|--next=*|--risk=*) k=\${1%%=*}; printf -v "\${k#--}" %s "\${1#*=}"; shift ;;
           *) usage >&2; exit 2 ;;
         esac
       done
-      call board --data-urlencode "action=set" --data-urlencode "stage=$stage" --data-urlencode "now=$now" --data-urlencode "next=$next" --data-urlencode "risk=$risk"
+      call board --data-urlencode "action=set" --data-urlencode "show=$show" --data-urlencode "aim=$aim" --data-urlencode "stage=$stage" --data-urlencode "now=$now" --data-urlencode "next=$next" --data-urlencode "risk=$risk"
+    elif [ "\${1:-}" = add ]; then
+      [ $# -ge 2 ] || { usage >&2; exit 2; }
+      name=$2; shift 2
+      if [ $# -eq 0 ] || [ "$*" = - ]; then text=$(cat); else text=$*; fi
+      printf %s "$text" | call board --data-urlencode "action=add" --data-urlencode "name=$name" --data-urlencode "text@-"
+    elif [ "\${1:-}" = del ]; then
+      [ $# -ge 2 ] || { usage >&2; exit 2; }
+      shift; call board --data-urlencode "action=del" --data-urlencode "name=$*"
     else call board --data-urlencode "action=show"; fi ;;
   task|tasks)
     sub=\${1:-list}; [ $# -gt 0 ] && shift
@@ -131,7 +141,7 @@ case "$cmd" in
         id=$1; shift
         call tasks --data-urlencode "action=done" --data-urlencode "id=$id" ;;
       add)
-        title=; to=; priority=; desc=; branch=; status=
+        title=; to=; priority=; desc=; branch=; status=; start=; due=
         while [ $# -gt 0 ]; do
           case "$1" in
             --to) [ $# -ge 2 ] || { usage >&2; exit 2; }; to=$2; shift 2 ;;
@@ -144,16 +154,20 @@ case "$cmd" in
             --branch=*) branch=\${1#--branch=}; shift ;;
             --status|-s) [ $# -ge 2 ] || { usage >&2; exit 2; }; status=$2; shift 2 ;;
             --status=*) status=\${1#--status=}; shift ;;
+            --start) [ $# -ge 2 ] || { usage >&2; exit 2; }; start=$2; shift 2 ;;
+            --start=*) start=\${1#--start=}; shift ;;
+            --due) [ $# -ge 2 ] || { usage >&2; exit 2; }; due=$2; shift 2 ;;
+            --due=*) due=\${1#--due=}; shift ;;
             --) shift; title="\${title:+$title }$*"; break ;;
             *) title="\${title:+$title }$1"; shift ;;
           esac
         done
         [ -n "$title" ] || { usage >&2; exit 2; }
-        call tasks --data-urlencode "action=add" --data-urlencode "title=$title" --data-urlencode "to=$to" --data-urlencode "priority=$priority" --data-urlencode "desc=$desc" --data-urlencode "branch=$branch" --data-urlencode "status=$status" ;;
+        call tasks --data-urlencode "action=add" --data-urlencode "title=$title" --data-urlencode "to=$to" --data-urlencode "priority=$priority" --data-urlencode "desc=$desc" --data-urlencode "branch=$branch" --data-urlencode "status=$status" --data-urlencode "start=$start" --data-urlencode "due=$due" ;;
       update)
         [ $# -ge 1 ] || { usage >&2; exit 2; }
         id=$1; shift
-        title=; to=; priority=; desc=; branch=; status=
+        title=; to=; priority=; desc=; branch=; status=; start=; due=
         while [ $# -gt 0 ]; do
           case "$1" in
             --to) [ $# -ge 2 ] || { usage >&2; exit 2; }; to=$2; shift 2 ;;
@@ -166,12 +180,16 @@ case "$cmd" in
             --branch=*) branch=\${1#--branch=}; shift ;;
             --status|-s) [ $# -ge 2 ] || { usage >&2; exit 2; }; status=$2; shift 2 ;;
             --status=*) status=\${1#--status=}; shift ;;
+            --start) [ $# -ge 2 ] || { usage >&2; exit 2; }; start=$2; shift 2 ;;
+            --start=*) start=\${1#--start=}; shift ;;
+            --due) [ $# -ge 2 ] || { usage >&2; exit 2; }; due=$2; shift 2 ;;
+            --due=*) due=\${1#--due=}; shift ;;
             --title|-t) [ $# -ge 2 ] || { usage >&2; exit 2; }; title=$2; shift 2 ;;
             --title=*) title=\${1#--title=}; shift ;;
             *) usage >&2; exit 2 ;;
           esac
         done
-        call tasks --data-urlencode "action=update" --data-urlencode "id=$id" --data-urlencode "title=$title" --data-urlencode "to=$to" --data-urlencode "priority=$priority" --data-urlencode "desc=$desc" --data-urlencode "branch=$branch" --data-urlencode "status=$status" ;;
+        call tasks --data-urlencode "action=update" --data-urlencode "id=$id" --data-urlencode "title=$title" --data-urlencode "to=$to" --data-urlencode "priority=$priority" --data-urlencode "desc=$desc" --data-urlencode "branch=$branch" --data-urlencode "status=$status" --data-urlencode "start=$start" --data-urlencode "due=$due" ;;
       *) usage >&2; exit 2 ;;
     esac ;;
   info|kv)

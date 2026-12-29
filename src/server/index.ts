@@ -53,6 +53,7 @@ import {
   agentReport,
   agentTasks,
   agentTeam,
+  setBoardParts,
   agentBoard,
   agentDismiss,
   agentHire,
@@ -1076,6 +1077,10 @@ route('POST', '/_tw/api/projects/:id/status', async (req, res, [id]) => {
 
 route('POST', '/_tw/api/projects/:id/sync-pm', async (req, res, [id]) => {
   sendJson(req, res, 200, await syncToPm(requireUser(req), Number(id), await readJson(req)));
+});
+
+route('PUT', '/_tw/api/projects/:id/board', async (req, res, [id]) => {
+  sendJson(req, res, 200, setBoardParts(requireUser(req), Number(id), await readJson(req)));
 });
 
 route('POST', '/_tw/api/projects/:id/tasks', async (req, res, [id]) => {

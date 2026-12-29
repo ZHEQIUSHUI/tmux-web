@@ -189,6 +189,11 @@ export interface ProjectTaskRow {
   created_by: string;
   created_at: number;
   updated_at: number;
+  /** the plan, as YYYY-MM-DD ('' = none) */
+  start_on: string;
+  due_on: string;
+  /** when it was last set to done (0: it isn't) */
+  done_at: number;
 }
 
 export interface ProjectEventRow {
@@ -455,6 +460,10 @@ addColumn('agent_mail', 'batch', 'alter table agent_mail add column batch text')
 addColumn('project_members', 'subagents', 'alter table project_members add column subagents integer not null default 1');
 addColumn('project_members', 'by_pm', 'alter table project_members add column by_pm integer not null default 0');
 addColumn('project_members', 'was', "alter table project_members add column was text not null default ''");
+addColumn('project_tasks', 'start_on', "alter table project_tasks add column start_on text not null default ''");
+addColumn('project_tasks', 'due_on', "alter table project_tasks add column due_on text not null default ''");
+addColumn('project_tasks', 'done_at', 'alter table project_tasks add column done_at integer not null default 0');
+db.exec("update project_tasks set done_at = updated_at where status = 'done' and done_at = 0");
 addColumn('projects', 'dev_limit', 'alter table projects add column dev_limit integer not null default 0');
 addColumn('projects', 'board', "alter table projects add column board text not null default ''");
 addColumn('project_members', 'role_keys', "alter table project_members add column role_keys text not null default ''");
@@ -652,11 +661,11 @@ export const q = {
   projectTasks: db.prepare<[number], ProjectTaskRow>('select * from project_tasks where project_id = ? order by updated_at desc, id desc'),
   projectTaskById: db.prepare<[number], ProjectTaskRow>('select * from project_tasks where id = ?'),
   insertProjectTask: db.prepare(
-    `insert into project_tasks (project_id, title, description, status, priority, assignee_member_id, branch, created_by, created_at, updated_at)
-     values (@project_id, @title, @description, @status, @priority, @assignee_member_id, @branch, @created_by, @created_at, @updated_at)`,
+    `insert into project_tasks (project_id, title, description, status, priority, assignee_member_id, branch, created_by, created_at, updated_at, start_on, due_on, done_at)
+     values (@project_id, @title, @description, @status, @priority, @assignee_member_id, @branch, @created_by, @created_at, @updated_at, @start_on, @due_on, @done_at)`,
   ),
   updateProjectTask: db.prepare(
-    `update project_tasks set title = @title, description = @description, status = @status, priority = @priority, assignee_member_id = @assignee_member_id, branch = @branch, updated_at = @updated_at where id = @id`,
+    `update project_tasks set title = @title, description = @description, status = @status, priority = @priority, assignee_member_id = @assignee_member_id, branch = @branch, updated_at = @updated_at, start_on = @start_on, due_on = @due_on, done_at = @done_at where id = @id`,
   ),
   deleteProjectTask: db.prepare('delete from project_tasks where id = ?'),
 

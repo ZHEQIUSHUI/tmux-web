@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { ProjectSection, TopFold } from './project-parts';
 import { api, type Folder, type Notice, type Me, type ProjectSummary, type SessionInfo, type Status } from './api';
 import { AGENT_LABEL, LAYOUT_LABEL, STATUS_LABEL, ago, coarsePointer, layoutPref, setLayout, shortPath, store, type LayoutPref } from './lib';
 import { prefetchAll, prefetchChat } from './chat';
@@ -395,68 +396,13 @@ function AgentBadge({ s, small }: { s: SessionInfo; small?: boolean }) {
   );
 }
 
-const projectDotClass = (p: ProjectSummary) =>
-  p.status === 'paused' ? 'offline paused' : p.waitingCount > 0 ? 'waiting' : p.busyCount > 0 ? 'busy' : 'idle';
-
-const projectBadgeText = (p: ProjectSummary) =>
-  p.status === 'paused'
-    ? '已暂停'
-    : `${p.busyCount}/${p.memberCount}${p.openTasks > 0 ? ` · ${p.openTasks}待办` : ''}`;
-
-function ProjectSection({
-  projects,
-  currentProject,
-  open,
-  onToggle,
-  onPick,
-  onNew,
-  big,
-}: {
-  projects: ProjectSummary[];
-  currentProject?: number | null;
-  open: boolean;
-  onToggle: () => void;
-  onPick?: (projectId: number) => void;
-  onNew?: () => void;
-  big?: boolean;
-}) {
-  if (!projects.length) return null;
-  const waiting = projects.reduce((sum, p) => sum + p.waitingCount, 0);
-  return (
-    <div class={`proj-side-sec ${big ? 'm-section' : 'folder'}`} key="projects">
-      <div class={`folder-head ${big ? 'big' : ''} proj-side-head`}>
-        <button type="button" class="folder-toggle" onClick={onToggle} aria-expanded={open}>
-          <Chevron open={open} />
-          <span class="folder-name">团队项目</span>
-          <span class="folder-count">{projects.length}</span>
-          {!open && waiting > 0 && <span class="dot waiting" title={`${waiting} 个成员等待确认`} />}
-        </button>
-        {onNew && (
-          <button type="button" class="icon-btn folder-edit" onClick={onNew} aria-label="新建团队协作项目" title="新建团队协作项目">
-            <Icon.plus />
-          </button>
-        )}
-      </div>
-      {open && (
-        <div class={big ? 'm-group proj-side-list' : 'folder-body proj-side-list'}>
-          {projects.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              class={`proj-side-item${currentProject === p.id ? ' on' : ''}${p.status === 'paused' ? ' paused' : ''}`}
-              onClick={() => onPick?.(p.id)}
-              title={p.goal || p.name}
-            >
-              <span class={`dot ${projectDotClass(p)}`} />
-              <span class="proj-side-name">{p.name}</span>
-              <span class="proj-side-badge">{projectBadgeText(p)}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
+/** Members of team projects are listed there, by their name in the team: not once more in 最近 and the folders. */
+const memberIds = (projects?: ProjectSummary[]) => new Set((projects || []).flatMap((p) => p.members.map((m) => m.sessionId)));
+/** ... which leaves the folder a project came with empty: no need to show it. */
+const withoutTeams = (groups: SessionGroup[], projects?: ProjectSummary[]) => {
+  const own = new Set((projects || []).map((p) => p.folderId));
+  return groups.filter((g) => g.sessions.length || !g.folder || !own.has(g.folder.id));
+};
 
 function NewMenu({
   onNewSession,
@@ -600,13 +546,16 @@ export function Sidebar(props: {
       (activeAgentFilter === 'all' || s.agent === activeAgentFilter) &&
       (!q || `${s.name} ${s.note} ${s.title} ${s.cwd} ${s.host} ${AGENT_LABEL[s.agent]}`.toLowerCase().includes(q)),
   );
-  const groups = groupByFolder(sortSessions(visibleSessions), filtering ? [] : props.folders);
+  const inTeams = memberIds(props.projects);
+  const groups = filtering ? groupByFolder(sortSessions(visibleSessions), []) : withoutTeams(groupByFolder(sortSessions(visibleSessions).filter((s) => !inTeams.has(s.id)), props.folders), props.projects);
+  const loose = filtering ? visibleSessions : sessions.filter((s) => !inTeams.has(s.id));
   const [recentMin, setRecentMin] = useRecentMinutes();
   const [recentDlg, setRecentDlg] = useState(false);
-  const recent = filtering ? [] : recentSessions(sessions, recentMin);
+  const lately = filtering ? [] : recentSessions(sessions, recentMin);
+  const recent = lately.filter((s) => !inTeams.has(s.id));
   // split views stay in 最近 while one of their sessions does
   const byId = new Map(sessions.map((s) => [s.id, s]));
-  const recentIds = new Set(recent.map((s) => s.id));
+  const recentIds = new Set(lately.map((s) => s.id));
   const views = props.views
     .map((v) => ({ ...v, members: v.ids.map((id) => byId.get(id)).filter((s): s is SessionInfo => !!s) }))
     .filter((v) => v.members.length >= 2 && v.members.some((s) => recentIds.has(s.id)));
@@ -751,13 +700,18 @@ export function Sidebar(props: {
           <ProjectSection
             projects={visibleProjects}
             currentProject={props.currentProject}
-            open={!collapsed.has('proj')}
-            onToggle={() => toggle('proj')}
+            active={props.active}
+            unread={props.unread}
+            collapsed={collapsed}
+            toggle={toggle}
             onPick={props.onPickProject}
+            onPickSession={props.onPick}
             onNew={props.onNewProject}
           />
         )}
-        {recent.length > 0 && (
+        {sessions.length > 0 && (
+          <TopFold name="会话" n={loose.length} open={filtering || !collapsed.has('sess')} onToggle={() => toggle('sess')} waiting={loose.some((s) => s.status === 'waiting')} onNew={props.onNew} newTitle="新建会话">
+        {(recent.length > 0 || views.length > 0) && (
           <div class="folder kind-recent" key="recent">
             <FolderHeader label="最近" note={`${recentLabel(recentMin)}内有活动`} group={{ folder: null, sessions: recent }} open={!collapsed.has('r')} onToggle={() => toggle('r')} onEdit={() => setRecentDlg(true)} />
             {!collapsed.has('r') && (
@@ -787,6 +741,8 @@ export function Sidebar(props: {
               </div>
             );
           })
+        )}
+          </TopFold>
         )}
         {!sessions.length && <p class="dim small pad">还没有会话，点「新建」开始。</p>}
       </nav>
@@ -844,10 +800,12 @@ export function MobileHome(props: {
       (!q || `${s.name} ${s.note} ${s.title} ${s.cwd} ${s.host} ${AGENT_LABEL[s.agent]}`.toLowerCase().includes(q)),
   );
   const sorted = sortSessions(shown);
-  const groups = groupByFolder(sorted, filtering ? [] : props.folders);
+  const inTeams = memberIds(props.projects);
+  const groups = filtering ? groupByFolder(sorted, []) : withoutTeams(groupByFolder(sorted.filter((s) => !inTeams.has(s.id)), props.folders), props.projects);
+  const loose = filtering ? shown : (sessions || []).filter((s) => !inTeams.has(s.id));
   const [recentMin, setRecentMin] = useRecentMinutes();
   const [recentDlg, setRecentDlg] = useState(false);
-  const recent = filtering ? [] : recentSessions(sessions || [], recentMin);
+  const recent = filtering ? [] : recentSessions(sessions || [], recentMin).filter((s) => !inTeams.has(s.id));
   const recentRow = (s: SessionInfo) => (
     <button key={`r${s.id}`} class={`m-row ${s.status}`} onPointerDown={() => prefetchChat(s)} onClick={() => props.onPick(s.id)} {...drag(s)}>
       <span
@@ -915,7 +873,7 @@ export function MobileHome(props: {
     <section class="m-home">
       <header class="m-head">
         <div class="m-title">
-          <h1>会话</h1>
+          <h1>首页</h1>
           {summary && <span class="m-summary">{summary}</span>}
         </div>
         <button class="icon-btn badge-btn" onClick={props.onFeed} aria-label="全局动态">
@@ -969,15 +927,19 @@ export function MobileHome(props: {
         {filtering && !shown.length && !visibleProjects.length && <p class="dim pad">没有匹配的会话</p>}
         {visibleProjects.length > 0 && (
           <ProjectSection
-            big
             projects={visibleProjects}
             currentProject={props.currentProject}
-            open={!collapsed.has('proj')}
-            onToggle={() => toggle('proj')}
+            active={[]}
+            unread={props.unread}
+            collapsed={collapsed}
+            toggle={toggle}
             onPick={props.onPickProject}
+            onPickSession={props.onPick}
             onNew={props.onNewProject}
           />
         )}
+        {!!sessions?.length && (
+          <TopFold name="会话" n={loose.length} open={filtering || !collapsed.has('sess')} onToggle={() => toggle('sess')} waiting={loose.some((s) => s.status === 'waiting')} onNew={props.onNew} newTitle="新建会话">
         {recent.length > 0 && (
           <div class="m-section kind-recent" key="recent">
             <FolderHeader big label="最近" note={`${recentLabel(recentMin)}内有活动`} group={{ folder: null, sessions: recent }} open={!collapsed.has('r')} onToggle={() => toggle('r')} onEdit={() => setRecentDlg(true)} />
@@ -1008,6 +970,8 @@ export function MobileHome(props: {
             </div>
           );
         })}
+          </TopFold>
+        )}
       </div>
       <NewMenu fab onNewSession={props.onNew} onNewProject={props.onNewProject} />
     </section>

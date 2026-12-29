@@ -1,0 +1,459 @@
+import { useState } from 'preact/hooks';
+import type { ProjectDetail, ProjectMemberInfo, ProjectSummary, ProjectTask, ProjectTaskPriority, ProjectTaskStatus, ProjectTimelineEntry, SessionInfo, Status } from './api';
+import { AGENT_LABEL, ago, STATUS_LABEL } from './lib';
+import { Chevron, Icon } from './ui';
+
+// What a team project is drawn with, in the sidebar and on its page: a member's face, the bar of its tasks.
+
+/** The agent's letter on its color, the state dot on its corner: as in the list of sessions. */
+export const Face = ({ agent, status, tiny }: { agent: SessionInfo['agent']; status: Status; tiny?: boolean }) => (
+  <span class={`m-badge s-badge ${agent}${tiny ? ' tiny' : ''}`} title={`${AGENT_LABEL[agent]}，${STATUS_LABEL[status]}`}>
+    {AGENT_LABEL[agent].slice(0, 1)}
+    <span class={`m-dot dot ${status}`} />
+  </span>
+);
+
+export const TASK_STATES: { status: ProjectTaskStatus; label: string }[] = [
+  { status: 'todo', label: '待办' },
+  { status: 'doing', label: '进行中' },
+  { status: 'review', label: '待验收' },
+  { status: 'blocked', label: '阻塞' },
+  { status: 'done', label: '已完成' },
+];
+type Counts = Record<ProjectTaskStatus, number>;
+export const countTasks = (tasks: ProjectTask[]): Counts => {
+  const n: Counts = { todo: 0, doing: 0, review: 0, blocked: 0, done: 0 };
+  for (const t of tasks) n[t.status]++;
+  return n;
+};
+export type TaskPatch = { status?: ProjectTaskStatus; assigneeMemberId?: number | null; priority?: ProjectTaskPriority; startOn?: string; dueOn?: string };
+
+/** All tasks as one bar, a stretch for each state: what is done from the left, what is left to the right. */
+export function TaskBar({ counts }: { counts: Counts }) {
+  const order: ProjectTaskStatus[] = ['done', 'review', 'doing', 'blocked', 'todo'];
+  const total = order.reduce((n, k) => n + counts[k], 0);
+  if (!total) return null;
+  const words = order
+    .filter((k) => counts[k])
+    .map((k) => `${TASK_STATES.find((s) => s.status === k)!.label} ${counts[k]}`)
+    .join('，');
+  return (
+    <span class="task-bar" role="img" aria-label={words} title={words}>
+      {order.map((k) => counts[k] > 0 && <i key={k} class={k} style={{ flexGrow: counts[k] }} />)}
+    </span>
+  );
+}
+
+// ---------- the sidebar ----------
+
+/** What to know about it at a glance: somebody waiting for you first, then what is stuck, then how far it is. */
+function headline(p: ProjectSummary): { text: string; tone?: 'warn' } {
+  if (p.status === 'paused') return { text: '已暂停' };
+  const waiting = p.members.filter((m) => m.status === 'waiting');
+  if (waiting.length) return { text: `${waiting[0].roleTitle}${waiting.length > 1 ? `等 ${waiting.length} 人` : ''}在等你`, tone: 'warn' };
+  if (p.taskCounts.blocked) return { text: `${p.taskCounts.blocked} 项任务卡住了`, tone: 'warn' };
+  if (p.stage) return { text: p.stage };
+  return { text: p.busyCount ? `${p.busyCount} 人在忙` : `${p.memberCount} 名成员` };
+}
+
+export function ProjectSection(props: {
+  projects: ProjectSummary[];
+  currentProject?: number | null;
+  /** sessions on screen */
+  active: number[];
+  unread: Set<number>;
+  collapsed: Set<string>;
+  toggle: (key: string) => void;
+  onPick?: (projectId: number) => void;
+  onPickSession: (id: number) => void;
+  onNew?: () => void;
+}) {
+  const { projects } = props;
+  if (!projects.length) return null;
+  const waiting = projects.some((p) => p.waitingCount > 0);
+  return (
+    <TopFold name="项目" n={projects.length} open={!props.collapsed.has('proj')} onToggle={() => props.toggle('proj')} waiting={waiting} onNew={props.onNew} newTitle="新建项目">
+      {projects.map((p) => (
+        <SideProject key={p.id} p={p} {...props} />
+      ))}
+    </TopFold>
+  );
+}
+
+/** The two halves of the list, 项目 and 会话: each folds as a whole, with its own groups inside. */
+export function TopFold(props: { name: string; n: number; open: boolean; onToggle: () => void; waiting?: boolean; onNew?: () => void; newTitle?: string; children: any }) {
+  return (
+    <section class="top-fold">
+      <div class="top-fold-head">
+        <button type="button" onClick={props.onToggle} aria-expanded={props.open}>
+          <Chevron open={props.open} />
+          <b>{props.name}</b>
+          <span>{props.n}</span>
+          {!props.open && props.waiting && <i class="dot waiting" title="有人在等你" />}
+        </button>
+        {props.onNew && (
+          <button type="button" class="icon-btn" onClick={props.onNew} aria-label={props.newTitle} title={props.newTitle}>
+            <Icon.plus />
+          </button>
+        )}
+      </div>
+      {props.open && <div class="top-fold-body">{props.children}</div>}
+    </section>
+  );
+}
+
+function SideProject({ p, ...props }: { p: ProjectSummary } & Parameters<typeof ProjectSection>[0]) {
+  const here = props.currentProject === p.id;
+  const inside = p.members.some((m) => m.sessionId !== null && props.active.includes(m.sessionId));
+  // open while you are in it, else as you left it
+  const key = `p${p.id}`;
+  const open = !props.collapsed.has(key) && (here || inside || props.collapsed.has(`${key}+`));
+  const flip = () => {
+    if (open) {
+      if (props.collapsed.has(`${key}+`)) props.toggle(`${key}+`);
+      if (here || inside) props.toggle(key);
+    } else {
+      if (props.collapsed.has(key)) props.toggle(key);
+      if (!here && !inside) props.toggle(`${key}+`);
+    }
+  };
+  const head = headline(p);
+  const total = p.openTasks + p.doneTasks;
+  const unread = p.members.some((m) => m.sessionId !== null && props.unread.has(m.sessionId));
+  return (
+    <div class={`side-proj${here ? ' on' : ''}${p.status === 'paused' ? ' paused' : ''}`}>
+      <div class="side-proj-head">
+        <button type="button" class="side-proj-open" onClick={() => props.onPick?.(p.id)} title={p.goal || p.name} aria-current={here ? 'page' : undefined}>
+          <span class="side-proj-name">
+            {p.name}
+            {unread && !open && <span class="unread" title="有新动态" />}
+          </span>
+          <span class="side-proj-sub">
+            <span class={`side-proj-say${head.tone ? ` ${head.tone}` : ''}`}>{head.text}</span>
+            {total > 0 && (
+              <span class="side-proj-n">
+                {p.doneTasks}/{total}
+              </span>
+            )}
+          </span>
+          <TaskBar counts={p.taskCounts} />
+        </button>
+        <button type="button" class="side-proj-fold" onClick={flip} aria-expanded={open} aria-label={`${open ? '收起' : '展开'}「${p.name}」的成员`}>
+          <Chevron open={open} />
+        </button>
+      </div>
+      {open && (
+        <div class="side-mems">
+          {p.members.map((m) => (
+            <button
+              type="button"
+              key={m.id}
+              class={`side-mem${m.sessionId !== null && props.active.includes(m.sessionId) && !here ? ' on' : ''}`}
+              disabled={m.sessionId === null}
+              onClick={() => m.sessionId !== null && props.onPickSession(m.sessionId)}
+              title={m.task || undefined}
+            >
+              <Face agent={m.agent} status={m.status} tiny />
+              <span class="side-mem-name">
+                {m.roleTitle}
+                {m.sessionId !== null && props.unread.has(m.sessionId) && <span class="unread" title="有新动态" />}
+              </span>
+              <span class={`side-mem-say ${m.status}`}>{m.status === 'waiting' ? '等你' : m.status === 'busy' ? '在忙' : m.status === 'idle' ? '' : STATUS_LABEL[m.status]}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export const leadFirst = (d: ProjectDetail) => [...d.members].sort((x, y) => Number(y.lead) - Number(x.lead));
+
+/** The member board: who it is, what it is on, what it is up to right now. */
+export function MemberRow({
+  member: m,
+  detail,
+  status,
+  at,
+  open,
+  onEdit,
+  onOpenSession,
+}: {
+  member: ProjectMemberInfo;
+  detail: ProjectDetail;
+  status: Status;
+  at: number;
+  open: boolean;
+  onEdit: () => void;
+  onOpenSession: (sessionId: number) => void;
+}) {
+  const own = detail.tasks.filter((t) => t.assigneeMemberId === m.id);
+  const now = [...own.filter((t) => t.status === 'blocked'), ...own.filter((t) => t.status === 'doing'), ...own.filter((t) => t.status === 'review')];
+  const talk = () => m.sessionId !== null && onOpenSession(m.sessionId);
+  return (
+    <div class={`crew-row ${status}`}>
+      <button type="button" class="crew-main" disabled={m.sessionId === null} onClick={talk} title={`打开与「${m.roleTitle}」的对话`}>
+        <Face agent={m.agent} status={status} />
+        <span class="crew-who">
+          <b>
+            {m.roleTitle}
+            {m.lead && <small>主联系人</small>}
+          </b>
+          {now.slice(0, 2).map((t) => (
+            <span key={t.id} class="crew-on">
+              <i class={`kan-mark ${t.status}`} title={TASK_STATES.find((x) => x.status === t.status)!.label} />
+              {t.title}
+            </span>
+          ))}
+          {now.length > 2 && <span class="crew-on none">还有 {now.length - 2} 项</span>}
+          {!now.length && <span class="crew-on none">{status === 'busy' ? '在忙，没有登记任务' : m.duty.split(/[\n。；，]/)[0] || '手上没有任务'}</span>}
+        </span>
+        <span class="crew-state">{m.sessionId === null ? '没有会话' : status === 'waiting' ? '等你确认' : status === 'busy' ? '在忙' : status === 'idle' ? `空闲 ${ago(at)}` : STATUS_LABEL[status]}</span>
+      </button>
+      <button type="button" class={`icon-btn${open ? ' on' : ''}`} onClick={onEdit} aria-expanded={open} aria-label={`设置「${m.roleTitle}」`} title="职责、权限、换人、移除">
+        <Icon.gear />
+      </button>
+    </div>
+  );
+}
+
+// ---------- the tasks ----------
+
+const PRIORITY: Record<ProjectTaskPriority, string> = { high: '高', medium: '中', low: '低' };
+
+export function TaskColumns({
+  detail,
+  single,
+  onUpdate,
+  onDelete,
+}: {
+  detail: ProjectDetail;
+  /** a phone: one state at a time, chosen above */
+  single: boolean;
+  onUpdate: (id: number, patch: TaskPatch) => void;
+  onDelete: (id: number) => void;
+}) {
+  const counts = countTasks(detail.tasks);
+  const [open, setOpen] = useState<number | null>(null);
+  const [drag, setDrag] = useState<number | null>(null);
+  const [over, setOver] = useState<ProjectTaskStatus | null>(null);
+  const [allDone, setAllDone] = useState(false);
+  const [shown, setShown] = useState<ProjectTaskStatus | null>(null);
+  // what needs a look first
+  const at = shown ?? (['blocked', 'review', 'doing', 'todo', 'done'] as const).find((k) => counts[k] > 0) ?? 'todo';
+  const drop = (status: ProjectTaskStatus) => {
+    const t = detail.tasks.find((x) => x.id === drag);
+    if (t && t.status !== status) onUpdate(t.id, { status });
+    setDrag(null);
+    setOver(null);
+  };
+  return (
+    <div class={`kan${single ? ' single' : ''}`}>
+      {single && (
+        <div class="kan-tabs" role="group" aria-label="看哪种任务">
+          {TASK_STATES.map((s) => (
+            <button type="button" key={s.status} class={`${s.status}${at === s.status ? ' on' : ''}`} aria-pressed={at === s.status} onClick={() => setShown(s.status)}>
+              <b>{counts[s.status]}</b>
+              {s.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {TASK_STATES.filter((s) => !single || s.status === at).map(({ status, label }) => {
+        const rank = { high: 0, medium: 1, low: 2 };
+        const all = detail.tasks.filter((t) => t.status === status).sort((a, b) => (status === 'done' ? b.updatedAt - a.updatedAt : rank[a.priority] - rank[b.priority] || a.id - b.id));
+        const items = status === 'done' && !allDone ? all.slice(0, 5) : all;
+        return (
+          <section
+            key={status}
+            class={`kan-col ${status}${all.length ? '' : ' empty'}${over === status ? ' over' : ''}`}
+            onDragOver={(e) => {
+              if (drag === null) return;
+              e.preventDefault();
+              setOver(status);
+            }}
+            onDragLeave={(e) => !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node) && setOver(null)}
+            onDrop={(e) => (e.preventDefault(), drop(status))}
+          >
+            {!single && (
+              <h3 class="kan-head">
+                <i class={`kan-mark ${status}`} aria-hidden="true" />
+                {label} <span>{all.length}</span>
+              </h3>
+            )}
+            {single && !all.length && <p class="kan-none">没有{label}的任务</p>}
+            {items.map((t) => (
+              <TaskCard
+                key={t.id}
+                t={t}
+                detail={detail}
+                open={open === t.id}
+                onToggle={() => setOpen(open === t.id ? null : t.id)}
+                onUpdate={(p) => onUpdate(t.id, p)}
+                onDelete={() => onDelete(t.id)}
+                onDrag={(on) => (setDrag(on ? t.id : null), !on && setOver(null))}
+              />
+            ))}
+            {all.length > items.length && (
+              <button type="button" class="link small kan-more" onClick={() => setAllDone(true)}>
+                还有 {all.length - items.length} 项
+              </button>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+export function TaskEdit({ t, detail, onUpdate, onDelete }: { t: ProjectTask; detail: ProjectDetail; onUpdate: (p: TaskPatch) => void; onDelete: () => void }) {
+  return (
+    <div class="kan-edit">
+      <label>
+        状态
+        <select value={t.status} onChange={(e) => onUpdate({ status: (e.target as HTMLSelectElement).value as ProjectTaskStatus })}>
+          {TASK_STATES.map((s) => (
+            <option key={s.status} value={s.status}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        执行人
+        <select value={t.assigneeMemberId ?? ''} onChange={(e) => onUpdate({ assigneeMemberId: Number((e.target as HTMLSelectElement).value) || null })}>
+          <option value="">没有指派</option>
+          {detail.members.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.roleTitle}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        优先级
+        <select value={t.priority} onChange={(e) => onUpdate({ priority: (e.target as HTMLSelectElement).value as ProjectTaskPriority })}>
+          {(['high', 'medium', 'low'] as const).map((p) => (
+            <option key={p} value={p}>
+              {PRIORITY[p]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        开始
+        <input type="date" value={t.startOn} onChange={(e) => onUpdate({ startOn: (e.target as HTMLInputElement).value })} />
+      </label>
+      <label>
+        截止
+        <input type="date" value={t.dueOn} onChange={(e) => onUpdate({ dueOn: (e.target as HTMLInputElement).value })} />
+      </label>
+      {t.branch && <p class="mono small dim kan-branch">{t.branch}</p>}
+      <button type="button" class="link small danger-link" onClick={onDelete}>
+        删除任务
+      </button>
+    </div>
+  );
+}
+
+function TaskCard({
+  t,
+  detail,
+  open,
+  onToggle,
+  onUpdate,
+  onDelete,
+  onDrag,
+}: {
+  t: ProjectTask;
+  detail: ProjectDetail;
+  open: boolean;
+  onToggle: () => void;
+  onUpdate: (p: TaskPatch) => void;
+  onDelete: () => void;
+  onDrag: (on: boolean) => void;
+}) {
+  const who = detail.members.find((m) => m.id === t.assigneeMemberId);
+  return (
+    <article class={`kan-card${open ? ' open' : ''}`} draggable={!open && !matchMedia('(pointer: coarse)').matches} onDragStart={(e) => (e.dataTransfer?.setData('text/plain', t.title), onDrag(true))} onDragEnd={() => onDrag(false)}>
+      <button type="button" class="kan-card-main" onClick={onToggle} aria-expanded={open}>
+        <span class="kan-title">{t.title}</span>
+        {t.description && <span class="kan-desc">{t.description}</span>}
+        <span class="kan-meta">
+          <span>{who ? who.roleTitle : '没有指派'}</span>
+          {t.priority === 'high' && t.status !== 'done' && <span class="kan-high">优先</span>}
+          <span class="kan-time">{ago(t.updatedAt)}</span>
+        </span>
+      </button>
+      {open && <TaskEdit t={t} detail={detail} onUpdate={onUpdate} onDelete={onDelete} />}
+    </article>
+  );
+}
+
+// ---------- the conversation ----------
+
+const MAIL_STATE: Record<string, string> = { queued: '等它空闲', paused: '已暂停，恢复后送达', failed: '没有送到', cancelled: '已取消', expired: '过期未送' };
+
+/** Long texts open on request. */
+function Words({ text }: { text: string }) {
+  const long = text.length > 360 || text.split('\n').length > 8;
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <div class={`talk-words${long && !open ? ' cut' : ''}`}>{text}</div>
+      {long && (
+        <button type="button" class="link small" onClick={() => setOpen(!open)}>
+          {open ? '收起' : '展开全文'}
+        </button>
+      )}
+    </>
+  );
+}
+
+/**
+ * Who said what to whom, by the names in the team. What the server itself delivers (the rules for a new
+ * member, each copy of a message to several) is left out: the event that caused it says it once.
+ */
+export const spoken = (e: ProjectTimelineEntry) => e.source !== 'mail' || !!e.fromId;
+
+export function Talk({ entry: e, detail, onOpenSession }: { entry: ProjectTimelineEntry; detail: ProjectDetail; onOpenSession: (sessionId: number) => void }) {
+  const byName = (name: string) => detail.members.find((m) => m.roleTitle === name || m.sessionName === name || name === `${m.roleTitle}(${m.sessionName})`);
+  const nameOf = (name: string) => byName(name)?.roleTitle ?? name.replace(/^(.+?)\(.+\)$/, '$1');
+  if (e.kind === 'system') {
+    const plain = detail.members.reduce((t, m) => (m.sessionName ? t.replaceAll(`(${m.sessionName})`, '').replaceAll(m.sessionName, m.roleTitle) : t), e.text || e.title);
+    return (
+      <p class="talk-note">
+        {plain} <time>{ago(e.at)}</time>
+      </p>
+    );
+  }
+  const from = e.fromId ? (detail.members.find((m) => m.sessionId === e.fromId) ?? byName(e.from)) : byName(e.from);
+  const to = e.source === 'mail' ? [detail.members.find((m) => m.sessionId === e.toId)?.roleTitle ?? nameOf(e.to || '')] : (e.targets ?? []).map(nameOf);
+  const everyone = to.length > 1 && to.length >= detail.members.length;
+  const what = e.kind === 'meeting' ? '开会' : e.kind === 'decision' ? '定下' : e.ask ? '提问' : '';
+  const state = e.status && e.status !== 'sent' ? (MAIL_STATE[e.status] ?? e.status) : '';
+  const mine = !from;
+  return (
+    <article class={`talk ${mine ? 'mine' : e.kind === 'report' ? 'report' : 'said'}`}>
+      {from && <Face agent={from.agent} status={from.status} />}
+      <div class="talk-main">
+        <div class="talk-head">
+          {from ? (
+            <button type="button" class="talk-who" disabled={from.sessionId === null} onClick={() => from.sessionId !== null && onOpenSession(from.sessionId)} title="打开对话">
+              {from.roleTitle}
+            </button>
+          ) : (
+            <span class="talk-who">{e.from && !['用户', detail.name].includes(e.from) ? nameOf(e.from) : '你'}</span>
+          )}
+          <span class="talk-to">{e.kind === 'report' ? '向你汇报' : `${what ? `${what}，` : ''}发给${everyone ? '全体' : ` ${to.join('、')}`}`}</span>
+          {state && <span class="talk-state">{state}</span>}
+          <time>{ago(e.at)}</time>
+        </div>
+        <div class="talk-body">
+          {e.title && e.kind !== 'broadcast' && e.title !== '圆桌会议' && <b class="talk-title">{e.title}</b>}
+          <Words text={e.text} />
+        </div>
+      </div>
+    </article>
+  );
+}

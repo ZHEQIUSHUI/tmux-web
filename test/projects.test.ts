@@ -12,6 +12,7 @@ import { notices, type Notice } from '../src/server/notify.js';
 import {
   addProjectMember,
   agentBoard,
+  setBoardParts,
   agentBroadcast,
   agentDismiss,
   agentHire,
@@ -891,6 +892,31 @@ test('a team of one lead: it takes on whom it needs, as asked or on its own, no 
     const task = createTask(user, d.id, { title: '导出接口', assigneeMemberId: dev.id, status: 'doing' });
     const b = getProjectDetail(user, d.id).board!;
     assert.deepEqual([b.stage, b.now, b.next, b.risk, b.by], ['开发中', '接口做完', '联调', '', '负责人']);
+    // the plan: days of tasks, which the lead sets and the chart is drawn from
+    assert.equal(task.startOn.length, 10); // work under way has a first day
+    assert.match(told(lead.id), /把住项目的总体方向[^]*甘特图不是必要的/);
+    assert.throws(() => agentTasks(at(dev.sessionId!), 'update', { id: task.id, due: '2026-01-09' }), /排期由主联系人/);
+    assert.throws(() => agentTasks(at(lead.id), 'update', { id: task.id, start: '2026-02-30' }), /看不懂/);
+    assert.throws(() => agentTasks(at(lead.id), 'update', { id: task.id, start: '2026-01-09', due: '2026-01-05' }), /早于/);
+    const planned = agentTasks(at(lead.id), 'update', { id: task.id, start: '2026-01-05', due: '2026/1/9' }).task!;
+    assert.deepEqual([planned.startOn, planned.dueOn, planned.doneAt], ['2026-01-05', '2026-01-09', 0]);
+    assert.ok(agentTasks(at(dev.sessionId!), 'done', { id: task.id }).task!.doneAt > 0);
+    assert.deepEqual(((t) => [t.doneAt, t.dueOn])(agentTasks(at(dev.sessionId!), 'update', { id: task.id, status: 'doing' }).task!), [0, '2026-01-09']);
+    agentBoard(at(lead.id), { action: 'set', aim: '先稳后快' });
+    assert.equal(getProjectDetail(user, d.id).board!.aim, '先稳后快');
+    // what is on it is the lead's choice: the parts, their order, blocks of its own
+    assert.deepEqual(getProjectDetail(user, d.id).board!.show, ['概况', '任务']);
+    assert.throws(() => agentBoard(at(dev.sessionId!), { action: 'add', name: '测速', text: 'x' }), /由主联系人/);
+    assert.throws(() => agentBoard(at(lead.id), { action: 'set', show: '测速' }), /没有「测速」/);
+    agentBoard(at(lead.id), { action: 'add', name: '测速', text: '|模型|速度|\n|-|-|\n|a|1|' });
+    agentBoard(at(lead.id), { action: 'set', show: '测速，概况,甘特图' });
+    const shown = getProjectDetail(user, d.id).board!;
+    assert.deepEqual([shown.show, shown.blocks.length, shown.aim], [['测速', '概况', '甘特图'], 1, '先稳后快']);
+    agentBoard(at(lead.id), { action: 'del', name: '测速' });
+    assert.deepEqual(getProjectDetail(user, d.id).board!.show, ['概况', '甘特图']);
+    const mine = setBoardParts(user, d.id, { show: ['成本', '任务'], blocks: [{ name: '成本', text: '本周 3 元' }] }).board!;
+    assert.deepEqual([mine.show, mine.blocks[0].text, mine.by, mine.stage], [['成本', '任务'], '本周 3 元', '负责人', '开发中']);
+    assert.throws(() => setBoardParts(user, d.id, { blocks: [{ name: '任务', text: 'x' }] }), /自带/);
     assert.match(agentBoard(at(dev.sessionId!)).text, new RegExp(`当前阶段：开发中[^]*开发\\t.*#${task.id} 导出接口（进行中）`));
     await syncProjectDocs(d.id);
     assert.match(fs.readFileSync(path.join(workDir, '.tw-project', 'BOARD.md'), 'utf8'), /下一步：联调[^]*导出接口/);
