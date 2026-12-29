@@ -153,6 +153,8 @@ export interface ProjectMemberRow {
   agent: 'agy' | 'claude' | 'codex';
   args: string;
   worktree_branch: string;
+  /** 0: must not start subagents */
+  subagents: number;
   position: number;
   created_at: number;
 }
@@ -432,6 +434,7 @@ db.transaction(() => {
       select uid, owner_id, from_id, from_name, to_id, to_name, text, urgent, status, error, created_at, sent_at from agent_mail_1; drop table agent_mail_1`);
 })();
 addColumn('agent_mail', 'batch', 'alter table agent_mail add column batch text');
+addColumn('project_members', 'subagents', 'alter table project_members add column subagents integer not null default 1');
 
 /** `wanted`, or with -1, -2 … if the user has a session of that name already (names are addresses for agents). */
 export function freeName(ownerId: number, wanted: string, exceptId = 0): string {
@@ -590,12 +593,13 @@ export const q = {
   projectMemberById: db.prepare<[number], ProjectMemberRow>('select * from project_members where id = ?'),
   projectMemberBySession: db.prepare<[number], ProjectMemberRow>('select * from project_members where session_id = ?'),
   insertProjectMember: db.prepare(
-    `insert into project_members (project_id, session_id, role_key, role_title, duty, agent, args, worktree_branch, position, created_at)
-     values (@project_id, @session_id, @role_key, @role_title, @duty, @agent, @args, @worktree_branch, @position, @created_at)`,
+    `insert into project_members (project_id, session_id, role_key, role_title, duty, agent, args, worktree_branch, subagents, position, created_at)
+     values (@project_id, @session_id, @role_key, @role_title, @duty, @agent, @args, @worktree_branch, @subagents, @position, @created_at)`,
   ),
   updateProjectMember: db.prepare(
     `update project_members set role_key = @role_key, role_title = @role_title, duty = @duty, worktree_branch = @worktree_branch where id = @id`,
   ),
+  setMemberSubagents: db.prepare('update project_members set subagents = ?, args = ? where id = ?'),
   deleteProjectMember: db.prepare('delete from project_members where id = ?'),
 
   projectTasks: db.prepare<[number], ProjectTaskRow>('select * from project_tasks where project_id = ? order by updated_at desc, id desc'),

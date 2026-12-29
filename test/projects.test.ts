@@ -12,6 +12,7 @@ import { notices, type Notice } from '../src/server/notify.js';
 import {
   addProjectMember,
   agentBroadcast,
+  argsWithSubagents,
   agentInfo,
   agentReport,
   agentTasks,
@@ -32,6 +33,7 @@ import {
   renderBoardMd,
   renderProjectMd,
   renderVaultMd,
+  setMemberSubagents,
   setProjectSessionOpsForTest,
   setProjectStatus,
   syncProjectDocs,
@@ -60,6 +62,7 @@ const localHostId = Number(
 
 function installMockSessions() {
   const deleted: { id: number; removeWorktree?: boolean | 'clean' }[] = [];
+  const restarted: number[] = [];
   setProjectSessionOpsForTest({
     resolveSessionCwd: async (_host, cwd) => cwd || '/tmp',
     createSession: async (owner, input) => {
@@ -73,9 +76,13 @@ function installMockSessions() {
       deleted.push({ id, removeWorktree: opts?.removeWorktree });
       q.deleteSession.run(id);
     },
+    restartSession: async (id, args) => {
+      restarted.push(id);
+      if (args !== undefined) db.prepare('update sessions set args = ? where id = ?').run(args, id);
+    },
     updateSessionAutoContinue: () => null,
   });
-  return { deleted };
+  return { deleted, restarted };
 }
 
 function makeDirectSession(ownerId: number, name: string, agent: 'agy' | 'claude' | 'codex' | 'bash' = 'claude') {
@@ -551,6 +558,56 @@ test('BOARD.md ends up with the last of many quick changes', async () => {
     const board = fs.readFileSync(path.join(workDir, '.tw-project', 'BOARD.md'), 'utf8');
     assert.match(board, /第 12 版/);
     assert.deepEqual(fs.readdirSync(path.join(workDir, '.tw-project')).filter((f) => f.endsWith('.tmp')), []);
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('subagents: by role unless said otherwise, enforced by start options, changed one member at a time', async () => {
+  const off = '--disallowedTools Agent,Task,Workflow';
+  assert.equal(argsWithSubagents('claude', '--model opus', false), `--model opus ${off}`);
+  assert.equal(argsWithSubagents('claude', `--model opus ${off}`, false), `--model opus ${off}`);
+  assert.equal(argsWithSubagents('claude', `${off} --model opus`, true), '--model opus');
+  assert.equal(argsWithSubagents('codex', '', false), '--yolo --disable multi_agent --disable multi_agent_v2', 'keeps the defaults of a session without options');
+  assert.equal(argsWithSubagents('agy', '--effort high', false), '--effort high');
+
+  const { restarted } = installMockSessions();
+  const user = makeUser();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-sub-'));
+  try {
+    const d = await createProject(user, {
+      name: '子任务',
+      hostId: localHostId,
+      cwd: workDir,
+      members: [
+        { roleKey: 'pm', roleTitle: '经理', agent: 'claude' },
+        { roleKey: 'dev', roleTitle: '开发', agent: 'claude', useWorktree: false },
+        { roleKey: 'info', roleTitle: '资料', agent: 'agy' },
+        { roleKey: 'info', roleTitle: '数据', agent: 'codex', subagents: true },
+      ],
+    });
+    const of = (x: typeof d, title: string) => x.members.find((m) => m.roleTitle === title)!;
+    assert.deepEqual(d.members.map((m) => [m.roleTitle, m.subagents]), [['经理', false], ['开发', true], ['资料', false], ['数据', true]]);
+    assert.ok(q.sessionById.get(of(d, '经理').sessionId!)!.args.includes(off));
+    assert.ok(!q.sessionById.get(of(d, '开发').sessionId!)!.args.includes(off));
+
+    // Claude: its session restarts with the new options, nobody else's does
+    const dev = of(d, '开发');
+    const d2 = await setMemberSubagents(user, d.id, dev.id, false);
+    assert.equal(of(d2, '开发').subagents, false);
+    assert.deepEqual(restarted, [dev.sessionId]);
+    assert.ok(q.sessionById.get(dev.sessionId!)!.args.includes(off));
+    await setMemberSubagents(user, d.id, dev.id, false);
+    assert.equal(restarted.length, 1, 'no change, no restart');
+    // AGY has no such option: it is told, not restarted
+    const d3 = await setMemberSubagents(user, d.id, of(d, '资料').id, true);
+    assert.equal(of(d3, '资料').subagents, true);
+    assert.equal(restarted.length, 1);
+    await assert.rejects(() => setMemberSubagents(makeUser(), d.id, dev.id, true), /无权|不存在/);
+    await syncProjectDocs(d.id);
+    assert.match(fs.readFileSync(path.join(workDir, '.tw-project', 'PROJECT.md'), 'utf8'), /开发 \(dev\).*不许开子 Agent/);
   } finally {
     setProjectSessionOpsForTest();
     await docsSettled();

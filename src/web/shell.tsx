@@ -13,6 +13,7 @@ import { PreviewView } from './preview';
 import { FilePreviewPage, FilesView } from './files-view';
 import { StatsModal } from './stats-view';
 import { FeedModal } from './feed';
+import { DocsModal } from './docs';
 import { NewProjectModal, ProjectView } from './projects';
 import { clearSessionSnapshot, readSessionSnapshot, saveSessionSnapshot } from './session-store';
 
@@ -198,7 +199,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     setNewAt({ hostId, cwd });
     setModal('new');
   };
-  const [modal, setModal] = useState<'new' | 'new-project' | 'admin' | 'password' | 'menu' | 'tokens' | 'stats' | 'quick' | 'feed' | 'mail' | null>(null);
+  const [modal, setModal] = useState<'new' | 'new-project' | 'admin' | 'password' | 'menu' | 'tokens' | 'stats' | 'quick' | 'feed' | 'mail' | 'docs' | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [currentProject, setCurrentProject] = useState<number | null>(null);
   const loadProjects = useCallback(async () => {
@@ -665,7 +666,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
         onClose={(key) => setToasts((t) => t.filter((x) => x.key !== key))}
       />
       {editFolder !== undefined && <FolderModal folder={editFolder} onClose={() => setEditFolder(undefined)} />}
-      {modal === 'menu' && <MenuSheet me={me} onClose={() => setModal(null)} onAdmin={() => setModal('admin')} onPassword={() => setModal('password')} onTokens={() => setModal('tokens')} onMail={() => setModal('mail')} onLogout={logout} />}
+      {modal === 'menu' && <MenuSheet me={me} onClose={() => setModal(null)} onAdmin={() => setModal('admin')} onPassword={() => setModal('password')} onTokens={() => setModal('tokens')} onMail={() => setModal('mail')} onDocs={() => setModal('docs')} onLogout={logout} />}
       {modal === 'new' && (
         <NewSession
           me={me}
@@ -703,6 +704,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           }}
         />
       )}
+      {modal === 'docs' && <DocsModal onClose={() => setModal(null)} />}
       {modal === 'tokens' && <TokensModal onClose={() => setModal(null)} />}
       {modal === 'stats' && <StatsModal onClose={() => setModal(null)} />}
       {modal === 'feed' && (

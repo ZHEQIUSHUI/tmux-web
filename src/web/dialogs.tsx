@@ -1060,12 +1060,14 @@ const ARG_PRESETS: Partial<Record<keyof typeof AGENT_LABEL, ArgPreset[]>> = {
     { arg: '--model fable', label: 'Fable', group: 'model' },
     { arg: '--effort high', label: '思考 high', group: 'effort' },
     { arg: '--effort max', label: '思考 max', group: 'effort' },
+    { arg: '--disallowedTools Agent,Task,Workflow', label: '禁止子 Agent' },
   ],
   codex: [
     { arg: '--yolo', label: 'YOLO（跳过确认）', group: 'perm', danger: true },
     { arg: '--dangerously-bypass-approvals-and-sandbox', label: '跳过确认和沙箱', group: 'perm', danger: true },
     { arg: '-s workspace-write', label: '可写工作区沙箱', group: 'perm' },
     { arg: '--search', label: '联网搜索' },
+    { arg: '--disable multi_agent --disable multi_agent_v2', label: '禁止子 Agent' },
   ],
   agy: [
     { arg: '--dangerously-skip-permissions', label: '跳过所有确认', group: 'perm', danger: true },

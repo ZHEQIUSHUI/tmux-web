@@ -93,6 +93,18 @@ echo 内容 | tw send <会话名> -  从标准输入读
 
 对话条目里 `from: {name, id}` 表示这条 `user` 消息来自别的 agent（`id` 为 `null` 表示脚本，或那个会话已删除）。
 
+## 资料库
+
+常发给 agent 的信息，按账号存在这台 tmux-web 上（不同设备之间不同步）。网页上从输入框旁的回形针里选。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `docs?q=<关键词>` | 列表，置顶的在前，其余按最近使用排：`[{id, title, category, preview, length, secret, pinned, updatedAt}]`；`secret` 的不给 `preview` |
+| GET | `docs/:id` | 完整内容，多一个 `content` |
+| POST | `docs/:id/use` | 同上，并记为刚用过 |
+| POST / PUT | `docs` / `docs/:id` | 新建 / 修改：`{title, content, category?, secret?, pinned?}`，内容最多 20 万字 |
+| DELETE | `docs/:id` | 删除 |
+
 ## 文件（只读）
 
 路径相对于会话的工作目录（`path` 为空就是工作目录本身）。只读权限的人只能访问工作目录里面；绝对路径、`~` 和 `..` 需要操作权限。

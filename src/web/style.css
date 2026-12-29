@@ -1963,6 +1963,7 @@ a.btn {
 }
 .sheet-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin-top: 8px;
 }
 .sheet-list button {
@@ -5540,6 +5541,15 @@ button,
 .proj-tpl-desc {
   margin: 0;
 }
+.proj-everyone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.proj-everyone .chip {
+  padding: 3px 10px;
+}
 
 .proj-roster-list {
   display: flex;
@@ -6578,6 +6588,10 @@ button,
     flex: 1;
     width: auto;
   }
+  /* no room: it is among the member's options */
+  .proj-spawn {
+    display: none;
+  }
   .proj-icon-act {
     width: 34px;
     height: 34px;
@@ -6593,4 +6607,103 @@ button,
   .cbar-fill {
     transition: none !important;
   }
+}
+
+/* the library of things to give agents */
+.docs-bar {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.docs-bar input[type='search'] {
+  flex: 1;
+  min-width: 0;
+}
+.docs-bar button {
+  flex: none;
+}
+.docs-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.docs-cats .chip {
+  padding: 3px 10px;
+}
+.docs-keep {
+  margin-top: 10px;
+}
+.docs-list {
+  margin-top: 8px;
+}
+.docs-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+}
+.docs-row > .link {
+  flex: none;
+  padding: 8px 0;
+}
+.docs-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  padding: 10px 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+}
+.docs-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.docs-title b,
+.docs-preview,
+.doc-short-t,
+.doc-short-p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docs-title .tag {
+  flex: none;
+}
+.docs-none {
+  padding: 18px 2px;
+}
+.doc-content {
+  font-family: var(--mono, monospace);
+  font-size: 13px;
+  resize: vertical;
+}
+.doc-foot {
+  display: flex;
+  gap: 8px;
+}
+.sheet-list .doc-short {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 4px 10px 14px;
+  font-size: 15px;
+}
+.doc-short svg {
+  flex: none;
+  width: 16px;
+  color: var(--dim);
+}
+.doc-short-t {
+  flex: none;
+  max-width: 55%;
+}
+.doc-short-p {
+  flex: 1;
+  min-width: 0;
 }

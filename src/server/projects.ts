@@ -17,6 +17,7 @@ import {
   type UserRow,
 } from './db.js';
 import { getHost } from './host.js';
+import { config } from './config.js';
 import { HttpError } from './http.js';
 import { dispatch, pump, resumeSessionMail, send as sendMail } from './mail.js';
 import { push } from './notify.js';
@@ -32,6 +33,7 @@ import {
   hub,
   normalizeSessionCwd,
   resolveSessionCwd,
+  restartSession,
   updateSessionAutoContinue,
 } from './sessions.js';
 
@@ -55,6 +57,8 @@ export interface ProjectTemplate {
     roleTitle: string;
     agent: 'agy' | 'claude' | 'codex';
     useWorktree: boolean;
+    /** left out: as the role has it */
+    subagents?: boolean;
     worktreeBranch?: string;
     duty: string;
   }[];
@@ -71,6 +75,7 @@ export interface ProjectMemberInfo {
   agent: 'agy' | 'claude' | 'codex';
   args: string;
   worktreeBranch: string;
+  subagents: boolean;
   status: AgentStatus;
   activityAt: number;
   position: number;
@@ -289,7 +294,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     members: [
         { roleKey: 'pm', roleTitle: '研究负责人', agent: 'claude', useWorktree: false, duty: `负责定问题、指标和最低要求，先用小规模试验筛掉不行的路线，再投入长时间训练。每轮实验写清：为什么做、结果如何、下一步。${LEAD}` },
         { roleKey: 'research', roleTitle: '论文与开源调研', agent: 'agy', useWorktree: false, duty: '负责查找论文、开源项目和公开数据集。每个方案列出：效果、速度、硬件要求、许可证能否商用、代码和权重是否真的放出来了，并附链接。分清论文自称的和别人复现的，最后给一个推荐。' },
-        { roleKey: 'info', roleTitle: '数据工程', agent: 'claude', useWorktree: false, duty: '负责数据收集、清洗、标注检查和划分。训练、验证、测试之间不能有重复或同一场景的图片；记录来源、许可证和数量。改动数据集就换版本号，不覆盖旧版。' },
+        { roleKey: 'info', roleTitle: '数据工程', agent: 'claude', useWorktree: false, subagents: true, duty: '负责数据收集、清洗、标注检查和划分。训练、验证、测试之间不能有重复或同一场景的图片；记录来源、许可证和数量。改动数据集就换版本号，不覆盖旧版。' },
         { roleKey: 'dev', roleTitle: '训练与部署', agent: 'claude', useWorktree: true, duty: '负责模型实现、训练、导出和端上部署。开跑前确认显卡没有别人在用、磁盘够用，先小规模跑通再正式训练；每次实验保存配置和随机种子，长任务放后台，异常时尽早停下。' },
         { roleKey: 'qa', roleTitle: '独立评测', agent: 'codex', useWorktree: false, duty: '负责用固定的测试集和自己的评测脚本复核结果，不直接采用训练日志里的数字。除了总分，还要看难例、误报和漏报，并给出有代表性的失败图片；导出和量化后的模型要重新测一遍。' },
     ],
@@ -369,6 +374,7 @@ const defaultSessionOps = {
   createSession,
   deleteSession,
   resolveSessionCwd,
+  restartSession,
   updateSessionAutoContinue,
 };
 let sessionOps = { ...defaultSessionOps };
@@ -376,6 +382,33 @@ let sessionOps = { ...defaultSessionOps };
 /** Test-only hook to avoid spawning real tmux processes in unit tests. */
 export function setProjectSessionOpsForTest(overrides?: Partial<typeof defaultSessionOps>) {
   sessionOps = overrides ? { ...defaultSessionOps, ...overrides } : { ...defaultSessionOps };
+}
+
+// ---------- may a member start subagents ----------
+
+/** What takes the tools for it away. AGY has no such option: it is only told (see SUBAGENT_RULE). */
+const NO_SUBAGENTS: Partial<Record<string, string>> = {
+  claude: '--disallowedTools Agent,Task,Workflow',
+  codex: '--disable multi_agent --disable multi_agent_v2',
+};
+const SUBAGENT_RULE = '用户不允许你开子 Agent（包括工作流和蜂群一类会再开 agent 的工具）：自己做，或者用 tw 找队友';
+
+/** The same start options, with subagents allowed or not. */
+export function argsWithSubagents(agent: string, args: string, allowed: boolean): string {
+  const flag = NO_SUBAGENTS[agent];
+  if (!flag) return args;
+  const rest = ` ${args.trim().replace(/\s+/g, ' ')} `.replace(` ${flag} `, ' ').trim();
+  if (allowed) return rest;
+  // no options of its own means the server's defaults, which would no longer apply
+  return `${rest || (agent === 'codex' ? config.codexArgs.trim() : '')} ${flag}`.trim();
+}
+
+/** These coordinate and keep records rather than build: no subagents unless the person allows it. */
+const COORDINATORS = new Set<ProjectRoleKey>(['pm', 'info']);
+
+function maySpawn(m: ProjectMemberRow, sess: SessionRow | undefined): boolean {
+  const flag = NO_SUBAGENTS[m.agent];
+  return flag && sess ? !` ${sess.args} `.includes(` ${flag} `) : !!m.subagents;
 }
 
 // ---------- validation & formatting helpers ----------
@@ -661,6 +694,7 @@ export function getProjectDetail(user: UserRow, projectId: number): ProjectDetai
       agent: m.agent,
       args: m.args,
       worktreeBranch: m.worktree_branch,
+      subagents: maySpawn(m, sess),
       status: live?.status ?? 'dead',
       activityAt: live?.activityAt || sess?.created_at || m.created_at,
       position: m.position,
@@ -749,7 +783,7 @@ export function renderProjectMd(proj: ProjectRow, members: (ProjectMemberRow & {
   for (const m of members) {
     const sessName = m.sessionName ?? (m.session_id ? q.sessionById.get(m.session_id)?.name ?? '' : '');
     const dutyOne = m.duty.replace(/[\r\n|]+/g, ' ').trim();
-    lines.push(`| ${m.role_title} (${m.role_key}) | \`${sessName || '-'}\` | ${m.agent} | ${m.worktree_branch ? `\`${m.worktree_branch}\`` : '-'} | ${dutyOne} |`);
+    lines.push(`| ${m.role_title} (${m.role_key}) | \`${sessName || '-'}\` | ${m.agent}${m.subagents ? '' : '（不许开子 Agent）'} | ${m.worktree_branch ? `\`${m.worktree_branch}\`` : '-'} | ${dutyOne} |`);
   }
   lines.push(
     '',
@@ -956,6 +990,7 @@ function buildOnboardingPrompt(
     `- 角色：${me.role_title} (${me.role_key})`,
     ...(me.worktree_branch ? [`- 你的专属 Git Worktree 分支：${me.worktree_branch}`] : []),
     `- 职责：${me.duty}`,
+    ...(me.subagents ? [] : [`- 限制：${SUBAGENT_RULE}`]),
     '',
     `【团队花名册】`,
     rosterLines,
@@ -983,6 +1018,8 @@ export interface CreateProjectMemberInput {
   args?: string;
   useWorktree?: boolean;
   worktreeBranch?: string;
+  /** may start subagents; left out: as the role has it (not a PM, not an info keeper) */
+  subagents?: boolean;
   autoContinue?: unknown;
 }
 
@@ -1003,10 +1040,11 @@ function normalizeMemberInput(m: CreateProjectMemberInput, idx: number, projId: 
   const roleTitle = String(m.roleTitle || preset.title).trim().slice(0, 40) || preset.title;
   const duty = String(m.duty !== undefined ? m.duty : preset.duty).trim().slice(0, 2000);
   const agent: 'agy' | 'claude' | 'codex' = VALID_AGENTS.has(m.agent as any) ? (m.agent as 'agy' | 'claude' | 'codex') : preset.defaultAgent;
-  const args = String(m.args || '').replace(/[\r\n]/g, ' ').trim().slice(0, 500);
+  const subagents = typeof m.subagents === 'boolean' ? m.subagents : !COORDINATORS.has(roleKey);
+  const args = argsWithSubagents(agent, String(m.args || '').replace(/[\r\n]/g, ' ').trim().slice(0, 400), subagents);
   const useWorktree = typeof m.useWorktree === 'boolean' ? m.useWorktree : preset.defaultWorktree;
   const worktreeBranch = useWorktree ? String(m.worktreeBranch || '').trim().slice(0, 100) || `proj-${projId}-${branchSlug(roleKey, idx)}` : '';
-  return { roleKey, roleTitle, duty, agent, args, useWorktree, worktreeBranch, autoContinue: m.autoContinue };
+  return { roleKey, roleTitle, duty, agent, args, subagents, useWorktree, worktreeBranch, autoContinue: m.autoContinue };
 }
 
 export async function createProject(user: UserRow, input: CreateProjectInput): Promise<ProjectDetail> {
@@ -1091,6 +1129,7 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
           agent: m.agent,
           args: m.args,
           worktree_branch: m.worktreeBranch,
+          subagents: Number(m.subagents),
           position: i,
           created_at: now,
         }).lastInsertRowid,
@@ -1229,6 +1268,7 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
   let agent: 'agy' | 'claude' | 'codex';
   let args: string;
   let worktreeBranch: string;
+  let subagents = true; // of a session that joins: as its options have it
 
   if (input.sessionId) {
     const found = q.sessionById.get(Number(input.sessionId));
@@ -1288,6 +1328,7 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
     agent = m.agent;
     args = m.args;
     worktreeBranch = m.worktreeBranch;
+    subagents = m.subagents;
   }
 
   const memberId = Number(
@@ -1300,6 +1341,7 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
       agent,
       args,
       worktree_branch: worktreeBranch,
+      subagents: Number(subagents),
       position: nextPos,
       created_at: now,
     }).lastInsertRowid,
@@ -1368,6 +1410,34 @@ export function updateProjectMember(
     if (live) live.row.note = note;
   }
 
+  q.touchProject.run(Date.now(), proj.id);
+  void syncProjectDocs(proj.id);
+  hub.emit('list');
+  return getProjectDetail(user, proj.id);
+}
+
+/**
+ * Allows or forbids a member to start subagents. Its options only count from the start of the agent, so
+ * its session is restarted (the conversation goes on); AGY is told instead.
+ */
+export async function setMemberSubagents(user: UserRow, projectId: number, memberId: number, allowed: boolean): Promise<ProjectDetail> {
+  const proj = projectFor(user, projectId);
+  const member = q.projectMemberById.get(memberId);
+  if (!member || member.project_id !== proj.id) throw new HttpError(404, '成员不存在');
+  const sess = member.session_id ? q.sessionById.get(member.session_id) : undefined;
+  if (maySpawn(member, sess) === allowed) return getProjectDetail(user, proj.id);
+  if (sess && accessOf(user, sess) !== 'control') throw new HttpError(403, '没有这个会话的控制权限');
+
+  if (sess && NO_SUBAGENTS[member.agent]) {
+    if (sess.adopted) throw new HttpError(400, `「${sess.name}」是接管的会话，请在它的会话设置里改启动参数`);
+    const args = argsWithSubagents(member.agent, sess.args, allowed);
+    if (args.length > 500) throw new HttpError(400, '启动参数太长');
+    await sessionOps.restartSession(sess.id, args);
+    q.setMemberSubagents.run(Number(allowed), args, member.id);
+  } else {
+    q.setMemberSubagents.run(Number(allowed), argsWithSubagents(member.agent, member.args, allowed), member.id);
+    if (sess) void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` }, sess.name, allowed ? '用户现在允许你开子 Agent 了。不用回复。' : `从现在起：${SUBAGENT_RULE}。不用回复。`));
+  }
   q.touchProject.run(Date.now(), proj.id);
   void syncProjectDocs(proj.id);
   hub.emit('list');

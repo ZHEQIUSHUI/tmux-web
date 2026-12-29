@@ -305,6 +305,14 @@ function buildMemberArgs(agent: ProjectAgent, skipConfirm: boolean, extraArgs: s
   return joined || undefined;
 }
 
+/** Those who build may start subagents; a PM or info keeper has no need to (the server has the same rule). */
+const roleSpawns = (role: ProjectRoleKey) => role !== 'pm' && role !== 'info';
+
+/** How firmly "no subagents" holds. */
+function subagentNote(agent: ProjectAgent): string {
+  return agent === 'agy' ? 'AGY 没有关闭子 Agent 的开关：不允许时写进它的职责，不能强制' : '不允许时，会从它手里拿掉开子 Agent 的工具';
+}
+
 function buildAutoContinue(enabled: boolean): AutoContinueConfig | undefined {
   if (!enabled) return undefined;
   return { enabled: true, intervalMin: 30, prompt: '继续', maxRetries: 16 };
@@ -328,6 +336,7 @@ interface MemberDraft {
   useWorktree: boolean;
   worktreeBranch: string;
   autoContinue: boolean;
+  subagents: boolean;
   duty: string;
   expanded: boolean;
 }
@@ -340,6 +349,7 @@ function makeDraft(
     agent: ProjectAgent;
     useWorktree: boolean;
     worktreeBranch?: string;
+    subagents?: boolean;
     duty: string;
   },
   expanded = false,
@@ -354,6 +364,7 @@ function makeDraft(
     useWorktree: src.useWorktree,
     worktreeBranch: src.worktreeBranch ?? '',
     autoContinue: false,
+    subagents: src.subagents ?? roleSpawns(src.roleKey),
     duty: src.duty,
     expanded,
   };
@@ -375,6 +386,8 @@ export function NewProjectModal({
   const [selectedTpl, setSelectedTpl] = useState<string>(FALLBACK_TEMPLATES[0].id);
   const [members, setMembers] = useState<MemberDraft[]>(() => FALLBACK_TEMPLATES[0].members.map((m) => makeDraft(m)));
   const touchedMembersRef = useRef(false);
+  // one CLI for everybody ('' = as the template has it): not every machine has all of them
+  const [everyone, setEveryone] = useState<ProjectAgent | ''>('');
 
   const [hosts] = useHosts();
   const [hostId, setHostId] = useState<number | null>(null);
@@ -461,7 +474,21 @@ export function NewProjectModal({
       return;
     }
     const tpl = templates.find((t) => t.id === tplId);
-    if (tpl) setMembers(tpl.members.map((m) => makeDraft(m)));
+    if (tpl) setMembers(tpl.members.map((m) => makeDraft(everyone ? { ...m, agent: everyone } : m)));
+  };
+
+  const useEverywhere = (agent: ProjectAgent | '') => {
+    touchedMembersRef.current = true;
+    setEveryone(agent);
+    // back to the template's own: by title, as members may have been added, renamed or removed
+    const own = templates.find((t) => t.id === selectedTpl)?.members ?? [];
+    setMembers((prev) =>
+      prev.map((m) => ({
+        ...m,
+        agent: agent || (own.find((o) => o.roleTitle === m.roleTitle) ?? own.find((o) => o.roleKey === m.roleKey))?.agent || roles.find((r) => r.key === m.roleKey)?.defaultAgent || m.agent,
+        extraArgs: '', // options of another CLI would keep it from starting
+      })),
+    );
   };
 
   const addMember = (key: ProjectRoleKey) => {
@@ -479,7 +506,7 @@ export function NewProjectModal({
         {
           roleKey: preset.key,
           roleTitle: title,
-          agent: preset.defaultAgent,
+          agent: everyone || preset.defaultAgent,
           useWorktree: preset.defaultWorktree,
           duty: preset.duty,
         },
@@ -533,6 +560,7 @@ export function NewProjectModal({
           useWorktree: m.useWorktree || undefined,
           worktreeBranch: m.useWorktree && m.worktreeBranch.trim() ? m.worktreeBranch.trim() : undefined,
           autoContinue: buildAutoContinue(m.autoContinue),
+          subagents: m.subagents,
         })),
       });
       onCreated(res.id);
@@ -679,6 +707,15 @@ export function NewProjectModal({
             </p>
           )}
 
+          <div class="proj-everyone" role="group" aria-label="全员使用">
+            <span class="dim small">全员使用</span>
+            {[{ value: '' as const, label: '按预设' }, ...PROJECT_AGENTS].map((a) => (
+              <button type="button" key={a.value} class={`chip${everyone === a.value ? ' on' : ''}`} aria-pressed={everyone === a.value} onClick={() => useEverywhere(a.value)}>
+                {a.label}
+              </button>
+            ))}
+          </div>
+
           <div class="proj-roster-list">
             {members.map((m) => (
               <div class={`proj-roster-row${m.expanded ? ' expanded' : ''}`} key={m.uid}>
@@ -713,6 +750,15 @@ export function NewProjectModal({
                   >
                     <Svg.branch />
                     <span>分支</span>
+                  </button>
+                  <button
+                    type="button"
+                    class={`proj-mini-toggle proj-spawn${m.subagents ? ' on' : ''}`}
+                    onClick={() => updateMember(m.uid, { subagents: !m.subagents })}
+                    title={`${m.subagents ? '允许' : '不允许'}开子 Agent（点击切换）。${subagentNote(m.agent)}`}
+                    aria-pressed={m.subagents}
+                  >
+                    <span>子 Agent</span>
                   </button>
                   <button
                     type="button"
@@ -753,6 +799,14 @@ export function NewProjectModal({
                           onChange={(e) => updateMember(m.uid, { autoContinue: (e.target as HTMLInputElement).checked })}
                         />
                         <span>API 报错自动继续（30m）</span>
+                      </label>
+                      <label class="proj-check" title={subagentNote(m.agent)}>
+                        <input
+                          type="checkbox"
+                          checked={m.subagents}
+                          onChange={(e) => updateMember(m.uid, { subagents: (e.target as HTMLInputElement).checked })}
+                        />
+                        <span>允许开子 Agent{!m.subagents && m.agent === 'agy' ? '（AGY 只能口头约束）' : ''}</span>
                       </label>
                     </div>
                     {m.useWorktree && (
@@ -884,6 +938,7 @@ function AddMemberModal({
   const [useWorktree, setUseWorktree] = useState(true);
   const [worktreeBranch, setWorktreeBranch] = useState('');
   const [autoContinue, setAutoContinue] = useState(false);
+  const [subagents, setSubagents] = useState(true);
   const [duty, setDuty] = useState(() => (roles.find((r) => r.key === 'dev') ?? FALLBACK_ROLES[2]).duty);
 
   const boundSessionIds = useMemo(() => new Set(existingMembers.map((m) => m.sessionId).filter((id): id is number => id !== null)), [existingMembers]);
@@ -914,6 +969,7 @@ function AddMemberModal({
     );
     setAgent(preset.defaultAgent);
     setUseWorktree(preset.defaultWorktree);
+    setSubagents(roleSpawns(key));
     setDuty(preset.duty);
   };
 
@@ -945,6 +1001,7 @@ function AddMemberModal({
           useWorktree: useWorktree || undefined,
           worktreeBranch: useWorktree && worktreeBranch.trim() ? worktreeBranch.trim() : undefined,
           autoContinue: buildAutoContinue(autoContinue),
+          subagents,
         };
       }
       const detail = await api<ProjectDetail>('POST', `/_tw/api/projects/${projectId}/members`, body);
@@ -1032,6 +1089,10 @@ function AddMemberModal({
                 <input type="checkbox" checked={autoContinue} onChange={(e) => setAutoContinue((e.target as HTMLInputElement).checked)} />
                 <span>API 报错自动继续</span>
               </label>
+              <label class="proj-check" title={subagentNote(agent)}>
+                <input type="checkbox" checked={subagents} onChange={(e) => setSubagents((e.target as HTMLInputElement).checked)} />
+                <span>允许开子 Agent{!subagents && agent === 'agy' ? '（AGY 只能口头约束）' : ''}</span>
+              </label>
             </div>
             {useWorktree && (
               <label>
@@ -1098,13 +1159,14 @@ function MemberEditRow({
   roles: ProjectRolePreset[];
   liveStatus: Status;
   onOpenSession: (sessionId: number) => void;
-  onSave: (memberId: number, patch: { roleKey?: ProjectRoleKey; roleTitle?: string; duty?: string; worktreeBranch?: string }) => Promise<void>;
+  onSave: (memberId: number, patch: { roleKey?: ProjectRoleKey; roleTitle?: string; duty?: string; worktreeBranch?: string; subagents?: boolean }) => Promise<void>;
   onRemove: (member: ProjectMemberInfo) => void;
 }) {
   const [roleKey, setRoleKey] = useState<ProjectRoleKey>(member.roleKey);
   const [roleTitle, setRoleTitle] = useState(member.roleTitle);
   const [duty, setDuty] = useState(member.duty);
   const [branch, setBranch] = useState(member.worktreeBranch);
+  const [subagents, setSubagents] = useState(member.subagents);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [err, setErr] = useState('');
@@ -1114,16 +1176,26 @@ function MemberEditRow({
     setRoleTitle(member.roleTitle);
     setDuty(member.duty);
     setBranch(member.worktreeBranch);
-  }, [member.id, member.roleKey, member.roleTitle, member.duty, member.worktreeBranch]);
+    setSubagents(member.subagents);
+  }, [member.id, member.roleKey, member.roleTitle, member.duty, member.worktreeBranch, member.subagents]);
 
   const dirty =
     roleKey !== member.roleKey ||
     roleTitle.trim() !== member.roleTitle ||
     duty.trim() !== member.duty ||
-    branch.trim() !== member.worktreeBranch;
+    branch.trim() !== member.worktreeBranch ||
+    subagents !== member.subagents;
 
   const save = async () => {
     if (!roleTitle.trim()) return setErr('角色名称不能为空');
+    const spawn = subagents !== member.subagents ? { subagents } : {};
+    if (
+      'subagents' in spawn &&
+      member.agent !== 'agy' &&
+      member.sessionId !== null &&
+      !confirm(`${subagents ? '允许' : '禁止'}「${member.roleTitle}」开子 Agent，要重启它的会话才能生效。${liveStatus === 'busy' ? '它正在忙，手头的事会中断。' : ''}对话会自动恢复。继续？`)
+    )
+      return;
     setSaving(true);
     setErr('');
     try {
@@ -1132,6 +1204,7 @@ function MemberEditRow({
         roleTitle: roleTitle.trim(),
         duty: duty.trim(),
         worktreeBranch: branch.trim(),
+        ...spawn,
       });
       setSaved(true);
       setTimeout(() => setSaved(false), 1800);
@@ -1190,6 +1263,10 @@ function MemberEditRow({
       <label>
         职责描述
         <textarea rows={2} value={duty} onInput={(e) => setDuty((e.target as HTMLTextAreaElement).value)} />
+      </label>
+      <label class="proj-check" title={subagentNote(member.agent)}>
+        <input type="checkbox" checked={subagents} onChange={(e) => setSubagents((e.target as HTMLInputElement).checked)} />
+        <span>允许开子 Agent{!subagents && member.agent === 'agy' ? '（AGY 只能口头约束）' : ''}</span>
       </label>
       {err && <p class="error small">{err}</p>}
       <div class="proj-member-edit-ops">
@@ -1644,7 +1721,7 @@ export function ProjectView({
 
   const saveMember = async (
     memberId: number,
-    patch: { roleKey?: ProjectRoleKey; roleTitle?: string; duty?: string; worktreeBranch?: string },
+    patch: { roleKey?: ProjectRoleKey; roleTitle?: string; duty?: string; worktreeBranch?: string; subagents?: boolean },
   ) => {
     const updated = await api<ProjectDetail>('PATCH', `/_tw/api/projects/${projectId}/members/${memberId}`, patch);
     setDetail(updated);

@@ -11,6 +11,8 @@ import { AGENT_LABEL, coarsePointer, liveStream, quotePath, store } from './lib'
 import { FilesView } from './files-view';
 import { followChat } from './streams';
 import { contactText } from './contact';
+import { DOC_INLINE, docText } from './doc-text';
+import { DocShortcuts, DocsModal, type Doc } from './docs';
 import { CopyBtn, Icon, Modal } from './ui';
 
 // ---------------- chat ----------------
@@ -2464,7 +2466,8 @@ export function Composer(props: {
     const el = ta.current;
     caret.current = el ? { start: el.selectionStart, end: el.selectionEnd, text: el.value } : null;
   };
-  const insertPaths = (paths: string[]) => {
+  const insertPaths = (paths: string[]) => insertText(paths.map(quotePath).join(' '));
+  const insertText = (what: string) => {
     const el = ta.current;
     const cur = el?.value ?? '';
     const c = caret.current;
@@ -2472,7 +2475,7 @@ export function Composer(props: {
     const [start, end] = c && c.text === cur ? [c.start, c.end] : el && document.activeElement === el ? [el.selectionStart, el.selectionEnd] : [cur.length, cur.length];
     const before = cur.slice(0, start);
     const after = cur.slice(end);
-    const piece = (before && !/\s$/.test(before) ? ' ' : '') + paths.map(quotePath).join(' ') + (!after || !/^\s/.test(after) ? ' ' : '');
+    const piece = (before && !/\s$/.test(before) ? ' ' : '') + what + (/\n$/.test(what) ? '' : !after || !/^\s/.test(after) ? ' ' : '');
     const next = before + piece + after;
     const pos = before.length + piece.length;
     update(next);
@@ -2489,6 +2492,7 @@ export function Composer(props: {
   const fileInput = useRef<HTMLInputElement>(null);
   const [attachMenu, setAttachMenu] = useState(false);
   const [picker, setPicker] = useState(false);
+  const [docs, setDocs] = useState(false);
   // each file with its progress (XHR: fetch can't tell how much of the body went out)
   const upload = (list: FileList | File[], folders: string[] = []) => {
     for (const name of folders) setFiles((fs) => [...fs, { key: Date.now() + Math.random(), name, size: 0, sent: 0, error: '文件夹不能上传，请选里面的文件' }]);
@@ -2529,6 +2533,13 @@ export function Composer(props: {
       };
       xhr.send(file);
     }
+  };
+  // from the library: into the box, or as a file if it would fill it
+  const insertDoc = (d: Doc) => {
+    setAttachMenu(false);
+    setDocs(false);
+    if (d.content.length > DOC_INLINE) upload([new File([d.content], `${d.title}.md`, { type: 'text/markdown' })]);
+    else insertText(docText(d));
   };
   const dropFile = (key: number) => {
     uploads.current.get(key)?.abort();
@@ -2605,13 +2616,14 @@ export function Composer(props: {
   // optimistic: clear the box and enqueue into the per-session strict FIFO sendQueue so rapid
   // sends or flaky networks never reorder or concatenate messages.
   // now: Claude Code's "send now" (Ctrl+X Ctrl+S) / AGY's Alt+M, into the conversation right away
-  const send = (now = false) => {
-    const raw = text.trim() ? text : hint;
+  // given: sent instead of what is in the box, which stays
+  const send = (now = false, given?: string) => {
+    const raw = given ?? (text.trim() ? text : hint);
     // Codex and Claude switch to shell mode when a message starts with "!" (old image drafts)
     const msg = props.agent === 'bash' ? raw : withoutLeadingImageBang(raw);
-    if (!msg.trim() || uploading) return;
+    if (!msg.trim() || (uploading && given === undefined)) return;
     setErr('');
-    update('');
+    if (given === undefined) update('');
     // slash commands don't show up as chat messages: no placeholder bubble for them
     // /commands and !shell lines never show up as a message of yours in the log
     // (a path like /mnt/data/... is a message, not a command)
@@ -2631,6 +2643,7 @@ export function Composer(props: {
           applySendPhase(sessionId, key, phase, error);
         } else if (phase === 'failed') {
           setErr(error || '发送失败');
+          if (given !== undefined) return;
           setText((cur) => {
             const restored = cur ? cur : msg;
             store.set(draftKey, restored || null);
@@ -2765,8 +2778,8 @@ export function Composer(props: {
           <>
             <button
               class="icon-btn attach"
-              aria-label="添加文件"
-              title="插入文件路径：服务器上的文件，或从本机上传（也可以直接粘贴截图）"
+              aria-label="添加资料或文件"
+              title="资料库里的常用信息、服务器上的文件，或从本机上传（也可以直接粘贴截图）"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
                 keepCaret();
@@ -2776,9 +2789,9 @@ export function Composer(props: {
               <Icon.clip />
             </button>
             {attachMenu && (
-              <Modal title="添加文件" onClose={() => setAttachMenu(false)}>
-                <p class="dim small">选中的文件会以路径插入输入框的光标处。本机文件也可以直接拖到对话里。</p>
+              <Modal title="添加到消息" onClose={() => setAttachMenu(false)}>
                 <div class="sheet-list">
+                  <DocShortcuts onPick={insertDoc} onAll={() => (setAttachMenu(false), setDocs(true))} />
                   <button onClick={() => (setAttachMenu(false), setPicker(true))}>
                     服务器上的文件<span class="check dim">选文件或文件夹</span>
                   </button>
@@ -2786,7 +2799,19 @@ export function Composer(props: {
                     从本机上传<span class="check dim">图片、文档等</span>
                   </button>
                 </div>
+                <p class="dim small">选中的内容会插入输入框的光标处，文件插入的是路径。本机文件也可以直接拖到对话里。</p>
               </Modal>
+            )}
+            {docs && (
+              <DocsModal
+                draft={text}
+                onClose={() => setDocs(false)}
+                onInsert={insertDoc}
+                onSend={(d) => {
+                  setDocs(false);
+                  send(false, docText(d).trimEnd());
+                }}
+              />
             )}
             {picker && (
               <Modal title="选择文件" class="picker" onClose={() => setPicker(false)}>

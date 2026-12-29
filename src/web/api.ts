@@ -128,6 +128,8 @@ export interface ProjectTemplate {
     roleTitle: string;
     agent: 'agy' | 'claude' | 'codex';
     useWorktree: boolean;
+    /** left out: as the role has it */
+    subagents?: boolean;
     worktreeBranch?: string;
     duty: string;
   }[];
@@ -144,6 +146,8 @@ export interface ProjectMemberInfo {
   agent: 'agy' | 'claude' | 'codex';
   args: string;
   worktreeBranch: string;
+  /** may start subagents */
+  subagents: boolean;
   status: Status;
   activityAt: number;
   position: number;

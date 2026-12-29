@@ -44,6 +44,7 @@ import { hostStats } from './stats.js';
 import { latestVersion, releaseFile } from './app-updates.js';
 import { notices, noticesFor, visible, visible as visibleNotice, type Notice } from './notify.js';
 import { allowMore, awaitAnswer, dispatch, MailError, markMail, send as sendMail, sendNow, peerFetch, sessionOfThread, sessionOfToken, waitingFor, whatPeerSaid } from './mail.js';
+import { deleteDoc, listDocs, readDoc, saveDoc } from './docs.js';
 import { accept, farSessions, forget, pair, unpair } from './peers.js';
 import {
   addProjectMember,
@@ -62,6 +63,7 @@ import {
   getProjectPresets,
   listProjects,
   removeProjectMember,
+  setMemberSubagents,
   setProjectStatus,
   startProjectHeartbeat,
   syncToPm,
@@ -981,6 +983,18 @@ route('GET', '/_tw/api/agent/history', (req, res, _p, url) => {
   sendJson(req, res, 200, rows.map((m) => ({ uid: m.uid, from: m.from_name, fromId: m.from_id, to: m.to_name, toId: m.to_id, text: m.text, ask: !!m.ask, answered: m.answer !== null, isAnswer: !!m.answers, status: m.status, error: m.error, at: m.created_at, sentAt: m.sent_at })));
 });
 
+// --- the library of things to give agents ---
+
+route('GET', '/_tw/api/docs', (req, res, _p, url) => sendJson(req, res, 200, listDocs(requireUser(req), url.searchParams.get('q') ?? '')));
+route('POST', '/_tw/api/docs', async (req, res) => sendJson(req, res, 200, saveDoc(requireUser(req), await readJson(req))));
+route('GET', '/_tw/api/docs/:id', (req, res, [id]) => sendJson(req, res, 200, readDoc(requireUser(req), id)));
+route('PUT', '/_tw/api/docs/:id', async (req, res, [id]) => sendJson(req, res, 200, saveDoc(requireUser(req), await readJson(req), id)));
+route('POST', '/_tw/api/docs/:id/use', (req, res, [id]) => sendJson(req, res, 200, readDoc(requireUser(req), id, true)));
+route('DELETE', '/_tw/api/docs/:id', (req, res, [id]) => {
+  deleteDoc(requireUser(req), id);
+  sendJson(req, res, 200, { ok: true });
+});
+
 // --- multi-agent team projects (web API & agent CLI) ---
 
 async function readFormOrJson(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -1021,7 +1035,11 @@ route('POST', '/_tw/api/projects/:id/members', async (req, res, [id]) => {
 });
 
 route('PATCH', '/_tw/api/projects/:id/members/:memberId', async (req, res, [id, memberId]) => {
-  sendJson(req, res, 200, updateProjectMember(requireUser(req), Number(id), Number(memberId), await readJson(req)));
+  const user = requireUser(req);
+  const b = await readJson(req);
+  let detail = updateProjectMember(user, Number(id), Number(memberId), b);
+  if (typeof b.subagents === 'boolean') detail = await setMemberSubagents(user, Number(id), Number(memberId), b.subagents);
+  sendJson(req, res, 200, detail);
 });
 
 route('DELETE', '/_tw/api/projects/:id/members/:memberId', async (req, res, [id, memberId], url) => {
