@@ -16,7 +16,7 @@ import {
   type SessionRow,
   type UserRow,
 } from './db.js';
-import { getHost } from './host.js';
+import { getHost, type Host } from './host.js';
 import { config } from './config.js';
 import { HttpError } from './http.js';
 import { dispatch, pump, resumeSessionMail, send as sendMail } from './mail.js';
@@ -261,6 +261,14 @@ const LEAD =
 // No branch names here: left out, each project gets its own, so a second project in the same repository doesn't collide.
 export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   {
+    id: 'auto',
+    name: '自动组队',
+    desc: '只有一个负责人，你给目标就行：要加开发、测试还是信息管理，叫什么名字，都由它按任务决定，做完自己裁掉。也可以直接跟它说「加个测试」',
+    members: [
+      { roleKey: 'pm', roleTitle: '负责人', agent: 'claude', useWorktree: false, duty: `用户只给目标，团队由你组建和管理：先看清目标和工作目录的现状，拆出任务和验收标准，再决定要不要加人、加哪几种人。开发做完由你安排独立验证，再合并各自的分支，合并后确认能用；做完的人及时裁掉。${LEAD}` },
+    ],
+  },
+  {
     id: 'infer-backend',
     name: '推理后端优化组',
     desc: '负责人 + 算子开发 + 图优化与调度 + 独立验证 + 板端实测，适合 NPU/GPU 后端、算子和性能优化',
@@ -378,7 +386,21 @@ export function getProjectPresets() {
 
 // ---------- testability hooks ----------
 
+const PROGRAMS = ['claude', 'codex', 'agy'] as const;
+/** What a new member could work with there: which agents are installed, and whether it can have a branch of its own. */
+async function lookAround(host: Host, cwd: string): Promise<{ git: boolean; agents: string[] }> {
+  const script = [
+    'p=$1; case $p in "~") p=$HOME;; "~/"*) p="$HOME/${p#~/}";; esac',
+    'git -C "$p" rev-parse --verify -q HEAD >/dev/null 2>&1 && echo HAS:git',
+    // the way their sessions start: a login shell, and for agy also ~/.local/bin
+    `bash -lc 'for a in claude codex; do command -v $a >/dev/null && echo HAS:$a; done; PATH="$HOME/.local/bin:$PATH"; command -v agy >/dev/null && echo HAS:agy; true' 2>/dev/null`,
+  ].join('\n');
+  const has = new Set((await host.shText(script, [cwd])).split('\n').map((l) => l.trim()));
+  return { git: has.has('HAS:git'), agents: PROGRAMS.filter((a) => has.has(`HAS:${a}`)) };
+}
+
 const defaultSessionOps = {
+  lookAround,
   createSession,
   deleteSession,
   resolveSessionCwd,
@@ -432,8 +454,11 @@ function ensureLead(projectId: number) {
   if (members.length && !members.some((m) => m.is_lead)) q.setProjectLead.run((leadOf(members) ?? members[0]).id, projectId);
 }
 
-/** Developers a member may bring the team to, for the whole team. */
-const devLimitOf = (proj: ProjectRow) => proj.dev_limit || 3;
+/** What a member may take on; not another manager. */
+const HIREABLE: ProjectRoleKey[] = ['dev', 'ui', 'qa', 'ops', 'research', 'info', 'architect'];
+const ROLE_WORDS: Record<string, ProjectRoleKey> = { 前端: 'ui', 信息: 'info', 信息管理员: 'info', 架构师: 'architect', 开发员: 'dev', 开发人员: 'dev', 监控: 'ops', 设计: 'ui', 后端: 'dev', 算法: 'dev', 验证: 'qa' };
+/** How many the members may have taken on at a time, in the whole team. */
+const devLimitOf = (proj: ProjectRow) => proj.dev_limit || 5;
 const minutes = (v: unknown, was: number) => (v !== undefined && Number.isFinite(Number(v)) ? Math.min(1440, Math.max(0, Math.round(Number(v)))) : was);
 
 /** These coordinate and keep records rather than build: no subagents unless the person allows it. */
@@ -996,14 +1021,16 @@ function permsText(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMember
       ? `- 主联系人（PM）是「${lead.role_title}」：进展和问题告诉它，由它统一向用户汇报`
       : '- 你是主联系人（PM）：用户的消息默认发给你，日常进展由你汇总后用 tw report 向用户汇报',
     ...(m.patrol_min > 0 ? [`- 定时巡检：有未完成的任务时，每 ${m.patrol_min} 分钟提醒你检查一次`] : []),
-    ...(m.can_staff ? [`- 可以增减开发人员：${staffingRule(devLimitOf(proj))}`] : []),
+    ...(m.can_staff ? [`- 可以增减人员：${staffingRule(devLimitOf(proj))}`] : []),
     ...(m.can_broadcast ? ['- 可以全员广播：`~/.local/bin/tw broadcast "内容"`，每人都要花一份额度，少用'] : []),
   ];
 }
 
 /** What a member is told when it may size the team. */
 const staffingRule = (limit: number) =>
-  `开发总数最多 ${limit} 人（含现有的）。只有任务能拆成互不依赖的几块、现有的人忙不过来时才增员，简单任务不要加人，每个人都会多花额度：\`~/.local/bin/tw hire "名称" --duty "职责" --why "原因"\`；你加的人做完、改动已提交后及时裁掉：\`~/.local/bin/tw dismiss "名称"\`（只移出团队，会话和代码保留）。要超过上限，先用 tw report 征得用户同意。`;
+  `团队由你组建，名字和职责你来定，不用问用户。用户说要加哪种人（如「加个信息管理」）就照做；没说就自己判断：任务能拆成互不依赖的几块、现有的人忙不过来，或缺某种能力时才加，简单任务自己或一个人做完，每个人都会多花额度。自己加的人同时最多 ${limit} 个。
+  加人：\`~/.local/bin/tw hire "短名字" --role 开发 --duty "具体负责什么、交付什么" --why "原因"\`。--role 可选 ${HIREABLE.map((k) => DUTY_ZH[k]).join('、')}，可以用逗号写几个；前端选界面，算法选开发并在 --duty 里写清。会改代码的人有自己的分支，做完由你验证并安排合并。
+  裁人：你加的人做完、改动已提交后及时 \`~/.local/bin/tw dismiss "名字"\`，只移出团队，会话和代码保留。要超过上限，先用 tw report 征得用户同意。`;
 
 function buildOnboardingPrompt(
   proj: ProjectRow,
@@ -1680,60 +1707,80 @@ const hiring = new Map<number, number>();
 
 function requireStaffing(senderRow: SessionRow): { proj: ProjectRow; me: ProjectMemberRow; owner: UserRow } {
   const { proj, me } = requireSenderProject(senderRow);
-  if (!me.can_staff) throw new HttpError(403, '用户没有允许你增减开发人员；确实需要的话，用 tw report 说明原因，请用户来加');
+  if (!me.can_staff) throw new HttpError(403, '用户没有允许你增减人员；确实需要的话，用 tw report 说明原因，请用户来加');
   const owner = q.userById.get(proj.owner_id);
   if (!owner) throw new HttpError(404, '项目不存在');
   return { proj, me, owner };
 }
 
-export async function agentHire(senderRow: SessionRow, input: { title?: unknown; duty?: unknown; why?: unknown; agent?: unknown }) {
+export async function agentHire(senderRow: SessionRow, input: { title?: unknown; role?: unknown; duty?: unknown; why?: unknown; agent?: unknown }) {
   const { proj, me, owner } = requireStaffing(senderRow);
   if (proj.status !== 'active') throw new HttpError(409, '项目已暂停，暂时不能增员');
   const why = String(input.why || '').replace(/\s+/g, ' ').trim().slice(0, 300);
   if (!why) throw new HttpError(400, '请用 --why 写明为什么要加人，用户会看到');
 
+  const asked = String(input.role || '').split(/[,，、+\s]+/).filter(Boolean);
+  const roleKeys = [...new Set(asked.map((w) => HIREABLE.find((k) => k === w.toLowerCase() || DUTY_ZH[k] === w) ?? ROLE_WORDS[w]))];
+  if (roleKeys.some((k) => !k)) throw new HttpError(400, `--role 只能选：${HIREABLE.map((k) => `${DUTY_ZH[k]}(${k})`).join('、')}，可以用逗号写几个`);
+  if (!roleKeys.length) roleKeys.push('dev');
+
   const members = q.projectMembers.all(proj.id);
-  const devs = members.filter((m) => rolesOf(m).includes('dev') && m.session_id !== null);
+  const hired = members.filter((m) => m.by_pm).length;
   const coming = hiring.get(proj.id) ?? 0;
   const limit = devLimitOf(proj);
-  if (devs.length + coming >= limit) throw new HttpError(409, `开发已有 ${devs.length + coming} 人，到了上限 ${limit} 人。先裁掉做完的，或用 tw report 请用户调高上限`);
+  if (hired + coming >= limit) throw new HttpError(409, `成员自己加的已有 ${hired + coming} 人，到了上限 ${limit} 人。先裁掉做完的，或用 tw report 请用户调高上限`);
   const today = db.prepare<[number, string, number], { n: number }>('select count(*) n from project_events where project_id = ? and title = ? and created_at > ?').get(proj.id, HIRED, Date.now() - 86_400_000)!.n;
   if (today + coming >= HIRES_A_DAY) throw new HttpError(429, `一天最多增员 ${HIRES_A_DAY} 次，今天已经用完，请用 tw report 告诉用户`);
 
-  // It works the way a colleague already does: same program, same options, so nothing the person hasn't allowed
-  const want = String(input.agent || '').trim().toLowerCase();
-  const like = [...devs, ...members.filter((m) => !devs.includes(m) && m.id !== me.id), me].find((m) => !want || m.agent === want);
-  if (!like) throw new HttpError(400, `团队里没有人用 ${want}，只能选：${[...new Set(members.map((m) => m.agent))].join('、')}`);
-  const likeSess = like.session_id ? q.sessionById.get(like.session_id) : undefined;
-
-  const base = String(input.title || '').replace(/\s+/g, ' ').trim().slice(0, 36) || '开发';
-  const title = freeTitle(base, members);
-
   hiring.set(proj.id, coming + 1);
   try {
-    const useWorktree = members.some((m) => m.worktree_branch);
+    const host = getHost(proj.host_id);
+    const there = await (host ? sessionOps.lookAround(host, proj.cwd) : Promise.reject(new Error())).catch(() => ({ git: false, agents: [] as string[] }));
+
+    // It works the way a colleague already does: same program, same options, so nothing the person hasn't allowed
+    const want = String(input.agent || '').trim().toLowerCase();
+    const others = members.filter((m) => m.id !== me.id);
+    const same = others.filter((m) => rolesOf(m).some((k) => roleKeys.includes(k)));
+    const like = [...same, ...others, me].find((m) => !want || m.agent === want);
+    const likeSess = like?.session_id ? q.sessionById.get(like.session_id) : undefined;
+    let agent = like?.agent;
+    let args = likeSess?.args ?? like?.args ?? '';
+    if (!agent) {
+      // a program nobody here uses yet: if it is installed, and only as free as the one asking already is
+      const own = senderRow.args.trim() || (senderRow.agent === 'codex' ? config.codexArgs : senderRow.agent === 'agy' ? config.agyArgs : '');
+      const free = own.split(/\s+/).some((a) => a === '--yolo' || a === '--dangerously-skip-permissions' || a === '--dangerously-bypass-approvals-and-sandbox');
+      const can = [...new Set([...members.map((m) => m.agent), ...(free ? there.agents : [])])];
+      agent = PROGRAMS.find((a) => a === want && can.includes(a));
+      if (!agent) throw new HttpError(400, `这里不能用 ${want}，只能选：${can.join('、')}`);
+      args = agent === 'codex' ? '--yolo' : '--dangerously-skip-permissions';
+    }
+
+    // names may have been taken meanwhile
+    const title = freeTitle(String(input.title || '').replace(/\s+/g, ' ').trim().slice(0, 36) || roleKeys.map((k) => DUTY_ZH[k]).join(''), q.projectMembers.all(proj.id));
+    // those who change code get a branch of their own, so they don't write over each other
+    const useWorktree = there.git && roleKeys.some((k) => k === 'dev' || k === 'ui');
     const detail = await addProjectMember(
       owner,
       proj.id,
       {
-        roleKey: 'dev',
+        roleKeys,
         roleTitle: title,
-        duty: String(input.duty || ''),
-        agent: like.agent,
-        args: likeSess?.args ?? like.args,
-        subagents: devs.includes(like) ? maySpawn(like, likeSess) : true,
+        duty: String(input.duty || '').trim() || undefined, // else that of the role
+        agent,
+        args,
+        subagents: like && same.includes(like) ? maySpawn(like, likeSess) : undefined, // else as the role has it
         useWorktree,
         // its own name each time: the branch of one let go earlier is still there
-        worktreeBranch: useWorktree ? `proj-${proj.id}-dev-${Date.now().toString(36)}` : undefined,
+        worktreeBranch: useWorktree ? `proj-${proj.id}-${roleKeys[0]}-${Date.now().toString(36)}` : undefined,
       },
       { by: me, why },
     );
     const added = detail.members.reduce((a, b) => (b.id > a.id ? b : a)); // two at once may want one name
-    push({ sessionId: senderRow.id, projectId: proj.id, kind: 'report', title: `「${proj.name}」增加了开发：${added.roleTitle}`, text: `原因：${why}` });
+    push({ sessionId: senderRow.id, projectId: proj.id, kind: 'report', title: `「${proj.name}」增加了成员：${added.roleTitle}`, text: `${roleKeys.map((k) => DUTY_ZH[k]).join('、')}，原因：${why}` });
     return {
       ok: true,
       member: added,
-      text: `已增加「${added.roleTitle}」（会话 ${added.sessionName}，${added.agent}${added.worktreeBranch ? `，分支 ${added.worktreeBranch}` : ''}），开发现有 ${devs.length + 1}/${limit} 人。用 tw task add … --to "${added.roleTitle}" 派活，并用 tw send 告诉它`,
+      text: `已增加「${added.roleTitle}」（${roleKeys.map((k) => DUTY_ZH[k]).join('、')}，会话 ${added.sessionName}，${added.agent}${added.worktreeBranch ? `，分支 ${added.worktreeBranch}` : ''}），自己加的现有 ${hired + 1}/${limit} 人。用 tw task add … --to "${added.roleTitle}" 派活，并用 tw send 告诉它`,
     };
   } finally {
     const left = (hiring.get(proj.id) ?? 1) - 1;
@@ -2578,7 +2625,7 @@ export function runProjectHeartbeatTick(now = Date.now()): number {
         '未完成任务：',
         ...taskLines,
         '',
-        ...(m.can_staff ? [`开发 ${members.filter((x) => rolesOf(x).includes('dev')).length}/${devLimitOf(proj)} 人：忙不过来可以 tw hire，你增加的人做完了就 tw dismiss。`] : []),
+        ...(m.can_staff ? [`成员自己加的 ${members.filter((x) => x.by_pm).length}/${devLimitOf(proj)} 人：忙不过来或缺哪种人就 tw hire，你增加的人做完了就 tw dismiss。`] : []),
         `请跟进阻塞或停滞的任务；${lead?.id === m.id ? '如达成阶段性成果或需要用户拍板，请通过 `tw report` 向用户汇报' : `有结果或问题告诉主联系人「${lead?.role_title}」`}。若一切正常推进中，简短确认即可。`,
       ].join('\n');
       try {

@@ -216,7 +216,7 @@ export interface ProjectSummary {
   folderId: number | null;
   status: ProjectStatus;
   maxRounds: number;
-  /** how many developers members with canStaff may bring the team to */
+  /** how many members those with canStaff may have taken on at a time */
   devLimit: number;
   createdAt: number;
   updatedAt: number;

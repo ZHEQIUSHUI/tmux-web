@@ -70,6 +70,7 @@ function installMockSessions() {
   const deleted: { id: number; removeWorktree?: boolean | 'clean' }[] = [];
   const restarted: number[] = [];
   setProjectSessionOpsForTest({
+    lookAround: async () => ({ git: true, agents: ['claude', 'codex', 'agy'] }),
     resolveSessionCwd: async (_host, cwd) => cwd || '/tmp',
     createSession: async (owner, input) => {
       const name = freeName(owner.id, input.name || `${input.agent}-sess`);
@@ -123,7 +124,7 @@ test('presets & templates include 9 roles (including info) and the team template
 
   assert.deepEqual(
     templates.map((t) => t.id),
-    ['infer-backend', 'model-port', 'multi-app', 'vision-lab', 'parity', 'article', 'lean3', 'fullstack5', 'ml-lab', 'custom'],
+    ['auto', 'infer-backend', 'model-port', 'multi-app', 'vision-lab', 'parity', 'article', 'lean3', 'fullstack5', 'ml-lab', 'custom'],
   );
   for (const t of templates.filter((x) => x.id !== 'custom')) {
     assert.equal(t.members.filter((m) => m.roleKey === 'pm').length, 1, `${t.id}: one lead`);
@@ -694,12 +695,12 @@ test('the PM sizes the team only when allowed, up to the limit, and lets go only
     const why = '接口和界面能分开做';
     await assert.rejects(() => agentHire(row('经理'), { why }), /没有允许/, 'off unless the person turns it on');
     const pmId = d.members[0].id;
-    updateProject(user, d.id, { devLimit: 3 });
+    updateProject(user, d.id, { devLimit: 2 });
     updateProjectMember(user, d.id, pmId, { canStaff: true });
-    assert.equal(updateProject(user, d.id, { name: '增减' }).devLimit, 3, 'other settings leave it alone');
+    assert.equal(updateProject(user, d.id, { name: '增减' }).devLimit, 2, 'other settings leave it alone');
     await assert.rejects(() => agentHire(row('开发'), { why }), /没有允许/);
     await assert.rejects(() => agentHire(row('经理'), {}), /--why/);
-    await assert.rejects(() => agentHire(row('经理'), { why, agent: 'bash' }), /没有人用/);
+    await assert.rejects(() => agentHire(row('经理'), { why, agent: 'bash' }), /不能用 bash/);
 
     // like the developer already there: same program and options, a branch of its own; two at once stay in the limit
     const got = await Promise.allSettled([1, 2, 3].map(() => agentHire(row('经理'), { title: `界面`, why })));
@@ -718,6 +719,16 @@ test('the PM sizes the team only when allowed, up to the limit, and lets go only
     assert.ok(!getProjectDetail(user, d.id).members.some((m) => m.id === hired[0].id));
     assert.ok(q.sessionById.get(hired[0].sessionId!), 'its session stays');
     assert.equal(deleted.length, 0);
+
+    // the kind is its choice: a tester works like the tester there, on the main folder; the place let go is free again
+    await assert.rejects(() => agentHire(row('经理'), { why, role: '项目管理' }), /只能选/);
+    const qa = (await agentHire(row('经理'), { title: '回归', role: '测试', why })).member;
+    assert.deepEqual([qa.roleKeys, qa.agent, qa.worktreeBranch, qa.canStaff], [['qa'], 'codex', '', false]);
+    assert.match(qa.duty, /测试/);
+    await assert.rejects(() => agentHire(row('经理'), { why }), /上限 2/);
+    await agentDismiss(row('经理'), '回归');
+    const ui = (await agentHire(row('经理'), { role: '前端,qa', why })).member;
+    assert.deepEqual([ui.roleKeys, ui.roleTitle, !!ui.worktreeBranch], [['ui', 'qa'], '界面测试', true]);
 
     // one that somebody else took on isn't for it to let go
     updateProjectMember(user, d.id, d.members[2].id, { canStaff: true });
@@ -829,6 +840,31 @@ test('duties, permissions and the lead are set per member; teammates are written
     assert.equal(updateProjectMember(user, d.id, li.id, { patrolMin: 15 }).members.find((m) => m.id === li.id)!.canBroadcast, true, 'the rest stays');
     createTask(user, d.id, { title: '活' });
     assert.equal(runProjectHeartbeatTick(Date.now() + 3_600_000), 0, 'not while its session is not idle');
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('a team of one lead: it takes on whom it needs, as asked or on its own, no freer than itself', async () => {
+  installMockSessions();
+  const user = makeUser();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-auto-'));
+  try {
+    const make = (args: string) => createProject(user, { name: '自动', hostId: localHostId, cwd: workDir, members: [{ ...getProjectPresets().templates[0].members[0], args, canStaff: true }] });
+    const d = await make('--dangerously-skip-permissions --model opus');
+    const lead = q.sessionById.get(d.members[0].sessionId!)!;
+    assert.match((db.prepare('select text from agent_mail where to_id = ?').get(lead.id) as { text: string }).text, /团队由你组建[^]*tw hire/);
+    const hire = async (o: object) => (await agentHire(q.sessionById.get(lead.id)!, { why: '要', ...o })).member;
+    const dev = await hire({ role: '开发' });
+    assert.deepEqual([dev.roleTitle, dev.agent, dev.args.includes('--model opus'), dev.subagents, !!dev.worktreeBranch], ['开发', 'claude', true, true, true]);
+    assert.equal((await hire({ role: '开发' })).roleTitle, '开发 2');
+    const info = await hire({ role: '信息管理', agent: 'agy' });
+    assert.deepEqual([info.roleKeys, info.agent, info.args, info.subagents, info.worktreeBranch], [['info'], 'agy', '--dangerously-skip-permissions', false, '']);
+    // one that has to ask first can't take on one that needn't
+    const careful = await make('--model opus');
+    await assert.rejects(() => agentHire(q.sessionById.get(careful.members[0].sessionId!)!, { why: '要', agent: 'codex' }), /不能用 codex/);
   } finally {
     setProjectSessionOpsForTest();
     await docsSettled();

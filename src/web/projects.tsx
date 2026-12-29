@@ -112,6 +112,12 @@ const FALLBACK_ROLES: ProjectRolePreset[] = [
 
 const FALLBACK_TEMPLATES: ProjectTemplate[] = [
   {
+    id: 'auto',
+    name: '自动组队',
+    desc: '只有一个负责人，由它按任务决定加哪些人',
+    members: [{ roleKey: 'pm', roleTitle: '负责人', agent: 'claude', useWorktree: false, duty: FALLBACK_ROLES[0].duty }],
+  },
+  {
     id: 'lean3',
     name: '精简 3 人组',
     desc: '项目经理 + 开发 + 测试，适合中小型功能快速闭环',
@@ -305,7 +311,7 @@ function buildMemberArgs(agent: ProjectAgent, skipConfirm: boolean, extraArgs: s
   return joined || undefined;
 }
 
-const devLimitOptions = (now: string) => [...new Set(['1', '2', '3', '4', '6', '8', now])].sort((a, b) => Number(a) - Number(b));
+const devLimitOptions = (now: string) => [...new Set(['1', '2', '3', '5', '8', '12', now])].sort((a, b) => Number(a) - Number(b));
 
 /** Those who build may start subagents; who only manages or keeps records has no need to (the server has the same rule). */
 const roleSpawns = (keys: ProjectRoleKey[]) => keys.some((k) => k !== 'pm' && k !== 'info');
@@ -332,7 +338,7 @@ interface Perms {
 const defaultPerms = (keys: ProjectRoleKey[]): Perms => ({
   lead: false,
   patrolMin: 0,
-  canStaff: false,
+  canStaff: keys.includes('pm'), // who runs the project puts the team together
   canBroadcast: keys.includes('pm') || keys.includes('architect'),
   subagents: roleSpawns(keys),
 });
@@ -406,7 +412,7 @@ function PermFields({ perms, agent, leadFixed, onChange }: { perms: Perms; agent
             <small class="dim">有没完成的任务时提醒它去检查。每次都花额度，一个团队开一个人就够</small>
           </span>
         </label>
-        {check('canStaff', '增减开发', '忙不过来时加人，做完裁掉它自己加的；总数受团队上限限制')}
+        {check('canStaff', '增减人员', '你跟它说「加个测试」，或由它自己判断；做完裁掉，只能裁它自己加的，人数有上限')}
         {check('canBroadcast', '全员广播', '每广播一次，每个成员都要处理一遍')}
         {agent && check('subagents', '开子 Agent', perms.subagents || agent !== 'agy' ? subagentNote(agent) : 'AGY 关不掉，只能写进要求里，不能强制')}
       </div>
@@ -511,7 +517,7 @@ export function NewProjectModal({
   const [cwd, setCwd] = useState('');
   const [baseBranch, setBaseBranch] = useState('');
   const [maxRounds, setMaxRounds] = useState('30');
-  const [devLimit, setDevLimit] = useState('3');
+  const [devLimit, setDevLimit] = useState('5');
   const [showGuards, setShowGuards] = useState(false);
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
   const roleMenuRef = useRef<HTMLDivElement | null>(null);
@@ -966,7 +972,7 @@ export function NewProjectModal({
             <span>协作护栏</span>
             <span class="proj-guard-summary">
               熔断 {Number(maxRounds) === 0 ? '不限' : `${maxRounds || 30} 轮`}
-              {members.some((m) => m.canStaff) && ` · 开发最多 ${devLimit} 人`}
+              {members.some((m) => m.canStaff) && ` · 可自己加 ${devLimit} 人`}
               <Svg.chevron open={showGuards} />
             </span>
           </button>
@@ -983,15 +989,15 @@ export function NewProjectModal({
                 />
               </label>
               <label>
-                开发人数上限（成员自己加人时）
+                成员自己最多加几个人
                 <select value={devLimit} onChange={(e) => setDevLimit((e.target as HTMLSelectElement).value)}>
                   {devLimitOptions(devLimit).map((n) => (
                     <option key={n} value={n}>
-                      {`最多 ${n} 人`}
+                      {`${n} 人`}
                     </option>
                   ))}
                 </select>
-                <span class="dim small">按整个团队算，只管有「增减开发」权限的成员；你自己加人不受限</span>
+                <span class="dim small">全队合计，裁掉就空出名额；只管有「增减人员」权限的成员，你自己加人不算</span>
               </label>
             </div>
           )}
@@ -1491,7 +1497,7 @@ export function ProjectView({
   const [cfgGoal, setCfgGoal] = useState('');
   const [cfgBaseBranch, setCfgBaseBranch] = useState('');
   const [cfgMaxRounds, setCfgMaxRounds] = useState('30');
-  const [cfgDevLimit, setCfgDevLimit] = useState('3');
+  const [cfgDevLimit, setCfgDevLimit] = useState('5');
   const [cfgSaving, setCfgSaving] = useState(false);
   const [cfgSaved, setCfgSaved] = useState(false);
   // who is to hear of changed documents: whom a change concerns is picked already
@@ -2624,15 +2630,15 @@ export function ProjectView({
                     />
                   </label>
                   <label>
-                    开发人数上限（成员自己加人时）
+                    成员自己最多加几个人
                     <select value={cfgDevLimit} onChange={(e) => setCfgDevLimit((e.target as HTMLSelectElement).value)}>
                       {devLimitOptions(cfgDevLimit).map((n) => (
                         <option key={n} value={n}>
-                          {`最多 ${n} 人`}
+                          {`${n} 人`}
                         </option>
                       ))}
                     </select>
-                    <span class="dim small">按整个团队算，只管有「增减开发」权限的成员；你自己加人不受限</span>
+                    <span class="dim small">全队合计，裁掉就空出名额；只管有「增减人员」权限的成员，你自己加人不算</span>
                   </label>
                 </div>
                 {cfgErr && <p class="error small">{cfgErr}</p>}

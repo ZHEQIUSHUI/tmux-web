@@ -138,7 +138,7 @@ export interface ProjectRow {
   status: ProjectStatus;
   max_rounds: number;
   pm_heartbeat_min: number;
-  /** how many developers members with can_staff may bring the team to; 0: the default */
+  /** how many members those with can_staff may have taken on at a time; 0: the default */
   dev_limit: number;
   pm_last_ping_at: number;
   created_at: number;
