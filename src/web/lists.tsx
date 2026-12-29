@@ -516,7 +516,7 @@ function NewMenu({
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
         >
-          ＋ 新建 <span class="new-menu-caret">▾</span>
+          ＋ 新建 <span class="new-menu-caret">▸</span>
         </button>
       )}
       {open && (
