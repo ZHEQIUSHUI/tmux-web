@@ -27,9 +27,9 @@ button[aria-pressed='true'] { color: #1c1c1e; }
 [data-theme='light'] button[aria-pressed='true'] { color: #1c1c1e; }
 /* a phone: a small, quiet picture, and one row under it */
 @media (max-width: 599px) {
-  /* the fainter the nearer to the list above it, so nothing ends where the list begins */
+  /* its upper third lies over the end of the list: there it comes in as the list goes out */
   body:not(.wall) canvas {
-    --m: linear-gradient(to top, rgb(0 0 0 / 0.88), rgb(0 0 0 / 0.78) 25%, rgb(0 0 0 / 0.55) 50%, rgb(0 0 0 / 0.26) 72%, rgb(0 0 0 / 0.07) 90%, transparent);
+    --m: linear-gradient(to bottom, transparent, rgb(0 0 0 / 0.06) 6%, rgb(0 0 0 / 0.24) 13%, rgb(0 0 0 / 0.5) 20%, rgb(0 0 0 / 0.78) 27%, rgb(0 0 0 / 0.94) 33%, #000 40%);
     -webkit-mask-image: var(--m); mask-image: var(--m);
   }
   nav { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 12px; }

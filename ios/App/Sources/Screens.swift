@@ -16,8 +16,8 @@ struct HomeView: View {
   /// The tree gets what the servers leave free, within limits; none on a screen too low for both.
   private func sceneHeight(_ size: CGSize) -> CGFloat? {
     guard showScene, size.height > 480 else { return nil }
-    // (a phone: behind the list, so it takes no room)
-    if size.width < 600 { return min(size.height * 0.46, 340) }
+    // (a phone: its upper third lies over the end of the list)
+    if size.width < 600 { return min(size.height * 0.5, 350) }
     let servers = 50 + CGFloat(max(1, store.profiles.count)) * 84
     return min(max(size.height - servers, 290), size.height * 0.62, size.width * 1.1)
   }
@@ -26,7 +26,7 @@ struct HomeView: View {
     NavigationStack {
       GeometryReader { area in
       let scene = sceneHeight(area.size)
-      let behind = scene != nil && area.size.width < 600
+      let blend = area.size.width < 600 ? (scene ?? 0) / 3 : 0
       ZStack(alignment: .bottom) {
       if let scene {
         SceneView(playing: !conn.showingPage && phase != .background) { withAnimation { showScene = false } }
@@ -46,8 +46,6 @@ struct HomeView: View {
         ForEach(store.sorted) { p in
           Button { conn.open(p) } label: { row(p) }
             .foregroundStyle(.primary)
-            // (the tree shows through a little)
-            .listRowBackground(Color(.secondarySystemGroupedBackground).opacity(behind ? 0.72 : 1))
             .swipeActions {
               Button("删除", role: .destructive) { deleting = p }
               Button("编辑") { editing = p }.tint(.blue)
@@ -64,8 +62,16 @@ struct HomeView: View {
         }
       }
       .scrollContentBackground(.hidden)
-      // on a phone only the small row under the tree stays free: it has to take taps
-      .padding(.bottom, behind ? 34 : scene ?? 0)
+      // on a phone the list goes out where the picture comes in; its last row can still be pulled clear of that
+      .contentMargins(.bottom, blend > 0 ? blend : nil, for: .scrollContent)
+      .mask {
+        VStack(spacing: 0) {
+          Color.black
+          LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.8), location: 0.3), .init(color: .black.opacity(0.3), location: 0.65), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+            .frame(height: blend)
+        }
+      }
+      .padding(.bottom, (scene ?? 0) - blend)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
       .background(Color(.systemGroupedBackground))

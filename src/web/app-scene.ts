@@ -44,7 +44,7 @@ function row<K extends keyof Moment>(label: string, key: K, choices: [string, Mo
 // (the rows first: they take their height from the picture's)
 const nav = document.querySelector('nav')!;
 if (!wall) nav.append(row('季节', 'date', SEASONS), row('时间', 'hour', HOURS));
-scene = startScene(canvas, root, moment, wall ? 'wall' : 'alone');
+scene = startScene(canvas, root, moment, wall ? 'wall' : 'app');
 if (scene) document.body.classList.add('on');
 
 Object.assign(window, {

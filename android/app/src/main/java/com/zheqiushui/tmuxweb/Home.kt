@@ -68,9 +68,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -78,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
@@ -95,8 +103,8 @@ fun HomeScreen(m: AppModel, a: Actions) {
   var about by remember { mutableStateOf(false) }
   val prefs = remember { activity.getSharedPreferences("look", android.content.Context.MODE_PRIVATE) }
   var showScene by remember { mutableStateOf(prefs.getBoolean("scene", true)) }
-  // on a phone the tree is behind the list; only the small row under it stays free (it has to take taps)
-  val behind = showScene && !searching && androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
+  // on a phone the picture's upper third lies over the end of the list
+  val blended = showScene && !searching && androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
   val setScene = { on: Boolean -> showScene = on; prefs.edit().putBoolean("scene", on).apply() }
   val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
@@ -162,7 +170,7 @@ fun HomeScreen(m: AppModel, a: Actions) {
     },
     floatingActionButton = {
       if (m.profiles.isNotEmpty()) {
-        ExtendedFloatingActionButton(modifier = Modifier.padding(bottom = if (behind) 30.dp else 0.dp), onClick = { a.edit(Screen.Editor()) }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("新建服务器") })
+        ExtendedFloatingActionButton(modifier = Modifier.padding(bottom = if (blended) 30.dp else 0.dp), onClick = { a.edit(Screen.Editor()) }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("新建服务器") })
       }
     },
   ) { pad ->
@@ -178,22 +186,22 @@ fun HomeScreen(m: AppModel, a: Actions) {
       // The tree gets what the servers leave free, within limits; none on a screen too low for both, or while searching.
       val columns = maxOf(1, ((maxWidth - 20.dp) / 332.dp).toInt())
       val servers = 70.dp + 128.dp * ((list.size + columns - 1) / columns)
-      // (a phone: behind the list, so it takes no room)
-      val scene = if (!showScene || searching || maxHeight < 480.dp) null else if (maxWidth < 600.dp) minOf(maxHeight * 0.46f, 340.dp) else (maxHeight - 80.dp - servers).coerceIn(260.dp, minOf(maxHeight * 0.6f, maxWidth * 1.2f).coerceAtLeast(260.dp))
-      val under = scene != null && behind
+      // (a phone: its upper third lies over the end of the list)
+      val scene = if (!showScene || searching || maxHeight < 480.dp) null else if (maxWidth < 600.dp) minOf(maxHeight * 0.5f, 350.dp) else (maxHeight - 80.dp - servers).coerceIn(260.dp, minOf(maxHeight * 0.6f, maxWidth * 1.2f).coerceAtLeast(260.dp))
+      val blend = if (scene != null && blended) scene / 3 else 0.dp
       Box(Modifier.fillMaxSize()) {
-        if (scene != null) SceneView(playing = m.resumed, MaterialTheme.colorScheme.background, Modifier.align(Alignment.BottomCenter).padding(bottom = if (under) 0.dp else 80.dp).fillMaxWidth().height(scene)) { setScene(false) }
-        PullToRefreshBox(isRefreshing = pulled && m.probing > 0, onRefresh = { pulled = true; a.probeAll() }, modifier = Modifier.fillMaxSize().padding(bottom = if (under) 34.dp else if (scene != null) scene + 80.dp else 0.dp)) {
+        if (scene != null) SceneView(playing = m.resumed, MaterialTheme.colorScheme.background, Modifier.align(Alignment.BottomCenter).padding(bottom = if (blended) 0.dp else 80.dp).fillMaxWidth().height(scene)) { setScene(false) }
+        PullToRefreshBox(isRefreshing = pulled && m.probing > 0, onRefresh = { pulled = true; a.probeAll() }, modifier = Modifier.fillMaxSize().padding(bottom = if (scene == null) 0.dp else if (blended) scene - blend else scene + 80.dp).fadeOut(blend)) {
           LazyVerticalGrid(
             columns = GridCells.Adaptive(320.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (scene == null) 104.dp else if (under) 84.dp else 4.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (scene == null) 104.dp else 4.dp + blend),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize(),
           ) {
             items(list, key = { it.id }) { p ->
               ServerCard(
-                p, m.probes[p.id], if (m.isOpen(p.id)) m.tunnelOf(p.id) to m.pageOf(p.id) else null, clear = under,
+                p, m.probes[p.id], if (m.isOpen(p.id)) m.tunnelOf(p.id) to m.pageOf(p.id) else null,
                 onOpen = { a.connect(p) }, onMore = { sheet = p }, onDisconnect = { a.close(p) },
               )
             }
@@ -216,18 +224,27 @@ fun HomeScreen(m: AppModel, a: Actions) {
   if (about) AboutDialog(a) { about = false }
 }
 
+/** Its last [height] goes out, for what is under it to come in. */
+private fun Modifier.fadeOut(height: Dp): Modifier = if (height <= 0.dp) this else graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
+  drawContent()
+  val top = size.height - height.toPx()
+  drawRect(
+    Brush.verticalGradient(0f to Color.Black, 0.3f to Color.Black.copy(alpha = 0.8f), 0.65f to Color.Black.copy(alpha = 0.3f), 1f to Color.Transparent, startY = top, endY = size.height),
+    topLeft = Offset(0f, top), size = Size(size.width, height.toPx()), blendMode = BlendMode.DstIn,
+  )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ServerCard(
-  p: Profile, probe: Probe.Result?, state: Pair<TunnelState, PageLoad>?, clear: Boolean,
+  p: Profile, probe: Probe.Result?, state: Pair<TunnelState, PageLoad>?,
   onOpen: () -> Unit, onMore: () -> Unit, onDisconnect: () -> Unit,
 ) {
   val active = state != null && state.first !is TunnelState.Idle
   val shape = RoundedCornerShape(22.dp)
   Surface(
     shape = shape,
-    // (the tree shows through a little)
-    color = (if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow).copy(alpha = if (clear) 0.72f else 1f),
+    color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
     tonalElevation = if (active) 0.dp else 1.dp,
     modifier = Modifier.fillMaxWidth().clip(shape).combinedClickable(onClick = onOpen, onLongClick = onMore),
   ) {

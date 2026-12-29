@@ -320,7 +320,7 @@ uniform float uT, uMask, uBot, uTopY, uPx, uStars;
 uniform vec3 uSun[3], uCol[3];
 uniform float uSize[3];
 uniform vec3 uSkyT, uSkyM, uSkyL, uAmb, uBg;
-uniform float uVeil;        // 1 in a phone's small picture: hardly any sky or land, the tree stands on the page itself
+uniform float uVeil;        // 1 in a phone's small picture: only a breath of sky and land, the tree stands on the page itself
 uniform vec2 uRes;          // the picture's size in pixels where it fades out all round; else x is 0, or -1 where it fills the screen
 uniform float uLeaf, uBloom, uFresh, uTurn, uLitter, uSnow, uDry, uFlow, uFall, uCloud, uFlies;
 const vec3 WHITE=vec3(.8,.82,.86);
@@ -352,7 +352,7 @@ float gone(float y){
   vec2 q=pow(abs(e),vec2(2.4)); float d=pow(q.x+q.y,1./2.4)+m*.26*min(1.,1.15/asp);
   float a=clamp((d-.2)/.8,0.,1.); a=a*a*a*(a*(a*6.-15.)+10.); return max(a,smoothstep(.9,1.,max(abs(e.x),abs(e.y)))); }
 // ... the fainter, the further the hour's light is from the page's: no black hole in a white page at night
-float veil(){ return uVeil*mix(.92,.97,smoothstep(.12,.55,abs(dot(uBg-pow(uSkyM,vec3(1./2.2)),vec3(.3,.55,.15))))); }
+float veil(){ return uVeil*mix(.3,.82,smoothstep(.12,.55,abs(dot(uBg-pow(uSkyM,vec3(1./2.2)),vec3(.3,.55,.15))))); }
 // Straight from a night sky to a white page leads through grey; go by way of the colour's own bright hue.
 vec3 leave(vec3 c, float a){
   if(uRes.x<.5) return mix(c,uBg,a);
@@ -361,7 +361,6 @@ vec3 leave(vec3 c, float a){
   return mix(mix(c,via,a),mix(via,uBg,a),a); }
 vec4 done(vec3 c, float y, float thin){
   if(uMask>.5) return vec4(0,0,0,1);
-  c*=1.+1.6*uVeil*(1.-smoothstep(.1,.4,dot(uBg,vec3(.3,.55,.15)))); // faint on a dark page: more light
   c=c/(1.+max(max(c.r,max(c.g,c.b))-.75,0.)*.8);
   c=pow(max(c,0.),vec3(1./2.2));
   return vec4(leave(c,1.-(1.-gone(y))*(1.-thin)),1);
@@ -513,7 +512,7 @@ const TINT = [
 const WEIGHT = [1.15, 1, 0.82];
 const TRAIL_LEN = 170;
 
-type Fit = 'page' | 'alone' | 'wall';
+type Fit = 'page' | 'alone' | 'wall' | 'app';
 
 export interface Scene {
   /** show another season or hour; the picture drifts over to it */
@@ -572,7 +571,7 @@ export function startScene(canvas: HTMLCanvasElement, page: HTMLElement, moment:
 }
 
 function run(canvas: HTMLCanvasElement, page: HTMLElement, moment: Moment, fit: Fit): (Scene & { stop(gone?: boolean): void }) | null {
-  const alone = fit === 'alone';
+  const alone = fit === 'alone' || fit === 'app';
   const wall = fit === 'wall';
   const ctx = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'low-power' });
   if (!ctx) return null;
@@ -672,6 +671,8 @@ function run(canvas: HTMLCanvasElement, page: HTMLElement, moment: Moment, fit: 
 
   let [w, h, S, lw, lh] = [0, 0, 1, 1, 1];
   let veil = 0;
+  /** the apps' on a phone: from side to side, its top laid over the list (app-scene.html fades it); below it ends like the login page's */
+  let foot = false;
   const V = [1, 1, 0, 0];
   const resize = () => {
     // (a whole screen is a lot of pixels, and nobody looks at it closely)
@@ -679,8 +680,9 @@ function run(canvas: HTMLCanvasElement, page: HTMLElement, moment: Moment, fit: 
     const dpr = Math.min(devicePixelRatio || 1, most, QUALITY[level][0]);
     w = canvas.width = Math.max(2, Math.round(canvas.clientWidth * dpr));
     h = canvas.height = Math.max(2, Math.round(canvas.clientHeight * dpr));
-    S = wall ? Math.min(h * 0.5, w * 0.5) : alone ? Math.min(h * 0.54, w * 0.6) : Math.min(h * 0.6, w * 0.7);
-    veil = alone && canvas.clientWidth < 600 ? 1 : 0;
+    foot = fit === 'app' && canvas.clientWidth < 600;
+    S = wall ? Math.min(h * 0.5, w * 0.5) : foot ? Math.min(h * 0.62, w * 0.7) : alone ? Math.min(h * 0.54, w * 0.6) : Math.min(h * 0.6, w * 0.7);
+    veil = fit === 'alone' && canvas.clientWidth < 600 ? 1 : 0;
     V[0] = (2 * S) / w;
     V[1] = (2 * S) / h;
     V[3] = -1 + (wall ? 0.46 : 0.3);
@@ -743,7 +745,7 @@ function run(canvas: HTMLCanvasElement, page: HTMLElement, moment: Moment, fit: 
   };
 
   const place = () => {
-    const topY = ((1 - V[3]) / V[1]) * (alone ? 0.93 : wall ? 0.95 : 1);
+    const topY = ((1 - V[3]) / V[1]) * (foot ? 0.86 : alone ? 0.93 : wall ? 0.95 : 1);
     // Low in the sky they roam beside the tree. High up they keep to the open air over the crown: a tighter
     // system, seen more nearly edge-on, so it stays clear of the leaves.
     const high = Math.min(1, Math.max(0, (day.y - 0.3) / 0.4));
@@ -791,7 +793,7 @@ function run(canvas: HTMLCanvasElement, page: HTMLElement, moment: Moment, fit: 
       gl.uniform4fv(p.u('uV'), V);
       gl.uniform1f(p.u('uT'), T0 + time);
       gl.uniform1f(p.u('uMask'), mask);
-      gl.uniform2f(p.u('uRes'), alone ? w : wall ? -1 : 0, h);
+      gl.uniform2f(p.u('uRes'), alone && !foot ? w : wall ? -1 : 0, h);
       gl.uniform1f(p.u('uVeil'), veil);
       gl.uniform1f(p.u('uBot'), (-1 - V[3]) / V[1]);
       gl.uniform1f(p.u('uTopY'), (1 - V[3]) / V[1]);
