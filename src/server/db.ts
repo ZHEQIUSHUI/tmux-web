@@ -140,6 +140,8 @@ export interface ProjectRow {
   pm_heartbeat_min: number;
   /** how many members those with can_staff may have taken on at a time; 0: the default */
   dev_limit: number;
+  /** what the lead says of the state of the project (ProjectBoard as JSON), '' before it has */
+  board: string;
   pm_last_ping_at: number;
   created_at: number;
   updated_at: number;
@@ -454,6 +456,7 @@ addColumn('project_members', 'subagents', 'alter table project_members add colum
 addColumn('project_members', 'by_pm', 'alter table project_members add column by_pm integer not null default 0');
 addColumn('project_members', 'was', "alter table project_members add column was text not null default ''");
 addColumn('projects', 'dev_limit', 'alter table projects add column dev_limit integer not null default 0');
+addColumn('projects', 'board', "alter table projects add column board text not null default ''");
 addColumn('project_members', 'role_keys', "alter table project_members add column role_keys text not null default ''");
 addColumn('project_members', 'hired_by', 'alter table project_members add column hired_by integer not null default 0');
 addColumn('project_members', 'patrol_min', 'alter table project_members add column patrol_min integer not null default 0');
@@ -623,6 +626,7 @@ export const q = {
   updateProject: db.prepare(
     `update projects set name = @name, goal = @goal, base_branch = @base_branch, status = @status, max_rounds = @max_rounds, dev_limit = @dev_limit, updated_at = @updated_at where id = @id`,
   ),
+  setProjectBoard: db.prepare('update projects set board = ?, updated_at = ? where id = ?'),
   setProjectStatus: db.prepare('update projects set status = ?, updated_at = ? where id = ?'),
   touchProject: db.prepare('update projects set updated_at = ? where id = ?'),
   deleteProject: db.prepare('delete from projects where id = ?'),

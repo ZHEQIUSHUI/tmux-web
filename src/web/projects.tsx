@@ -1,3 +1,4 @@
+import { Fragment } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   api,
@@ -1414,6 +1415,110 @@ function MemberEditRow({
   );
 }
 
+// ---------------- boards ----------------
+
+/** How the project stands: the counts are the tasks', the words the lead's. */
+function ProjectBoard({ detail, asking, onAsk }: { detail: ProjectDetail; asking: boolean; onAsk: (lead: ProjectMemberInfo) => void }) {
+  const b = detail.board;
+  const total = detail.tasks.length;
+  const n = (st: ProjectTaskStatus) => detail.tasks.filter((t) => t.status === st).length;
+  const done = n('done');
+  const lead = detail.members.find((m) => m.lead);
+  return (
+    <section class="proj-settings-card" aria-label="项目看板">
+      <div class="proj-group-bar">
+        <h3 class="proj-card-h">项目</h3>
+        {lead?.sessionId != null && (
+          <button type="button" class="small-btn" disabled={asking} title={`让「${lead.roleTitle}」核对任务并更新概况`} onClick={() => onAsk(lead)}>
+            {asking ? '已通知更新' : '让它更新'}
+          </button>
+        )}
+      </div>
+      {total > 0 && (
+        <div class="proj-progress">
+          <div class="proj-progress-bar" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done}>
+            <i style={`width:${(done / total) * 100}%`} />
+          </div>
+          <span class="small">
+            完成 {done}/{total}
+            <span class="dim">
+              {' '}
+              · 进行中 {n('doing')} · 待验收 {n('review')}
+              {n('todo') > 0 && ` · 待办 ${n('todo')}`}
+            </span>
+            {n('blocked') > 0 && <b class="proj-blocked"> · 阻塞 {n('blocked')}</b>}
+          </span>
+        </div>
+      )}
+      {b ? (
+        <dl class="proj-board">
+          {(
+            [
+              ['当前阶段', b.stage],
+              ['进展', b.now],
+              ['下一步', b.next],
+              ['风险与阻塞', b.risk],
+            ] as const
+          ).map(
+            ([k, v]) =>
+              v && (
+                <div key={k} class={k === '风险与阻塞' ? 'risk' : ''}>
+                  <dt>{k}</dt>
+                  <dd>{v}</dd>
+                </div>
+              ),
+          )}
+        </dl>
+      ) : (
+        <p class="dim small">还没有概况。{lead ? `由「${lead.roleTitle}」在推进中填写，也可以点右上角让它现在就写。` : ''}</p>
+      )}
+      {b && (
+        <p class="dim small">
+          {b.by} 更新于 {ago(b.at)}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Who is on what: the state is that of the sessions, so it needs no upkeep. */
+function AgentBoard({ detail, statusOf, activeAt, onOpenSession }: { detail: ProjectDetail; statusOf: (m: ProjectMemberInfo) => Status; activeAt: (m: ProjectMemberInfo) => number; onOpenSession: (sessionId: number) => void }) {
+  if (!detail.members.length) return null;
+  return (
+    <section aria-label="成员看板">
+      <h3 class="proj-card-h">成员</h3>
+      <div class="proj-agents">
+        {detail.members.map((m) => {
+          const st = statusOf(m);
+          const own = detail.tasks.filter((t) => t.assigneeMemberId === m.id && t.status !== 'done');
+          const doing = own.filter((t) => t.status === 'doing');
+          const blocked = own.filter((t) => t.status === 'blocked');
+          const at = [...doing, ...blocked];
+          const rest = own.length - at.length;
+          return (
+            <button type="button" key={m.id} class="proj-agent" disabled={m.sessionId === null} title="打开对话" onClick={() => m.sessionId !== null && onOpenSession(m.sessionId)}>
+              <span class="proj-agent-top">
+                <span class={`proj-dot ${st}`} />
+                <b>{m.roleTitle}</b>
+                {m.lead && <span class="proj-lead-tag">主联系人</span>}
+                <span class="dim small">{STATUS_LABEL[st]}</span>
+              </span>
+              <span class="proj-agent-task">
+                {at.length ? at.map((t) => <span key={t.id} class={t.status === 'blocked' ? 'proj-blocked' : ''}>{`${t.status === 'blocked' ? '阻塞：' : ''}#${t.id} ${t.title}`}</span>) : <span class="dim">{st === 'busy' ? '在忙，没有登记任务' : '手上没有进行中的任务'}</span>}
+              </span>
+              {doing.length > 0 && st === 'idle' && <span class="small proj-stalled">任务标着进行中，但它现在空闲</span>}
+              <span class="dim small">
+                {AGENT_SHORT[m.agent] ?? m.agent}
+                {rest > 0 && ` · 还有 ${rest} 项排着`} · {ago(activeAt(m))}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 // ---------------- ProjectView ----------------
 
 export function ProjectView({
@@ -1664,6 +1769,28 @@ export function ProjectView({
     if (composeMode === 'report') return setPicked([memberId]);
     const next = !Array.isArray(picked) ? [memberId] : recipients.includes(memberId) ? recipients.filter((id) => id !== memberId) : [...recipients, memberId];
     setPicked(next.length ? next : null);
+  };
+
+  // to keep a board up to date: only the one that keeps it is asked
+  const [asked, setAsked] = useState<('board' | 'info')[]>([]);
+  const ask = async (what: 'board' | 'info', who: ProjectMemberInfo) => {
+    if (asked.includes(what)) return;
+    setAsked((a) => [...a, what]);
+    try {
+      await api('POST', `/_tw/api/projects/${projectId}/broadcast`, {
+        mode: 'broadcast',
+        title: what === 'board' ? '更新看板' : '整理信息看板',
+        memberIds: [who.id],
+        text:
+          what === 'board'
+            ? '请按现在的实际情况更新看板：用 tw task 核对任务的状态和执行人，再用 tw board set 更新概况。更新完不用汇报。'
+            : '请整理信息看板：先看 tw info list，再对照项目文档和工作目录，补上缺的地址、账号、路径和约定，归好类、写清用途，合并重复的，过期的改掉或删掉。只记查证过的，不要去问每个队友。整理完不用汇报。',
+      });
+    } catch (e: any) {
+      alert(e?.message || '发送失败');
+    } finally {
+      setTimeout(() => setAsked((a) => a.filter((x) => x !== what)), 60_000);
+    }
   };
 
   const sendBroadcast = async (e?: Event) => {
@@ -2011,6 +2138,7 @@ export function ProjectView({
 
   const reportCount = detail.timeline.filter((e) => e.kind === 'report').length;
   const targetCount = recipients.length;
+  const keeper = detail.members.find((m) => m.sessionId !== null && m.roleKeys.includes('info'));
   const tell = picks.filter((id) => detail.members.some((m) => m.id === id));
   const tellAll = tell.length === detail.members.length;
   const inTeam = new Set(detail.members.map((m) => m.sessionId));
@@ -2142,11 +2270,11 @@ export function ProjectView({
           会议与协作
         </button>
         <button type="button" role="tab" aria-selected={tab === 'tasks'} class={`proj-tab ${tab === 'tasks' ? 'on' : ''}`} onClick={() => setTab('tasks')}>
-          任务看板
+          看板
           {detail.openTasks > 0 && <span class="proj-tab-count">{detail.openTasks}</span>}
         </button>
         <button type="button" role="tab" aria-selected={tab === 'kv'} class={`proj-tab ${tab === 'kv' ? 'on' : ''}`} onClick={() => setTab('kv')}>
-          信息库
+          信息看板
           {kvList.length > 0 && <span class="proj-tab-count">{kvList.length}</span>}
         </button>
         <button type="button" role="tab" aria-selected={tab === 'settings'} class={`proj-tab ${tab === 'settings' ? 'on' : ''}`} onClick={() => setTab('settings')}>
@@ -2277,6 +2405,9 @@ export function ProjectView({
       {tab === 'tasks' && (
         <div class="proj-body-scroll">
           <div class="proj-content-wrap">
+            <ProjectBoard detail={detail} asking={asked.includes('board')} onAsk={(lead) => ask('board', lead)} />
+            <AgentBoard detail={detail} statusOf={(m) => (m.sessionId !== null ? sessionMap.get(m.sessionId)?.status : undefined) ?? m.status} activeAt={(m) => (m.sessionId !== null ? sessionMap.get(m.sessionId)?.activityAt : undefined) ?? m.activityAt} onOpenSession={onOpenSession} />
+            <h3 class="proj-card-h">任务</h3>
             <form class="proj-task-create" onSubmit={createTask}>
               <div class="proj-task-create-row">
                 <input
@@ -2434,6 +2565,23 @@ export function ProjectView({
       {tab === 'kv' && (
         <div class="proj-body-scroll">
           <div class="proj-content-wrap">
+            <div class="proj-group-bar">
+              <p class="dim small proj-keeper">
+                {keeper ? (
+                  <>
+                    由「<b>{keeper.roleTitle}</b>」维护
+                  </>
+                ) : (
+                  '还没有信息管理员。可以跟主联系人说「加个信息管理」，或给某个成员勾上「信息管理」职责'
+                )}
+                {kvList.length > 0 && ` · ${kvList.length} 条，最近更新 ${ago(Math.max(...kvList.map((e) => e.updatedAt)))}`}
+              </p>
+              {keeper && (
+                <button type="button" class="small-btn" disabled={asked.includes('info')} title={`让「${keeper.roleTitle}」补全、归类并清理过期的信息`} onClick={() => ask('info', keeper)}>
+                  {asked.includes('info') ? '已通知整理' : '让它整理'}
+                </button>
+              )}
+            </div>
             <div class="proj-kv-top">
               <input
                 class="proj-kv-search"
@@ -2528,18 +2676,25 @@ export function ProjectView({
 
             {kvList.length === 0 ? (
               <div class="proj-empty-state dim">
-                信息库为空。保存 IP、API Key、账号密码或环境约定后，成员在 <code>/compact</code> 后可直接运行 <code>tw info</code> 或向信息管理员查询。
+                信息看板还是空的。保存 IP、API Key、账号密码或环境约定后，成员在 <code>/compact</code> 后可直接运行 <code>tw info</code> 查到。
               </div>
             ) : filteredKv.length === 0 ? (
               <div class="proj-empty-state dim">没有匹配当前筛选条件的信息条目。</div>
             ) : (
               <div class="proj-kv-list">
-                {filteredKv.map((entry) => {
+                {[...filteredKv].sort((a, b) => (a.category || '通用').localeCompare(b.category || '通用', 'zh')).map((entry, i, all) => {
+                  const cat = entry.category || '通用';
+                  const head = !kvFilterCat && (i === 0 || (all[i - 1].category || '通用') !== cat);
                   const revealed = !entry.sensitive || revealedKvIds.includes(entry.id);
                   return (
-                    <div class={`proj-kv-row${entry.sensitive ? ' sensitive' : ''}`} key={entry.id}>
+                    <Fragment key={entry.id}>
+                    {head && (
+                      <h3 class="proj-card-h proj-kv-cat">
+                        {cat} <span class="dim small">{all.filter((e) => (e.category || '通用') === cat).length}</span>
+                      </h3>
+                    )}
+                    <div class={`proj-kv-row${entry.sensitive ? ' sensitive' : ''}`}>
                       <div class="proj-kv-head">
-                        <span class="proj-subtle-tag">{entry.category || '通用'}</span>
                         <code class="proj-kv-key">{entry.key}</code>
                         {entry.sensitive && (
                           <span class="proj-kv-lock" title="敏感信息">
@@ -2578,6 +2733,7 @@ export function ProjectView({
                         </div>
                       )}
                     </div>
+                    </Fragment>
                   );
                 })}
               </div>
@@ -2724,7 +2880,7 @@ export function ProjectView({
                 <div>
                   <h3 class="proj-card-h">删除项目</h3>
                   <p class="dim small" style="margin:4px 0 0">
-                    清除项目看板、信息库与协作记录，可选择保留或一并删除成员会话。
+                    清除项目看板、信息看板与协作记录，可选择保留或一并删除成员会话。
                   </p>
                 </div>
                 <button type="button" class="danger small-btn" onClick={() => setDeleteOpen(true)}>
@@ -2788,7 +2944,7 @@ export function ProjectView({
         <Modal title="删除团队项目" onClose={() => !deleting && setDeleteOpen(false)}>
           <div class="form">
             <p>
-              确定删除团队项目「<b>{detail.name}</b>」吗？项目的任务看板、信息库与会议时间线将被清除。
+              确定删除团队项目「<b>{detail.name}</b>」吗？项目的看板、信息看板与会议时间线将被清除。
             </p>
             <label class="proj-check">
               <input

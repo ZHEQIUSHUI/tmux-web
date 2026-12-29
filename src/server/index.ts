@@ -53,6 +53,7 @@ import {
   agentReport,
   agentTasks,
   agentTeam,
+  agentBoard,
   agentDismiss,
   agentHire,
   broadcastProject,
@@ -1145,6 +1146,15 @@ route('GET', '/_tw/api/agent/tasks', (req, res) =>
     const me = await mailSender(req);
     if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw task');
     const out = agentTasks(me.row, 'list', {});
+    mailAnswer(req, res, 200, out.text, out);
+  }),
+);
+
+route('POST', '/_tw/api/agent/board', (req, res) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw board');
+    const out = agentBoard(me.row, await readFormOrJson(req));
     mailAnswer(req, res, 200, out.text, out);
   }),
 );

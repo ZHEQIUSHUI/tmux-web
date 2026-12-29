@@ -11,6 +11,7 @@ import { TW_SCRIPT } from '../src/server/mail-cli.js';
 import { notices, type Notice } from '../src/server/notify.js';
 import {
   addProjectMember,
+  agentBoard,
   agentBroadcast,
   agentDismiss,
   agentHire,
@@ -262,7 +263,7 @@ test('tasks CRUD, BOARD.md/PROJECT.md rendering, broadcast/meeting, syncToPm, an
     const memberRows = q.projectMembers.all(detail.id);
     const taskRows = q.projectTasks.all(detail.id);
     const boardMd = renderBoardMd(projRow, memberRows, taskRows);
-    assert.match(boardMd, /任务看板：支付模块/);
+    assert.match(boardMd, /项目看板：支付模块/);
     assert.match(boardMd, /进行中 \(1\)/);
     assert.match(boardMd, /设计回调验签接口/);
     assert.match(boardMd, /feat\/pay/);
@@ -541,7 +542,7 @@ test('TW_SCRIPT passes bash -n and documents team/broadcast/report/task/info com
     assert.equal(check.status, 0, check.stderr);
     const help = spawnSync('bash', [f, '--help'], { encoding: 'utf8' });
     assert.equal(help.status, 0);
-    for (const kw of ['tw team', 'tw broadcast', 'tw report', 'tw hire', 'tw dismiss', 'tw task', 'tw info']) {
+    for (const kw of ['tw team', 'tw broadcast', 'tw report', 'tw hire', 'tw dismiss', 'tw board', 'tw task', 'tw info']) {
       assert.ok(help.stdout.includes(kw), `help missing ${kw}`);
     }
   } finally {
@@ -862,6 +863,25 @@ test('a team of one lead: it takes on whom it needs, as asked or on its own, no 
     assert.equal((await hire({ role: '开发' })).roleTitle, '开发 2');
     const info = await hire({ role: '信息管理', agent: 'agy' });
     assert.deepEqual([info.roleKeys, info.agent, info.args, info.subagents, info.worktreeBranch], [['info'], 'agy', '--dangerously-skip-permissions', false, '']);
+    // whoever keeps the information is told so, and everybody else who that is
+    const told = (id: number | null) => (db.prepare('select text from agent_mail where to_id = ? order by rowid desc limit 1').get(id) as { text: string }).text;
+    assert.match(told(info.sessionId), /信息看板由你维护/);
+    await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [dev.id] });
+    assert.match(told(dev.sessionId), /信息看板由「信息管理」维护/);
+
+    // the board: the lead keeps it, everybody may look
+    const at = (id: number) => q.sessionById.get(id)!;
+    assert.throws(() => agentBoard(at(dev.sessionId!), { action: 'set', stage: 'x' }), /由主联系人「负责人」维护/);
+    assert.throws(() => agentBoard(at(lead.id), { action: 'set', stage: ' ' }), /至少写一项/);
+    agentBoard(at(lead.id), { action: 'set', stage: '开发中', now: '接口做完', risk: '缺测试机' });
+    agentBoard(at(lead.id), { action: 'set', stage: '', next: '联调', risk: '无' });
+    const task = createTask(user, d.id, { title: '导出接口', assigneeMemberId: dev.id, status: 'doing' });
+    const b = getProjectDetail(user, d.id).board!;
+    assert.deepEqual([b.stage, b.now, b.next, b.risk, b.by], ['开发中', '接口做完', '联调', '', '负责人']);
+    assert.match(agentBoard(at(dev.sessionId!)).text, new RegExp(`当前阶段：开发中[^]*开发\\t.*#${task.id} 导出接口（进行中）`));
+    await syncProjectDocs(d.id);
+    assert.match(fs.readFileSync(path.join(workDir, '.tw-project', 'BOARD.md'), 'utf8'), /下一步：联调[^]*导出接口/);
+
     // one that has to ask first can't take on one that needn't
     const careful = await make('--model opus');
     await assert.rejects(() => agentHire(q.sessionById.get(careful.members[0].sessionId!)!, { why: '要', agent: 'codex' }), /不能用 codex/);

@@ -170,9 +170,29 @@ export interface ProjectDetail extends ProjectSummary {
   tasks: ProjectTask[];
   kv: ProjectKvEntry[];
   timeline: ProjectTimelineEntry[];
+  /** kept by the lead (`tw board set`) */
+  board: ProjectBoard | null;
   roundsUsed: number;
   budgetPaused: boolean;
 }
+
+export interface ProjectBoard {
+  stage: string;
+  now: string;
+  next: string;
+  risk: string;
+  by: string;
+  at: number;
+}
+const BOARD_ZH = { stage: '当前阶段', now: '进展', next: '下一步', risk: '风险与阻塞' } as const;
+function boardOf(proj: ProjectRow): ProjectBoard | null {
+  try {
+    return proj.board ? (JSON.parse(proj.board) as ProjectBoard) : null;
+  } catch {
+    return null;
+  }
+}
+const boardLines = (b: ProjectBoard) => (Object.keys(BOARD_ZH) as (keyof typeof BOARD_ZH)[]).filter((k) => b[k]).map((k) => `${BOARD_ZH[k]}：${b[k]}`);
 
 // ---------- presets & templates ----------
 
@@ -448,6 +468,8 @@ const leadOf = <T extends ProjectMemberRow>(members: T[]): T | undefined => {
   const here = members.filter((m) => m.session_id !== null);
   return here.find((m) => m.is_lead) ?? here.find((m) => rolesOf(m).includes('pm')) ?? here[0];
 };
+/** Who keeps the information board: the first with that duty. */
+const keeperOf = <T extends ProjectMemberRow>(members: T[]): T | undefined => members.find((m) => m.session_id !== null && rolesOf(m).includes('info'));
 /** There is always one: after it left, the next in line. */
 function ensureLead(projectId: number) {
   const members = q.projectMembers.all(projectId);
@@ -820,6 +842,7 @@ export function getProjectDetail(user: UserRow, projectId: number): ProjectDetai
     tasks,
     kv,
     timeline,
+    board: boardOf(proj),
     roundsUsed: count,
     budgetPaused,
   };
@@ -857,6 +880,7 @@ export function renderProjectMd(proj: ProjectRow, members: (ProjectMemberRow & {
     '- `tw team` — 查看团队成员、在线状态与待办数',
     '- `tw send <成员名> "内容"` — 给指定队友发消息',
     '- `tw ask <成员名> "问题"` — 提问并等待回复',
+    '- `tw board` — 看项目概况、成员在做什么和任务数；由主联系人用 `tw board set` 维护',
     '- `tw task list | add | update | done` — 读写项目任务看板（自动同步 `.tw-project/BOARD.md`）',
     '- `tw info list | get <key> | set <key> <val> | del <key>` — 读写项目持久信息库（自动同步 `.tw-project/VAULT.md`）',
     '- `tw broadcast "内容"` — 全员广播（要有这项权限）',
@@ -871,9 +895,11 @@ export function renderBoardMd(proj: ProjectRow, members: ProjectMemberRow[], tas
   const counts: Record<ProjectTaskStatus, number> = { todo: 0, doing: 0, review: 0, blocked: 0, done: 0 };
   for (const t of tasks) counts[t.status] = (counts[t.status] ?? 0) + 1;
 
+  const board = boardOf(proj);
   const lines = [
-    `# 任务看板：${proj.name}`,
+    `# 项目看板：${proj.name}`,
     '',
+    ...(board ? [...boardLines(board).map((l) => `- ${l.replace(/\n/g, '\n  ')}`), ''] : []),
     `> 进行中 ${counts.doing} · 待验收 ${counts.review} · 阻塞 ${counts.blocked} · 待办 ${counts.todo} · 已完成 ${counts.done}`,
     '',
   ];
@@ -900,7 +926,7 @@ export function renderBoardMd(proj: ProjectRow, members: ProjectMemberRow[], tas
 
 export function renderVaultMd(proj: ProjectRow, kvRows: ProjectKvRow[]): string {
   const lines = [
-    `# 项目信息库 (VAULT)：${proj.name}`,
+    `# 信息看板 (VAULT)：${proj.name}`,
     '',
     '> **安全提示**：本文件由 tmux-web 自动维护，包含项目共享的 IP、端口、路径、API Key/Token 等持久化信息。`.tw-project/` 已自动加入 `.git/info/exclude`，**严禁**强制提交或推送到 Git 仓库。',
     '',
@@ -1016,10 +1042,19 @@ async function writeProjectDocs(projId: number): Promise<void> {
 /** What a member may do and whom it answers to: in its instructions, and again when the documents changed. */
 function permsText(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]): string[] {
   const lead = leadOf(members);
+  const keeper = keeperOf(members);
   return [
     lead && lead.id !== m.id
       ? `- 主联系人（PM）是「${lead.role_title}」：进展和问题告诉它，由它统一向用户汇报`
       : '- 你是主联系人（PM）：用户的消息默认发给你，日常进展由你汇总后用 tw report 向用户汇报',
+    ...(!lead || lead.id === m.id ? [`- 看板由你维护，用户随时会看：任务用 tw task 建好并指派给具体的人，开始、受阻、完成时及时改状态；阶段有变化时更新概况：\`~/.local/bin/tw board set --stage "当前阶段" --now "进展" --next "下一步" --risk "风险，没有就写无"\`，只写要改的几项，每项一两句话。一两步就能做完的小事不用建任务`] : []),
+    ...(keeper?.id === m.id
+      ? ['- 信息看板由你维护，用户随时会看：把地址、端口、账号、路径、接口约定、踩过的坑用 `~/.local/bin/tw info set <名称> <内容> --category 类别 --note 用途` 记进去，密钥加 --secret；归好类、写清用途，合并重复的，过期的改掉或删掉。只记查证过的，不清楚就在备注里写明']
+      : keeper
+        ? [`- 信息看板由「${keeper.role_title}」维护：得到新的地址、账号、约定时直接用 tw info set 记下，不用专门发消息告诉它；要查先看 tw info list`]
+        : !lead || lead.id === m.id
+          ? ['- 现在没有信息管理员：重要的地址、账号、约定由你用 tw info set 记进信息看板']
+          : []),
     ...(m.patrol_min > 0 ? [`- 定时巡检：有未完成的任务时，每 ${m.patrol_min} 分钟提醒你检查一次`] : []),
     ...(m.can_staff ? [`- 可以增减人员：${staffingRule(devLimitOf(proj))}`] : []),
     ...(m.can_broadcast ? ['- 可以全员广播：`~/.local/bin/tw broadcast "内容"`，每人都要花一份额度，少用'] : []),
@@ -1048,12 +1083,12 @@ function buildOnboardingPrompt(
     })
     .join('\n');
 
-  const hasInfoAdmin = roster.some((r) => rolesOf(r).includes('info'));
 
   const cmdLines = [
     '- `~/.local/bin/tw team` — 查看团队成员、在线状态与待办任务数',
     '- `~/.local/bin/tw send <成员名> "内容"` — 给指定队友发消息（异步送达）',
     '- `~/.local/bin/tw ask <成员名> "问题"` — 向队友提问并等待回复',
+    '- `~/.local/bin/tw board` — 查看项目看板：概况、每个成员在做什么、任务数',
     '- `~/.local/bin/tw task list` / `add <标题> [--to 角色] [--priority high|medium|low] [--desc 说明]` / `update <id> --status doing|review|blocked|done` / `done <id>` — 维护任务看板',
     '- `~/.local/bin/tw info list` / `get <key>` / `set <key> <value> [--category 类别] [--note 备注] [--secret]` / `del <key>` — 读写项目持久化信息库（IP、端口、密钥、路径等，/compact 或重启丢失上下文后随时查阅！）',
     '- `~/.local/bin/tw report --title "标题" "进展内容"` — 向用户发送重要阶段汇报或决策请求（会弹窗提醒用户）',
@@ -1083,9 +1118,8 @@ function buildOnboardingPrompt(
     '',
     `【可用协作命令】`,
     ...cmdLines,
-    ...(hasInfoAdmin
-      ? ['', '提示：团队内有「信息管理员」负责沉淀密钥/IP/环境配置到信息库。如 /compact 或重启后忘记配置，请优先运行 `tw info list` / `tw info get <key>` 或向信息管理员查询。']
-      : []),
+    '',
+    '提示：/compact 或重启后忘了配置，先运行 `tw info list` / `tw info get <名称>`。',
     '',
     `【协作规范与边界】`,
     '1. 严格围绕自身职责与任务看板推进，避免无意义的来回寒暄（系统设有连续消息熔断保护）。',
@@ -2272,6 +2306,42 @@ export function agentTeam(senderRow: SessionRow) {
   };
 }
 
+/** `tw board`: how the project stands, who is on what; `set` is for the one who answers for it. */
+export function agentBoard(senderRow: SessionRow, input: Record<string, unknown> = {}) {
+  const { proj, me } = requireSenderProject(senderRow);
+  const members = q.projectMembers.all(proj.id);
+  if (input.action === 'set') {
+    if (leadOf(members)?.id !== me.id && !rolesOf(me).includes('pm')) throw new HttpError(403, `看板概况由主联系人「${leadOf(members)?.role_title}」维护，把情况告诉它`);
+    const old = boardOf(proj);
+    const pick = (k: keyof typeof BOARD_ZH) => {
+      const v = typeof input[k] === 'string' ? (input[k] as string).trim().slice(0, 1000) : '';
+      return v ? (/^(无|没有|-)[。.]?$/.test(v) ? '' : v) : (old?.[k] ?? '');
+    };
+    if (!(Object.keys(BOARD_ZH) as (keyof typeof BOARD_ZH)[]).some((k) => typeof input[k] === 'string' && (input[k] as string).trim())) throw new HttpError(400, '至少写一项：--stage、--now、--next、--risk');
+    const board: ProjectBoard = { stage: pick('stage'), now: pick('now'), next: pick('next'), risk: pick('risk'), by: me.role_title, at: Date.now() };
+    q.setProjectBoard.run(JSON.stringify(board), board.at, proj.id);
+    void syncProjectDocs(proj.id);
+    hub.emit('list');
+    return { board, text: '看板概况已更新' };
+  }
+  const board = boardOf(proj);
+  const tasks = q.projectTasks.all(proj.id);
+  const count = (st: ProjectTaskStatus) => tasks.filter((t) => t.status === st).length;
+  const text = [
+    `项目：${proj.name}`,
+    ...(board ? boardLines(board) : ['概况：还没有写']),
+    `任务：进行中 ${count('doing')}，待验收 ${count('review')}，阻塞 ${count('blocked')}，待办 ${count('todo')}，已完成 ${count('done')}`,
+    '',
+    '成员\t状态\t手上的任务',
+    ...members.map((m) => {
+      const own = tasks.filter((t) => t.assignee_member_id === m.id && t.status !== 'done');
+      const st = memberStatus(m.session_id);
+      return `${m.role_title}\t${STATUS_ZH[st] ?? st}\t${own.map((t) => `#${t.id} ${t.title}（${TASK_STATUS_ZH[t.status]}）`).join('；') || '-'}`;
+    }),
+  ].join('\n');
+  return { board, text };
+}
+
 export function agentBroadcast(senderRow: SessionRow, text: string, urgent = false) {
   const { proj, me } = requireSenderProject(senderRow);
   if (!me.can_broadcast) {
@@ -2626,7 +2696,7 @@ export function runProjectHeartbeatTick(now = Date.now()): number {
         ...taskLines,
         '',
         ...(m.can_staff ? [`成员自己加的 ${members.filter((x) => x.by_pm).length}/${devLimitOf(proj)} 人：忙不过来或缺哪种人就 tw hire，你增加的人做完了就 tw dismiss。`] : []),
-        `请跟进阻塞或停滞的任务；${lead?.id === m.id ? '如达成阶段性成果或需要用户拍板，请通过 `tw report` 向用户汇报' : `有结果或问题告诉主联系人「${lead?.role_title}」`}。若一切正常推进中，简短确认即可。`,
+        `请跟进阻塞或停滞的任务；${lead?.id === m.id ? '看板和实际不符就更新（tw task、tw board set）；如达成阶段性成果或需要用户拍板，请通过 `tw report` 向用户汇报' : `有结果或问题告诉主联系人「${lead?.role_title}」`}。若一切正常推进中，简短确认即可。`,
       ].join('\n');
       try {
         void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目巡检「${proj.name}」` }, sess.name, prompt));

@@ -245,6 +245,8 @@ export interface ProjectDetail extends ProjectSummary {
   tasks: ProjectTask[];
   kv: ProjectKvEntry[];
   timeline: ProjectTimelineEntry[];
+  /** how the project stands, kept by its lead */
+  board: { stage: string; now: string; next: string; risk: string; by: string; at: number } | null;
   roundsUsed: number;
   budgetPaused: boolean;
 }

@@ -18,6 +18,8 @@ tw：和 tmux-web 里的其他 agent 会话互相发消息与团队协作
   tw hire [名字] --why 原因 [--role 开发,测试,界面,运维,调研,信息管理,架构] [--duty 职责] [--agent claude|codex|agy]
                                                         增加一名成员，--role 不写就是开发（要有这项权限）
   tw dismiss <名称>                                     裁掉自己增加的成员，会话和代码保留
+  tw board                                              查看项目看板：概况、每个成员在做什么、任务数
+  tw board set [--stage 阶段] [--now 进展] [--next 下一步] [--risk 风险]  更新概况（主联系人）
   tw task list                                          查看项目任务看板
   tw task add <标题> [--to 角色/会话] [--priority high|medium|low] [--desc 说明]
   tw task update <id> [--status todo|doing|review|blocked|done] [--to 角色/会话]
@@ -108,6 +110,18 @@ case "$cmd" in
     done
     if [ $# -eq 0 ] || [ "$*" = - ]; then text=$(cat); else text=$*; fi
     printf %s "$text" | call report --data-urlencode "title=$title" --data-urlencode "text@-" ;;
+  board)
+    if [ "\${1:-}" = set ]; then
+      shift; stage=; now=; next=; risk=
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --stage|--now|--next|--risk) [ $# -ge 2 ] || { usage >&2; exit 2; }; printf -v "\${1#--}" %s "$2"; shift 2 ;;
+          --stage=*|--now=*|--next=*|--risk=*) k=\${1%%=*}; printf -v "\${k#--}" %s "\${1#*=}"; shift ;;
+          *) usage >&2; exit 2 ;;
+        esac
+      done
+      call board --data-urlencode "action=set" --data-urlencode "stage=$stage" --data-urlencode "now=$now" --data-urlencode "next=$next" --data-urlencode "risk=$risk"
+    else call board --data-urlencode "action=show"; fi ;;
   task|tasks)
     sub=\${1:-list}; [ $# -gt 0 ] && shift
     case "$sub" in

@@ -6808,3 +6808,99 @@ button,
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
+
+/* the boards of a project: how it stands, who is on what */
+.proj-progress {
+  display: grid;
+  gap: 5px;
+}
+.proj-progress-bar {
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--line);
+}
+.proj-progress-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.proj-blocked {
+  color: var(--danger);
+}
+.proj-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 10px 20px;
+  margin: 0;
+}
+.proj-board dt {
+  font-size: 12px;
+  color: var(--dim);
+}
+.proj-board dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.proj-board .risk dd {
+  color: var(--danger);
+}
+.proj-agents {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 235px), 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.proj-agent {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 11px 13px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.proj-agent-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.proj-agent-top b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.proj-agent-top > .dim {
+  flex: none;
+  margin-left: auto;
+}
+.proj-agent-task {
+  flex: 1;
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.proj-stalled {
+  color: var(--waiting);
+}
+.proj-keeper {
+  margin: 0;
+}
+.proj-kv-cat {
+  margin: 0;
+  padding: 9px 14px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.proj-kv-row + .proj-kv-cat {
+  border-top: 1px solid var(--line);
+}
