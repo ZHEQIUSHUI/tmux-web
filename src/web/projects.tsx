@@ -1,7 +1,7 @@
 import { Fragment } from 'preact';
 import { BoardCard, Coming, ProjectBoard } from './project-board';
 import { keepProject, peekProject } from './project-store';
-import { leadFirst, MemberRow, spoken, Talk, type TaskPatch } from './project-parts';
+import { leadFirst, LeftTeam, leftTeam, MemberRow, spoken, Talk, type TaskPatch } from './project-parts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   api,
@@ -23,6 +23,7 @@ import {
 import { useHosts } from './dialogs';
 import { newClientMsgId } from './send-queue';
 import { Quota } from './quota';
+import { DocBoard } from './project-docs';
 import { AGENT_LABEL, STATUS_LABEL, ago, relTime, shortPath } from './lib';
 import { CopyBtn, Icon, Modal } from './ui';
 
@@ -1575,6 +1576,9 @@ function MemberEditRow({
 
 // ---------------- ProjectView ----------------
 
+/** the boards someone can be asked to bring up to date */
+type Keep = 'board' | 'info' | 'docs';
+
 export function ProjectView({
   me: _me,
   projectId,
@@ -1851,18 +1855,20 @@ export function ProjectView({
   const ready = !!composeText.trim() && recipients.length >= (meeting ? 2 : 1);
 
   // to keep a board up to date: only the one that keeps it is asked
-  const [asked, setAsked] = useState<('board' | 'info')[]>([]);
-  const ask = async (what: 'board' | 'info', who: ProjectMemberInfo) => {
+  const [asked, setAsked] = useState<Keep[]>([]);
+  const ask = async (what: Keep, who: ProjectMemberInfo) => {
     if (asked.includes(what)) return;
     setAsked((a) => [...a, what]);
     try {
       await api('POST', `/_tw/api/projects/${projectId}/say`, {
-        title: what === 'board' ? '更新看板' : '整理信息看板',
+        title: { board: '更新看板', info: '整理信息看板', docs: '整理文档看板' }[what],
         memberId: who.id,
         text:
           what === 'board'
             ? '请按现在的实际情况更新看板：核对任务的状态和执行人，更新概况；再看看放的内容适不适合这个项目，用 tw board set --show 和 tw board add/del 增减。更新完不用汇报。'
-            : '请整理信息看板：先看 tw info list，再对照项目文档和工作目录，补上缺的地址、账号、路径和约定，归好类、写清用途，合并重复的，过期的改掉或删掉。只记查证过的，不要去问每个队友。整理完不用汇报。',
+            : what === 'docs'
+              ? '请整理文档看板（给用户看的）：先看 ~/.local/bin/tw doc list，再到工作目录里找值得用户看的文档（方案、报告、使用说明、测试结果），用 tw doc add <文件> --title 标题 --note 用途 放上去；已经列出的也补上看得懂的标题和用途；过时的用 tw doc del 拿掉（不会删文件）。只放用户会看的，不要全列。整理完不用汇报。'
+              : '请整理信息看板：先看 tw info list，再对照项目文档和工作目录，补上缺的地址、账号、路径和约定，归好类、写清用途，合并重复的，过期的改掉或删掉。只记查证过的，不要去问每个队友。整理完不用汇报。',
       });
     } catch (e: any) {
       alert(e?.message || '发送失败');
@@ -2443,6 +2449,7 @@ const missed = tell.length - res.sent - res.same;
                   })
                 )}
             </div>
+            <LeftTeam project={projectId} list={leftTeam(detail, sessions)} onOpen={onOpenSession} />
             <Quota detail={detail} sessions={sessions} />
           </BoardCard>
           <BoardCard
@@ -2577,6 +2584,19 @@ const missed = tell.length - res.sent - res.same;
                 })}
             </div>
           </BoardCard>
+          <DocBoard
+            key={projectId}
+            detail={detail}
+            fold={!!narrow}
+            back={innerBack}
+            ops={
+              (keeper ?? lead) && (
+                <button type="button" class="link small" disabled={asked.includes('docs')} title={`让「${(keeper ?? lead)!.roleTitle}」挑出值得看的文档，写清标题和用途`} onClick={() => ask('docs', (keeper ?? lead)!)}>
+                  {asked.includes('docs') ? '已通知' : '让它整理'}
+                </button>
+              )
+            }
+          />
           {tell.length > 0 && tellCard}
         </div>
       )}

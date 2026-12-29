@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { Pager, ProjectSection, SideSwitch, useSide } from './project-parts';
+import { leftTeam, Pager, ProjectSection, SideSwitch, useSide } from './project-parts';
 import { api, type Folder, type Notice, type Me, type ProjectSummary, type SessionInfo, type Status } from './api';
 import { AGENT_LABEL, LAYOUT_LABEL, STATUS_LABEL, ago, coarsePointer, layoutPref, setLayout, shortPath, store, type LayoutPref } from './lib';
 import { prefetchAll, prefetchChat } from './chat';
@@ -396,14 +396,9 @@ function AgentBadge({ s, small }: { s: SessionInfo; small?: boolean }) {
   );
 }
 
-/** Members of team projects are listed there, by their name in the team: not once more in 最近 and the folders. */
-const memberIds = (projects?: ProjectSummary[]) => new Set((projects || []).flatMap((p) => p.members.map((m) => m.sessionId)));
-/** Who has left a team stays in the folder the project came with: still not what you were on lately yourself. */
-const ownLately = (list: SessionInfo[], projects?: ProjectSummary[]) => {
-  const now = memberIds(projects);
-  const folders = new Set((projects || []).map((p) => p.folderId));
-  return list.filter((s) => !now.has(s.id) && !(s.folderId !== null && folders.has(s.folderId)));
-};
+/** Sessions of team projects, also of who has left the team, are listed there: not once more in 最近 and the folders. */
+const teamSessions = (sessions: SessionInfo[], projects: ProjectSummary[] = []) =>
+  new Set([...projects.flatMap((p) => p.members.map((m) => m.sessionId)), ...projects.flatMap((p) => leftTeam(p, sessions).map((s) => s.id))]);
 /** Members being listed with their team leaves the folder a project came with empty: no need to show it. */
 const withoutTeams = (groups: SessionGroup[], projects?: ProjectSummary[]) => {
   const own = new Set((projects || []).map((p) => p.folderId));
@@ -553,12 +548,12 @@ export function Sidebar(props: {
       (activeAgentFilter === 'all' || s.agent === activeAgentFilter) &&
       (!q || `${s.name} ${s.note} ${s.title} ${s.cwd} ${s.host} ${AGENT_LABEL[s.agent]}`.toLowerCase().includes(q)),
   );
-  const inTeams = memberIds(props.projects);
+  const inTeams = teamSessions(sessions, props.projects);
   const groups = filtering ? groupByFolder(sortSessions(visibleSessions), []) : withoutTeams(groupByFolder(sortSessions(visibleSessions).filter((s) => !inTeams.has(s.id)), props.folders), props.projects);
   const [recentMin, setRecentMin] = useRecentMinutes();
   const [recentDlg, setRecentDlg] = useState(false);
   const lately = filtering ? [] : recentSessions(sessions, recentMin);
-  const recent = ownLately(lately, props.projects);
+  const recent = lately.filter((s) => !inTeams.has(s.id));
   // split views stay in 最近 while one of their sessions does
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const recentIds = new Set(lately.map((s) => s.id));
@@ -664,6 +659,7 @@ export function Sidebar(props: {
     visibleProjects.length > 0 && (
           <ProjectSection
             projects={visibleProjects}
+            sessions={sessions || []}
             currentProject={props.currentProject}
             drag={(id) => {
               const s = coarsePointer ? undefined : sessions.find((x) => x.id === id);
@@ -745,7 +741,7 @@ export function Sidebar(props: {
         onPick={(k) => (setSide(k), setQuery(''), setAgentFilter('all'))}
         projects={(props.projects || []).length}
         sessions={sessions.filter((s) => !inTeams.has(s.id)).length}
-        waiting={{ proj: (props.projects || []).some((p) => p.waitingCount > 0), sess: sessions.some((s) => s.status === 'waiting' && !inTeams.has(s.id)) }}
+        waiting={{ proj: sessions.some((s) => s.status === 'waiting' && inTeams.has(s.id)), sess: sessions.some((s) => s.status === 'waiting' && !inTeams.has(s.id)) }}
       />
       {recentDlg && <RecentModal minutes={recentMin} onPick={setRecentMin} onClose={() => setRecentDlg(false)} />}
       <Pager
@@ -849,11 +845,11 @@ export function MobileHome(props: {
       (!q || `${s.name} ${s.note} ${s.title} ${s.cwd} ${s.host} ${AGENT_LABEL[s.agent]}`.toLowerCase().includes(q)),
   );
   const sorted = sortSessions(shown);
-  const inTeams = memberIds(props.projects);
+  const inTeams = teamSessions(sessions || [], props.projects);
   const groups = filtering ? groupByFolder(sorted, []) : withoutTeams(groupByFolder(sorted.filter((s) => !inTeams.has(s.id)), props.folders), props.projects);
   const [recentMin, setRecentMin] = useRecentMinutes();
   const [recentDlg, setRecentDlg] = useState(false);
-  const recent = filtering ? [] : ownLately(recentSessions(sessions || [], recentMin), props.projects);
+  const recent = filtering ? [] : recentSessions(sessions || [], recentMin).filter((s) => !inTeams.has(s.id));
   const recentRow = (s: SessionInfo) => (
     <button key={`r${s.id}`} class={`m-row ${s.status}`} onPointerDown={() => prefetchChat(s)} onClick={() => props.onPick(s.id)} {...drag(s)}>
       <span
@@ -931,6 +927,7 @@ export function MobileHome(props: {
     visibleProjects.length > 0 && (
           <ProjectSection
             projects={visibleProjects}
+            sessions={sessions || []}
             // (not said which one is open: its members would unfold under the page sliding in)
             active={[]}
             unread={props.unread}
@@ -1009,7 +1006,7 @@ export function MobileHome(props: {
           onPick={(k) => (setSide(k), setQuery(''), setAgentFilter('all'))}
           projects={(props.projects || []).length}
           sessions={(sessions || []).filter((s) => !inTeams.has(s.id)).length}
-          waiting={{ proj: (props.projects || []).some((p) => p.waitingCount > 0), sess: (sessions || []).some((s) => s.status === 'waiting' && !inTeams.has(s.id)) }}
+          waiting={{ proj: (sessions || []).some((s) => s.status === 'waiting' && inTeams.has(s.id)), sess: (sessions || []).some((s) => s.status === 'waiting' && !inTeams.has(s.id)) }}
         />
         {props.hostBanner && (
           <button class="host-banner" onClick={props.onAdmin}>

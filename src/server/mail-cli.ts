@@ -31,6 +31,9 @@ tw：和 tmux-web 里的其他 agent 会话互相发消息与团队协作
   tw info get <key>                                     获取指定 key 的完整原文值
   tw info set <key> <value> [--category 类别] [--note 备注] [--secret]
   tw info del <key>                                     删除信息条目
+  tw doc [list]                                         查看文档看板（给用户看的文档；.tw-project/ 里的自动列出）
+  tw doc add <文件> [--title 标题] [--note 用途]        把文件放上文档看板，或更新它的标题和用途
+  tw doc del <文件>                                     从看板拿掉，文件不会删
 
 其他设备上的会话写成 设备名/会话名，tw list 里会列出来。
 send 的回复会作为新消息出现在你的对话里，不用等待或反复查询。
@@ -233,6 +236,28 @@ case "$cmd" in
         done
         if [ "$has_val" = 0 ] || [ "$val" = - ]; then val=$(cat); fi
         printf %s "$val" | call info --data-urlencode "action=set" --data-urlencode "key=$key" --data-urlencode "category=$catg" --data-urlencode "note=$note" --data-urlencode "secret=$secret" --data-urlencode "value@-" ;;
+      *) usage >&2; exit 2 ;;
+    esac ;;
+  doc|docs)
+    sub=\${1:-list}; [ $# -gt 0 ] && shift
+    case "$sub" in
+      list|ls) call doc --data-urlencode "action=list" ;;
+      add|del|rm)
+        [ "$sub" = rm ] && sub=del
+        file=; title=; note=
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --title) [ $# -ge 2 ] || { usage >&2; exit 2; }; title=$2; shift 2 ;;
+            --title=*) title=\${1#--title=}; shift ;;
+            --note) [ $# -ge 2 ] || { usage >&2; exit 2; }; note=$2; shift 2 ;;
+            --note=*) note=\${1#--note=}; shift ;;
+            *) [ -z "$file" ] || { echo "一次只能放一个文件，路径有空格请加引号" >&2; exit 2; }; file=$1; shift ;;
+          esac
+        done
+        [ -n "$file" ] || { usage >&2; exit 2; }
+        # from the folder the command runs in; one that is gone can still be taken off by its name
+        if [ -f "$file" ]; then file=$(cd "$(dirname -- "$file")" && pwd)/$(basename -- "$file"); fi
+        call doc --data-urlencode "action=$sub" --data-urlencode "path=$file" --data-urlencode "title=$title" --data-urlencode "note=$note" ;;
       *) usage >&2; exit 2 ;;
     esac ;;
   send|ask)

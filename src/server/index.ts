@@ -82,6 +82,7 @@ import {
   updateTask,
   upsertProjectKv,
 } from './projects.js';
+import { addProjectDoc, agentDoc, listProjectDocs, readProjectDoc, removeProjectDoc } from './project-docs.js';
 import { removeRole } from './roles.js';
 import { parsePreviewPath, previewCookie, proxyHttp, proxyUpgrade, readPreviewCookie, type ProxyTarget } from './proxy.js';
 
@@ -1100,6 +1101,22 @@ route('DELETE', '/_tw/api/projects/:id/kv/:kvId', (req, res, [id, kvId]) => {
   sendJson(req, res, 200, deleteProjectKv(requireUser(req), Number(id), Number(kvId)));
 });
 
+route('GET', '/_tw/api/projects/:id/docs', async (req, res, [id]) => {
+  sendJson(req, res, 200, await listProjectDocs(requireUser(req), Number(id)));
+});
+
+route('GET', '/_tw/api/projects/:id/docs/read', async (req, res, [id], url) => {
+  sendJson(req, res, 200, await readProjectDoc(requireUser(req), Number(id), url.searchParams.get('path') ?? ''));
+});
+
+route('POST', '/_tw/api/projects/:id/docs', async (req, res, [id]) => {
+  sendJson(req, res, 200, await addProjectDoc(requireUser(req), Number(id), await readJson(req)));
+});
+
+route('DELETE', '/_tw/api/projects/:id/docs/:docId', (req, res, [id, docId]) => {
+  sendJson(req, res, 200, removeProjectDoc(requireUser(req), Number(id), Number(docId)));
+});
+
 route('GET', '/_tw/api/agent/team', (req, res) =>
   mailRoute(req, res, async () => {
     const me = await mailSender(req);
@@ -1192,6 +1209,16 @@ route('GET', '/_tw/api/agent/info', (req, res, _p, url) =>
     if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw info');
     const key = url.searchParams.get('key');
     const out = key ? agentInfo(me.row, 'get', { key }) : agentInfo(me.row, 'list', {});
+    mailAnswer(req, res, 200, out.text, out);
+  }),
+);
+
+route('POST', '/_tw/api/agent/doc', (req, res) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw doc');
+    const b = await readFormOrJson(req);
+    const out = await agentDoc(me.row, String(b.action || 'list'), b);
     mailAnswer(req, res, 200, out.text, out);
   }),
 );

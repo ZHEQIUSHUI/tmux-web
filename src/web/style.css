@@ -6835,6 +6835,108 @@ button.danger-link {
 }
 
 /* information board: a name, what it is, nothing else */
+/* who has left the team */
+.left-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+  font-size: 12.5px;
+  text-align: left;
+}
+.board .left-team {
+  border-top: 1px solid var(--line);
+}
+.board .left-head {
+  padding: 11px 0;
+}
+.deck.wide > .board-docs {
+  grid-column: 1 / -1;
+}
+/* the documents */
+.doc-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.doc-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 14px;
+  padding: 9px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.doc-row:first-child {
+  border-top: 0;
+}
+.doc-row:hover .doc-title {
+  color: var(--accent);
+}
+.doc-title,
+.doc-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.doc-title {
+  font-weight: 500;
+}
+.doc-row time,
+.doc-note {
+  color: var(--dim);
+  font-size: 12.5px;
+}
+.doc-row time {
+  align-self: center;
+}
+.doc-note {
+  grid-column: 1 / -1;
+}
+.doc-row.gone .doc-title {
+  color: var(--dim);
+}
+.doc-more {
+  margin-top: 8px;
+}
+.doc-form-foot {
+  justify-content: flex-end;
+}
+.modal.doc-read {
+  width: min(860px, 100%);
+  overflow-x: hidden;
+}
+.doc-read .modal-head h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.doc-from {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 14px;
+  color: var(--dim);
+  font-size: 12.5px;
+}
+.doc-from > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.doc-from .link {
+  flex: none;
+  margin-left: auto;
+}
+.doc-plain {
+  overflow-x: auto;
+  font-size: 12.5px;
+}
 .kv-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

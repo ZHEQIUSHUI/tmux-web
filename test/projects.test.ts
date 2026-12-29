@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { db, freeName, q, type UserRow } from '../src/server/db.js';
 import { holdUp, nextBatch, send as sendMail } from '../src/server/mail.js';
+import { addProjectDoc, agentDoc, listProjectDocs, readProjectDoc, removeProjectDoc } from '../src/server/project-docs.js';
 import { TW_SCRIPT } from '../src/server/mail-cli.js';
 import { notices, type Notice } from '../src/server/notify.js';
 import {
@@ -546,7 +547,7 @@ test('TW_SCRIPT passes bash -n and documents team/broadcast/report/task/info com
     assert.equal(check.status, 0, check.stderr);
     const help = spawnSync('bash', [f, '--help'], { encoding: 'utf8' });
     assert.equal(help.status, 0);
-    for (const kw of ['tw team', 'tw broadcast', 'tw report', 'tw hire', 'tw dismiss', 'tw role', 'tw board', 'tw task', 'tw info']) {
+    for (const kw of ['tw team', 'tw broadcast', 'tw report', 'tw hire', 'tw dismiss', 'tw role', 'tw board', 'tw task', 'tw info', 'tw doc']) {
       assert.ok(help.stdout.includes(kw), `help missing ${kw}`);
     }
   } finally {
@@ -1038,6 +1039,52 @@ test("a duty of the person's own: in the lists, on members, for the lead to take
     // deleted: those who have it keep it, also when something else is changed
     assert.deepEqual(updateProjectMember(user, d.id, m.id, { roleKeys: ['算法研究', 'dev'] }).members[1].roleKeys, ['算法研究', 'dev']);
     assert.throws(() => updateProjectMember(user, d.id, d.members[0].id, { roleKeys: ['pm', '算法研究'] }), /没有「算法研究」/);
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('the document board: what is in .tw-project by itself, others by path, and nothing else can be read', async () => {
+  installMockSessions();
+  const user = makeUser();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw docs-'));
+  const put = (f: string, text: string) => (fs.mkdirSync(path.dirname(path.join(workDir, f)), { recursive: true }), fs.writeFileSync(path.join(workDir, f), text));
+  try {
+    const d = await createProject(user, { name: '文档', hostId: localHostId, cwd: workDir, members: [{ roleKey: 'pm', roleTitle: '经理', agent: 'claude' }, { roleKey: 'info', roleTitle: '信息', agent: 'claude' }] });
+    await docsSettled();
+    assert.deepEqual(await listProjectDocs(user, d.id), [], 'not what the other boards show');
+    put('.tw-project/性能 记录.md', '前言\n# **性能**记录\n正文');
+    put('docs/方案.md', '# 方案\n内容');
+    put('secret.txt', 'x');
+    let docs = await listProjectDocs(user, d.id);
+    assert.deepEqual(docs.map((x) => [x.id, x.where, x.title]), [[null, '.tw-project/性能 记录.md', '性能记录']]);
+    docs = await addProjectDoc(user, d.id, { path: './docs/方案.md', note: '先看这个' });
+    const plan = docs.find((x) => x.id !== null)!;
+    assert.deepEqual([plan.where, plan.title, plan.note, plan.by, plan.missing], ['docs/方案.md', '方案', '先看这个', '用户', false]);
+    assert.deepEqual(await readProjectDoc(user, d.id, plan.path), { text: '# 方案\n内容', cut: false });
+    for (const f of ['secret.txt', '.tw-project/VAULT.md', '../x', '/etc/passwd']) await assert.rejects(() => readProjectDoc(user, d.id, path.resolve(workDir, f)), /不在看板上/);
+    await assert.rejects(() => addProjectDoc(user, d.id, { path: 'none.md' }), /没有找到文件/);
+    await assert.rejects(() => addProjectDoc(user, d.id, { path: '.tw-project/VAULT.md' }), /别的看板/);
+    await assert.rejects(() => addProjectDoc(user, d.id, { path: 'docs' }), /没有找到文件/);
+    await assert.rejects(() => listProjectDocs(makeUser(), d.id), /无权/);
+
+    const info = q.sessionById.get(d.members[1].sessionId!)!;
+    await agentDoc(info, 'add', { path: path.join(workDir, 'docs/方案.md'), title: '总方案', note: '' });
+    docs = await listProjectDocs(user, d.id);
+    assert.deepEqual(docs.filter((x) => x.id !== null).map((x) => [x.title, x.note]), [['总方案', '先看这个']], 'updated, not twice');
+    assert.match((await agentDoc(info, 'list')).text, /docs\/方案\.md\t总方案\t先看这个/);
+    fs.rmSync(path.join(workDir, 'docs/方案.md'));
+    docs = await listProjectDocs(user, d.id);
+    assert.equal(docs.at(-1)!.missing, true);
+    await assert.rejects(() => readProjectDoc(user, d.id, plan.path), /文件不在了/);
+    await agentDoc(info, 'del', { path: 'docs/方案.md' });
+    assert.throws(() => removeProjectDoc(user, d.id, plan.id!), /不在看板上/);
+    assert.equal((await listProjectDocs(user, d.id)).length, 1);
+    const told = (n: number) => (db.prepare('select text from agent_mail where to_id = ?').get(d.members[n].sessionId) as { text: string }).text;
+    assert.match(told(1), /文档看板由你维护/);
+    assert.ok(!/文档看板由你维护/.test(told(0)));
   } finally {
     setProjectSessionOpsForTest();
     await docsSettled();

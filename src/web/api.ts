@@ -273,6 +273,19 @@ export interface JumpTarget {
 }
 
 /** A message from another agent that waits to be typed into a session. */
+/** A document on a project's board. id null: found in .tw-project/, not put there by anyone. */
+export interface ProjectDoc {
+  id: number | null;
+  path: string;
+  where: string;
+  title: string;
+  note: string;
+  by: string;
+  size: number;
+  updatedAt: number;
+  missing: boolean;
+}
+
 export interface WaitingMail {
   uid: string;
   from: string;

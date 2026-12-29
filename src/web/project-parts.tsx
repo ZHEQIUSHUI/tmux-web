@@ -65,7 +65,36 @@ function headline(p: ProjectSummary): { text: string; tone?: 'warn' } {
   return { text: p.busyCount ? `${p.busyCount} 人在忙` : `${p.memberCount} 名成员` };
 }
 
+/** Sessions the team worked with that are not in it any more: they stay in the folder the project came with. */
+export const leftTeam = (p: { folderId: number | null; members: { sessionId: number | null }[] }, sessions: SessionInfo[]) =>
+  p.folderId === null ? [] : sessions.filter((s) => s.folderId === p.folderId && !p.members.some((m) => m.sessionId === s.id));
+/** "[project] name" is the note a member's session starts with */
+const leftName = (s: SessionInfo) => /^\[[^\]]+\] (.+)$/.exec(s.note)?.[1] ?? s.name;
+
+/** Folded away to one line. */
+export function LeftTeam({ project, list, onOpen }: { project: number; list: SessionInfo[]; onOpen: (id: number) => void }) {
+  const [open, setOpen] = useKept<'' | '1'>(`${project}:left`, '');
+  if (!list.length) return null;
+  return (
+    <div class="left-team">
+      <button type="button" class="left-head" aria-expanded={!!open} onClick={() => setOpen(open ? '' : '1')}>
+        <Chevron open={!!open} />
+        已离队 {list.length} 人
+      </button>
+      {open &&
+        list.map((s) => (
+          <button type="button" key={s.id} class="side-mem" onClick={() => onOpen(s.id)} title={s.name}>
+            <Face agent={s.agent} status={s.status} tiny />
+            <span class="side-mem-name">{leftName(s)}</span>
+            <span class={`side-mem-say ${s.status}`}>{s.status === 'waiting' ? '等你' : s.status === 'busy' ? '在忙' : ago(s.activityAt)}</span>
+          </button>
+        ))}
+    </div>
+  );
+}
+
 export function ProjectSection(props: {
+  sessions: SessionInfo[];
   projects: ProjectSummary[];
   currentProject?: number | null;
   /** sessions on screen */
@@ -182,7 +211,7 @@ export function Pager({ side, proj, sess }: { side: Side; proj: any; sess: any }
 
 function SideProject({ p, ...props }: { p: ProjectSummary } & Parameters<typeof ProjectSection>[0]) {
   const here = props.currentProject === p.id;
-  const inside = p.members.some((m) => m.sessionId !== null && props.active.includes(m.sessionId));
+  const inside = p.members.some((m) => m.sessionId !== null && props.active.includes(m.sessionId)) || leftTeam(p, props.sessions).some((s) => props.active.includes(s.id));
   // open while you are in it, else as you left it
   const key = `p${p.id}`;
   const open = !props.collapsed.has(key) && (here || inside || props.collapsed.has(`${key}+`));
@@ -240,6 +269,7 @@ function SideProject({ p, ...props }: { p: ProjectSummary } & Parameters<typeof 
               <span class={`side-mem-say ${m.status}`}>{m.status === 'waiting' ? '等你' : m.status === 'busy' ? '在忙' : m.status === 'idle' ? '' : STATUS_LABEL[m.status]}</span>
             </button>
           ))}
+          <LeftTeam project={p.id} list={leftTeam(p, props.sessions)} onOpen={props.onPickSession} />
         </div>
       )}
     </div>

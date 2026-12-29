@@ -957,6 +957,7 @@ export function renderProjectMd(proj: ProjectRow, members: (ProjectMemberRow & {
     '- `tw board` — 看项目方向、概况、成员在做什么和任务数；由主联系人用 `tw board set` 维护',
     '- `tw task list | add | update | done` — 读写项目任务看板（自动同步 `.tw-project/BOARD.md`）',
     '- `tw info list | get <key> | set <key> <val> | del <key>` — 读写项目持久信息库（自动同步 `.tw-project/VAULT.md`）',
+    '- `tw doc list | add <文件> | del <文件>` — 文档看板，给用户看的文档；写在 `.tw-project/` 里的自动列出',
     '- `tw broadcast "内容"` — 全员广播（要有这项权限）',
     '- `tw report --title "标题" "进展"` — 向用户发送重要进展汇报（直接弹窗提醒）',
     '',
@@ -1141,6 +1142,7 @@ function permsOf(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRo
         : !lead || lead.id === m.id
           ? [['info', '- 现在没有信息管理员：重要的地址、账号、约定由你用 tw info set 记进信息看板'] as [string, string]]
           : []),
+    ...((keeper ?? lead)?.id === m.id ? [['docs', KEEPS_DOCS] as [string, string]] : []),
     ...(releaser?.id === m.id || rolesOf(m).includes('release')
       ? [['release', RELEASES] as [string, string]]
       : releaser && lead?.id === m.id
@@ -1189,6 +1191,7 @@ function toldTo(m: ProjectMemberRow, now: Record<string, string>): Record<string
 const NO_LONGER: Record<string, string> = {
   alone: '- 现在可以开子 Agent 了',
   info: '- 信息看板不用你维护了',
+  docs: '- 文档看板不用你维护了',
   release: '- 发布不用你负责了',
   patrol: '- 不再定时提醒你巡检',
   staff: '- 你不能再增减人员了',
@@ -1221,6 +1224,8 @@ function changesFor(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMembe
 /** What goes with a duty, told to whoever has it. */
 const KEEPS_INFO =
   '- 信息看板由你维护，用户随时会看：把地址、端口、账号、路径、接口约定、踩过的坑用 `~/.local/bin/tw info set <名称> <内容> --category 类别 --note 用途` 记进去，密钥加 --secret；归好类、写清用途，合并重复的，过期的改掉或删掉。只记查证过的，不清楚就在备注里写明';
+const KEEPS_DOCS =
+  '- 文档看板由你维护，是给用户看的：写在项目目录 `.tw-project/` 里的文档会自动列出；别处值得看的（方案、报告、使用说明、测试结果）用 `~/.local/bin/tw doc add <文件> --title 标题 --note 用途` 放上去，过时的用 `tw doc del <文件>` 拿掉（不会删文件）。只放用户会看的，不要把所有文件都列上';
 const RELEASES = '- 发布由你负责：测试通过才能发；写清版本号和更新说明；发完确认真的能用，并记下怎么退回上一版。对外公开发布、更新正在使用的服务之前，先用 tw report 征得用户同意';
 
 /** What a member is told when it may size the team. */
@@ -1255,6 +1260,7 @@ function buildOnboardingPrompt(
     '- `~/.local/bin/tw board` — 查看项目看板：概况、每个成员在做什么、任务数',
     '- `~/.local/bin/tw task list` / `add <标题> [--to 角色] [--priority high|medium|low] [--desc 说明] [--start 日期 --due 日期]` / `update <id> --status doing|review|blocked|done` / `done <id>` — 维护任务看板',
     '- `~/.local/bin/tw info list` / `get <key>` / `set <key> <value> [--category 类别] [--note 备注] [--secret]` / `del <key>` — 读写项目持久化信息库（IP、端口、密钥、路径等，/compact 或重启丢失上下文后随时查阅！）',
+    '- `~/.local/bin/tw doc list` / `add <文件> [--title 标题] [--note 用途]` / `del <文件>` — 文档看板：写好了给用户看的文档就放上去',
     '- `~/.local/bin/tw report --title "标题" "进展内容"` — 向用户发送重要阶段汇报或决策请求（会弹窗提醒用户）',
   ];
 
@@ -2552,7 +2558,7 @@ export function deleteProjectKv(user: UserRow, projectId: number, kvId: number):
 
 // ---------- agent CLI handlers (`tw team/broadcast/report/task/info`) ----------
 
-function requireSenderProject(senderRow: SessionRow): { proj: ProjectRow; me: ProjectMemberRow } {
+export function requireSenderProject(senderRow: SessionRow): { proj: ProjectRow; me: ProjectMemberRow } {
   const me = q.projectMemberBySession.get(senderRow.id);
   if (!me) throw new HttpError(404, '当前会话不属于任何项目团队');
   const proj = q.projectById.get(me.project_id);

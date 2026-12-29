@@ -209,6 +209,17 @@ export interface ProjectEventRow {
   created_at: number;
 }
 
+export interface ProjectDocRow {
+  id: number;
+  project_id: number;
+  /** absolute, on the project's machine */
+  path: string;
+  title: string;
+  note: string;
+  added_by: string;
+  created_at: number;
+}
+
 export interface ProjectKvRow {
   id: number;
   project_id: number;
@@ -390,6 +401,16 @@ create table if not exists project_kv (
   unique (project_id, key)
 );
 create index if not exists project_kv_proj on project_kv (project_id, category, key);
+create table if not exists project_docs (
+  id integer primary key,
+  project_id integer not null references projects(id) on delete cascade,
+  path text not null,
+  title text not null default '',
+  note text not null default '',
+  added_by text not null default '用户',
+  created_at integer not null,
+  unique (project_id, path)
+);
 `);
 
 /** Tells this tmux-web apart from any other one; made up once, kept in the database. */
@@ -679,6 +700,12 @@ export const q = {
      values (@project_id, @kind, @title, @content, @from_name, @targets, @created_at)`,
   ),
 
+  projectDocs: db.prepare<[number], ProjectDocRow>('select * from project_docs where project_id = ? order by id'),
+  saveProjectDoc: db.prepare(
+    `insert into project_docs (project_id, path, title, note, added_by, created_at) values (@project_id, @path, @title, @note, @added_by, @created_at)
+     on conflict (project_id, path) do update set title = excluded.title, note = excluded.note`,
+  ),
+  deleteProjectDoc: db.prepare('delete from project_docs where id = ? and project_id = ?'),
   projectKv: db.prepare<[number], ProjectKvRow>('select * from project_kv where project_id = ? order by category, key'),
   projectKvByKey: db.prepare<[number, string], ProjectKvRow>('select * from project_kv where project_id = ? and lower(key) = lower(?)'),
   projectKvById: db.prepare<[number], ProjectKvRow>('select * from project_kv where id = ?'),
