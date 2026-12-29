@@ -1672,15 +1672,17 @@ export async function agentDismiss(senderRow: SessionRow, ref: string) {
 export async function broadcastProject(
   user: UserRow,
   projectId: number,
-  input: { mode?: 'meeting' | 'broadcast' | 'report'; title?: string; text: string; memberIds?: number[]; urgent?: boolean },
+  input: { mode?: 'meeting' | 'broadcast' | 'report' | 'docs'; title?: string; text: string; memberIds?: number[]; urgent?: boolean },
 ): Promise<{ ok: true; sent: number; event: ProjectEvent; detail: ProjectDetail }> {
   const proj = projectFor(user, projectId);
   // 'report': one member reports to the person, nobody else is woken
   const wantReport = input.mode === 'report';
+  // 'docs': the goal or duties changed; each gets its own part as it is now
+  const docs = input.mode === 'docs';
   const mode: 'meeting' | 'broadcast' = input.mode === 'meeting' ? 'meeting' : 'broadcast';
   const title = String(input.title || '').trim().slice(0, 100);
   const text = String(input.text || '').trim().slice(0, 10_000);
-  if (!text && !wantReport) throw new HttpError(400, '内容不能为空');
+  if (!text && !wantReport && !docs) throw new HttpError(400, '内容不能为空');
 
   const members = q.projectMembers.all(proj.id);
   const idFilter = Array.isArray(input.memberIds) && input.memberIds.length > 0 ? new Set(input.memberIds.map(Number)) : null;
@@ -1690,6 +1692,7 @@ export async function broadcastProject(
     .filter((x): x is { member: ProjectMemberRow; sess: SessionRow } => !!x.sess);
 
   if (!targets.length) throw new HttpError(400, '没有可发送的目标成员会话');
+  if (docs) await syncProjectDocs(proj.id); // it is pointed to below
   if (wantReport && targets.length !== 1) throw new HttpError(400, '汇报只找一个成员');
   if (wantReport && !targets[0].sess.agent_mail) throw new HttpError(400, `「${targets[0].member.role_title}」关闭了接收消息，没法让它汇报`);
 
@@ -1711,6 +1714,17 @@ export async function broadcastProject(
   if (!chair) throw new HttpError(400, '选中的成员都关闭了接收消息');
   const chairName = `${chair.member.role_title}（会话「${chair.sess.name}」）`;
   const formatFor = (t: (typeof targets)[number]): string => {
+    if (docs)
+      return [
+        '【项目文档有更新，以这份为准】',
+        ...(text ? [`说明：${text}`] : []),
+        `项目目标：${proj.goal || '（未填写）'}`,
+        `你的角色：${t.member.role_title} (${t.member.role_key})`,
+        `你的职责：${t.member.duty || '（未填写）'}`,
+        `团队分工等完整内容在 ${proj.cwd.replace(/\/$/, '')}/.tw-project/PROJECT.md，需要时再看。`,
+        '',
+        '（按新的内容继续做，不用回复确认，也不用转告别人。）',
+      ].join('\n');
     if (wantReport)
       return [
         '【请你单独汇报】',
@@ -1737,8 +1751,8 @@ export async function broadcastProject(
     q.insertProjectEvent.run({
       project_id: proj.id,
       kind: mode,
-      title: title || (wantReport ? `请「${targets[0].member.role_title}」汇报` : mode === 'meeting' ? '圆桌会议' : targets.length === members.length ? '全员通知' : '通知'),
-      content: text || '说说目前的进展。',
+      title: title || (docs ? '项目文档更新' : wantReport ? `请「${targets[0].member.role_title}」汇报` : mode === 'meeting' ? '圆桌会议' : targets.length === members.length ? '全员通知' : '通知'),
+      content: text || (docs ? '把最新的目标和各自职责发给了成员。' : '说说目前的进展。'),
       from_name: '用户',
       targets: JSON.stringify(targetNames),
       created_at: now,

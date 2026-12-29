@@ -651,6 +651,16 @@ test('messages to the team: one member can be asked to report, and in a group on
     agentReport(q.sessionById.get(dev.sessionId!)!, '做完了');
     assert.deepEqual([dev, pm, qa].map(count), all);
 
+    // changed documents: only those picked, each with its own duty as it is now
+    updateProjectMember(user, d.id, qa.id, { duty: '只测手机端' });
+    const [pmHad, devHad] = [pm, dev].map(count);
+    const docs = await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [qa.id, dev.id] });
+    assert.deepEqual([docs.sent, docs.event.title], [2, '项目文档更新']);
+    assert.match(last(qa), /你的职责：只测手机端/);
+    assert.ok(!last(dev).includes('只测手机端'));
+    assert.deepEqual([pm, dev].map(count), [pmHad, devHad + 1]);
+    assert.match(fs.readFileSync(path.join(workDir, '.tw-project', 'PROJECT.md'), 'utf8'), /只测手机端/);
+
     await broadcastProject(user, d.id, { mode: 'meeting', text: '选哪个方案' });
     assert.match(last(pm), /由你汇总：其他 2 人/);
     for (const m of [dev, qa]) assert.ok(last(m).includes(`给经理（会话「${pm.sessionName}」）`) && last(m).includes('不用自己向用户汇报'));

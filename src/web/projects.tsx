@@ -1430,6 +1430,11 @@ export function ProjectView({
   const [cfgHeartbeat, setCfgHeartbeat] = useState('0');
   const [cfgSaving, setCfgSaving] = useState(false);
   const [cfgSaved, setCfgSaved] = useState(false);
+  // who is to hear of changed documents: whom a change concerns is picked already
+  const [picks, setTell] = useState<number[]>([]);
+  const [tellNote, setTellNote] = useState('');
+  const [telling, setTelling] = useState(false);
+  const [tellMsg, setTellMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [cfgErr, setCfgErr] = useState('');
   const settingsInitIdRef = useRef<number | null>(null);
 
@@ -1474,6 +1479,9 @@ export function ProjectView({
     prevTlLenRef.current = 0;
     setDetail(null);
     setPicked(null);
+    setTell([]);
+    setTellNote('');
+    setTellMsg(null);
     setRevealedKvIds([]);
     setKvEditingKey('');
     setKvFormOpen(false);
@@ -1780,6 +1788,11 @@ export function ProjectView({
         pmHeartbeatMin: Number(cfgHeartbeat) || 0,
         devLimit: Number(cfgDevLimit),
       });
+      const lead = updated.members.find((m) => m.roleKey === 'pm');
+      if (lead && updated.goal !== detail.goal) {
+        setTell((t) => [...new Set([...t, lead.id])]);
+        setTellMsg(null);
+      }
       setDetail(updated);
       syncSettingsFromDetail(updated, true);
       setCfgSaved(true);
@@ -1797,8 +1810,33 @@ export function ProjectView({
     patch: { roleKey?: ProjectRoleKey; roleTitle?: string; duty?: string; worktreeBranch?: string; subagents?: boolean },
   ) => {
     const updated = await api<ProjectDetail>('PATCH', `/_tw/api/projects/${projectId}/members/${memberId}`, patch);
+    const was = detail?.members.find((m) => m.id === memberId);
+    const is = updated.members.find((m) => m.id === memberId);
+    if (was && is && (was.roleKey !== is.roleKey || was.roleTitle !== is.roleTitle || was.duty !== is.duty)) {
+      setTell((t) => [...new Set([...t, memberId])]);
+      setTellMsg(null);
+    }
     setDetail(updated);
     onChanged?.();
+  };
+
+  const tellDocs = async () => {
+    const tell = picks.filter((id) => detail?.members.some((m) => m.id === id));
+    if (telling || !tell.length) return;
+    setTelling(true);
+    setTellMsg(null);
+    try {
+      const res = await api<{ sent: number; detail: ProjectDetail }>('POST', `/_tw/api/projects/${projectId}/broadcast`, { mode: 'docs', text: tellNote.trim(), memberIds: tell });
+      setDetail(res.detail);
+      setTellMsg({ ok: true, text: `已发给 ${res.sent} 人，在忙的会空闲后收到${res.sent < tell.length ? `；另外 ${tell.length - res.sent} 人关闭了接收消息或没有会话` : ''}` });
+      setTell([]);
+      setTellNote('');
+      onChanged?.();
+    } catch (e: any) {
+      setTellMsg({ ok: false, text: e?.message || '通知失败' });
+    } finally {
+      setTelling(false);
+    }
   };
 
   const replaceMember = async (memberId: number, sessionId: number) => {
@@ -1903,6 +1941,8 @@ export function ProjectView({
 
   const reportCount = detail.timeline.filter((e) => e.kind === 'report').length;
   const targetCount = recipients.length;
+  const tell = picks.filter((id) => detail.members.some((m) => m.id === id));
+  const tellAll = tell.length === detail.members.length;
   const inTeam = new Set(detail.members.map((m) => m.sessionId));
   const freeSessions = sessions
     .filter((s) => s.agent !== 'bash' && !inTeam.has(s.id))
@@ -2583,6 +2623,41 @@ export function ProjectView({
                 )}
               </div>
             </div>
+
+            {detail.members.length > 0 && (
+              <div class={`proj-settings-card${tell.length ? ' proj-tell-on' : ''}`}>
+                <h3 class="proj-card-h">通知成员</h3>
+                <p class="dim small">改完目标、角色或职责后，把保存好的最新内容发给要知道的人。每人只收到目标和自己的职责；选几个人就花几份额度。</p>
+                <div class="proj-everyone" role="group" aria-label="通知哪些成员">
+                  <button type="button" class={`chip${tellAll ? ' on' : ''}`} aria-pressed={tellAll} onClick={() => setTell(tellAll ? [] : detail.members.map((m) => m.id))}>
+                    全体
+                  </button>
+                  {detail.members.map((m) => (
+                    <button
+                      type="button"
+                      key={m.id}
+                      class={`chip${tell.includes(m.id) ? ' on' : ''}`}
+                      aria-pressed={tell.includes(m.id)}
+                      onClick={() => setTell((t) => (t.includes(m.id) ? t.filter((id) => id !== m.id) : [...t, m.id]))}
+                    >
+                      {m.roleTitle}
+                    </button>
+                  ))}
+                </div>
+                {tell.length > 0 && <input value={tellNote} onInput={(e) => setTellNote((e.target as HTMLInputElement).value)} maxLength={500} placeholder="补充说明（可选），例如：改了什么" />}
+                {tellMsg && <p class={`small ${tellMsg.ok ? 'dim' : 'error'}`}>{tellMsg.text}</p>}
+                <div class="row-actions">
+                  {tell.length > 0 && (
+                    <button type="button" onClick={() => setTell([])}>
+                      不通知
+                    </button>
+                  )}
+                  <button type="button" class="primary" disabled={!tell.length || telling} onClick={tellDocs}>
+                    {telling ? '发送中…' : tell.length ? `通知 ${tellAll && tell.length > 1 ? '全体 ' : ''}${tell.length} 人` : '通知'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div class="proj-settings-card danger-zone">
               <div class="proj-danger-row">

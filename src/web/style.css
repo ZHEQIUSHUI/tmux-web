@@ -6497,6 +6497,17 @@ button,
   display: grid;
   gap: 12px;
 }
+/* something changed that somebody should hear of: in sight wherever the change was made */
+.proj-settings-card.proj-tell-on {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  border-color: var(--accent);
+  box-shadow: 0 -6px 20px rgb(0 0 0 / 12%);
+}
+.proj-settings-card > p {
+  margin: 0;
+}
 .proj-settings-card.danger-zone {
   border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
 }
