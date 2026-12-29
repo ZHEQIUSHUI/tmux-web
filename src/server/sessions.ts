@@ -1316,6 +1316,25 @@ export async function removeGitWorktree(host: Host, dir: string): Promise<void> 
   await host.shText(script, [info.mainRoot, dir]).catch(() => {});
 }
 
+/**
+ * Remove a linked worktree only if nothing in it would be lost: git itself refuses when files are
+ * changed or untracked, and commits that no branch or tag holds keep it too. False: it was left in place
+ * (also when the host can't be asked).
+ */
+export async function removeCleanWorktree(host: Host, dir: string): Promise<boolean> {
+  const script = [
+    'd=$1',
+    '[ -f "$d/.git" ] || { echo GONE; exit 0; }',
+    'gd=$(cd "$d" && cd "$(git rev-parse --git-dir)" && pwd -P) || { echo KEPT; exit 0; }',
+    'gcd=$(cd "$d" && cd "$(git rev-parse --git-common-dir)" && pwd -P) || { echo KEPT; exit 0; }',
+    '[ "$gd" != "$gcd" ] || { echo GONE; exit 0; }', // a main repository: never ours to remove
+    '[ -n "$(git -C "$d" for-each-ref --contains HEAD --count=1 2>/dev/null)" ] || { echo KEPT; exit 0; }',
+    'cd "$HOME" && git --git-dir="$gcd" worktree remove -- "$d" >/dev/null 2>&1 && echo GONE || echo KEPT',
+  ].join('\n');
+  const out = await host.shText(script, [dir]).catch(() => 'KEPT');
+  return out.trim() === 'GONE';
+}
+
 export async function createSession(
   owner: UserRow,
   input: {
@@ -1394,7 +1413,11 @@ export async function restartSession(id: number, newArgs?: string) {
   hub.emit('list');
 }
 
-export async function deleteSession(id: number, opts?: { removeWorktree?: boolean }) {
+/**
+ * `removeWorktree`: true deletes its worktree whatever is in it, 'clean' only if nothing would be lost.
+ * Returns the worktree that was therefore left in place, if any.
+ */
+export async function deleteSession(id: number, opts?: { removeWorktree?: boolean | 'clean' }): Promise<string | undefined> {
   const row = q.sessionById.get(id);
   const hostId = row?.host_id;
   const s = live.get(id);
@@ -1407,11 +1430,15 @@ export async function deleteSession(id: number, opts?: { removeWorktree?: boolea
     live.delete(id);
   }
   q.deleteSession.run(id);
+  let kept: string | undefined;
   if (opts?.removeWorktree && !adopted && host && row?.cwd) {
-    await removeGitWorktree(host, row.cwd).catch(() => {});
+    if (opts.removeWorktree === 'clean') {
+      if (!(await removeCleanWorktree(host, row.cwd))) kept = row.cwd;
+    } else await removeGitWorktree(host, row.cwd).catch(() => {});
   }
   if (hostId !== undefined) clearHistoryCaches(hostId);
   hub.emit('list');
+  return kept;
 }
 
 export function updateSessionAutoContinue(id: number, patch: unknown): AutoContinueConfig | null {

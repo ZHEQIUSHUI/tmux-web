@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Host } from '../src/server/host.js';
-import { agentCommand, createGitWorktree, inspectGitWorktree, removeGitWorktree, validateGitRef } from '../src/server/sessions.js';
+import { agentCommand, createGitWorktree, inspectGitWorktree, removeCleanWorktree, removeGitWorktree, validateGitRef } from '../src/server/sessions.js';
 import type { HostRow, SessionRow } from '../src/server/db.js';
 import { formatDiffNotesPrompt, parseDiffLines, type DiffNote } from '../src/web/diff-notes.js';
 import { appPathOf, formatElementPrompt, sanitizeOuterHtml, type ElementSnapshot } from '../src/web/preview-picker.js';
@@ -80,6 +80,22 @@ test('worktree: validates refs and creates, inspects, and safely removes a linke
     fs.writeFileSync(path.join(created.path, 'dirty.txt'), 'x');
     const dirtyInfo = await inspectGitWorktree(localHost, created.path);
     assert.equal(dirtyInfo.dirty, true);
+
+    // 'clean' removal keeps whatever would be lost: untracked, changed, or committed on no branch
+    assert.equal(await removeCleanWorktree(localHost, created.path), false);
+    assert.equal(fs.existsSync(path.join(created.path, 'dirty.txt')), true);
+    fs.rmSync(path.join(created.path, 'dirty.txt'));
+    fs.writeFileSync(path.join(created.path, 'README.md'), 'changed\n');
+    assert.equal(await removeCleanWorktree(localHost, created.path), false);
+    execFileSync('git', ['checkout', '-q', '--detach'], { cwd: created.path });
+    execFileSync('git', ['commit', '-qam', 'loose'], { cwd: created.path });
+    assert.equal(await removeCleanWorktree(localHost, created.path), false);
+    assert.equal(fs.readFileSync(path.join(created.path, 'README.md'), 'utf8'), 'changed\n');
+    assert.equal(await removeCleanWorktree(localHost, repo), true, 'a main repository is skipped');
+    const clean = await createGitWorktree(localHost, repo, 'feat/clean');
+    assert.equal(await removeCleanWorktree(localHost, clean.path), true);
+    assert.equal(fs.existsSync(clean.path), false);
+    assert.match(execFileSync('git', ['branch'], { cwd: repo, encoding: 'utf8' }), /feat\/clean/);
 
     await removeGitWorktree(localHost, created.path);
     assert.equal(fs.existsSync(created.path), false);

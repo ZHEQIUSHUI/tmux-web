@@ -770,7 +770,33 @@ export function renderVaultMd(proj: ProjectRow, kvRows: ProjectKvRow[]): string 
  * Best-effort sync of `.tw-project/{PROJECT.md,BOARD.md,VAULT.md}` on the project host.
  * Ensures `.tw-project/` is excluded in `.git/info/exclude` and `VAULT.md` is chmod 600.
  */
-export async function syncProjectDocs(projId: number): Promise<void> {
+export function syncProjectDocs(projId: number): Promise<void> {
+  const cur = docSync.get(projId);
+  // one write at a time, so an older one can't land last; whatever changes meanwhile goes into one more
+  if (cur) return (cur.next ??= cur.running.then(() => startDocSync(projId)));
+  return startDocSync(projId);
+}
+
+const docSync = new Map<number, { running: Promise<void>; next?: Promise<void> }>();
+
+/** Resolves once no document is being written. */
+export async function docsSettled(): Promise<void> {
+  while (docSync.size) await Promise.all([...docSync.values()].map((e) => e.next ?? e.running));
+}
+
+function startDocSync(projId: number): Promise<void> {
+  const entry: { running: Promise<void>; next?: Promise<void> } = {
+    running: writeProjectDocs(projId)
+      .catch(() => {})
+      .then(() => {
+        if (!entry.next) docSync.delete(projId);
+      }),
+  };
+  docSync.set(projId, entry);
+  return entry.running;
+}
+
+async function writeProjectDocs(projId: number): Promise<void> {
   const proj = q.projectById.get(projId);
   if (!proj) return;
   const host = getHost(proj.host_id);
@@ -1001,7 +1027,7 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
   } catch (e: any) {
     // Roll back partially created sessions, folder, and project row.
     for (const s of createdSessions) {
-      await sessionOps.deleteSession(s.sessionId, { removeWorktree: s.removeWorktree }).catch(() => {});
+      await sessionOps.deleteSession(s.sessionId, { removeWorktree: s.removeWorktree && 'clean' }).catch(() => {});
     }
     q.deleteProject.run(projId);
     q.deleteFolder.run(folderId);
@@ -1083,16 +1109,18 @@ export function updateProject(
   return getProjectDetail(user, proj.id);
 }
 
-export async function deleteProject(user: UserRow, projectId: number, deleteSessions = false): Promise<{ ok: true }> {
+export async function deleteProject(user: UserRow, projectId: number, deleteSessions = false): Promise<{ ok: true; keptWorktrees: string[] }> {
   const proj = projectFor(user, projectId);
   const members = q.projectMembers.all(proj.id);
+  const keptWorktrees: string[] = []; // hold work that isn't committed
 
   if (deleteSessions) {
     for (const m of members) {
       if (!m.session_id) continue;
       const sess = q.sessionById.get(m.session_id);
       if (sess && canManageSession(user, sess)) {
-        await sessionOps.deleteSession(m.session_id, { removeWorktree: !!m.worktree_branch }).catch(() => {});
+        const kept = await sessionOps.deleteSession(m.session_id, { removeWorktree: m.worktree_branch ? 'clean' : false }).catch(() => undefined);
+        if (kept) keptWorktrees.push(kept);
       }
     }
     if (proj.folder_id) {
@@ -1104,7 +1132,7 @@ export async function deleteProject(user: UserRow, projectId: number, deleteSess
   q.deleteProject.run(proj.id);
   budgetNotified.delete(proj.id);
   hub.emit('list');
-  return { ok: true };
+  return { ok: true, keptWorktrees };
 }
 
 // ---------- member management ----------
@@ -1272,16 +1300,17 @@ export function updateProjectMember(
   return getProjectDetail(user, proj.id);
 }
 
-export async function removeProjectMember(user: UserRow, projectId: number, memberId: number, deleteSess = false): Promise<ProjectDetail> {
+export async function removeProjectMember(user: UserRow, projectId: number, memberId: number, deleteSess = false): Promise<ProjectDetail & { keptWorktrees: string[] }> {
   const proj = projectFor(user, projectId);
   const member = q.projectMemberById.get(memberId);
   if (!member || member.project_id !== proj.id) throw new HttpError(404, '成员不存在');
 
   const sess = member.session_id ? q.sessionById.get(member.session_id) : undefined;
   q.deleteProjectMember.run(member.id);
+  let kept: string | undefined;
 
   if (deleteSess && member.session_id && sess && canManageSession(user, sess)) {
-    await sessionOps.deleteSession(member.session_id, { removeWorktree: !!member.worktree_branch }).catch(() => {});
+    kept = await sessionOps.deleteSession(member.session_id, { removeWorktree: member.worktree_branch ? 'clean' : false }).catch(() => undefined);
   }
 
   const now = Date.now();
@@ -1290,7 +1319,7 @@ export async function removeProjectMember(user: UserRow, projectId: number, memb
     project_id: proj.id,
     kind: 'system',
     title: '移除成员',
-    content: `已将 ${member.role_title}${sess ? `（${sess.name}）` : ''} 移出项目`,
+    content: `已将 ${member.role_title}${sess ? `（${sess.name}）` : ''} 移出项目${kept ? `；工作目录里有没提交的改动，已保留：${kept}` : ''}`,
     from_name: '系统',
     targets: JSON.stringify(sess ? [sess.name] : []),
     created_at: now,
@@ -1298,7 +1327,7 @@ export async function removeProjectMember(user: UserRow, projectId: number, memb
 
   void syncProjectDocs(proj.id);
   hub.emit('list');
-  return getProjectDetail(user, proj.id);
+  return { ...getProjectDetail(user, proj.id), keptWorktrees: kept ? [kept] : [] };
 }
 
 // ---------- broadcast / meeting / status / sync-pm ----------

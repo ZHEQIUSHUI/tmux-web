@@ -1584,8 +1584,9 @@ export function ProjectView({
     setRemoving(true);
     try {
       const q = removeSessionToo ? '?deleteSession=1' : '';
-      const updated = await api<ProjectDetail>('DELETE', `/_tw/api/projects/${projectId}/members/${removeTarget.id}${q}`);
+      const { keptWorktrees, ...updated } = await api<ProjectDetail & { keptWorktrees?: string[] }>('DELETE', `/_tw/api/projects/${projectId}/members/${removeTarget.id}${q}`);
       setDetail(updated);
+      tellKept(keptWorktrees);
       setRemoveTarget(null);
       setRemoveSessionToo(false);
       onChanged?.();
@@ -1601,8 +1602,9 @@ export function ProjectView({
     setDeleting(true);
     try {
       const q = deleteSessions ? '?deleteSessions=1' : '';
-      await api<{ ok: true }>('DELETE', `/_tw/api/projects/${projectId}${q}`);
+      const { keptWorktrees } = await api<{ ok: true; keptWorktrees?: string[] }>('DELETE', `/_tw/api/projects/${projectId}${q}`);
       setDeleteOpen(false);
+      tellKept(keptWorktrees);
       onChanged?.();
       onDeleted();
     } catch (e: any) {
@@ -2395,6 +2397,7 @@ export function ProjectView({
                 <span>同时删除该成员对应的 tmux 会话（{removeTarget.sessionName || `#${removeTarget.sessionId}`}）</span>
               </label>
             )}
+            {removeSessionToo && <WorktreeNote members={[removeTarget]} />}
             <div class="proj-modal-foot">
               <button type="button" onClick={() => setRemoveTarget(null)} disabled={removing}>
                 取消
@@ -2422,7 +2425,11 @@ export function ProjectView({
               />
               <span>同时删除项目关联的 {detail.members.filter((m) => m.sessionId !== null).length} 个成员会话</span>
             </label>
-            <p class="dim small">若不勾选，成员会话会保留在你的普通会话列表中，仅解除项目归属。</p>
+            {deleteSessions ? (
+              <WorktreeNote members={detail.members} />
+            ) : (
+              <p class="dim small">若不勾选，成员会话会保留在你的普通会话列表中，仅解除项目归属。</p>
+            )}
             <div class="proj-modal-foot">
               <button type="button" onClick={() => setDeleteOpen(false)} disabled={deleting}>
                 取消
@@ -2435,6 +2442,40 @@ export function ProjectView({
         </Modal>
       )}
     </div>
+  );
+}
+
+// ---------------- Worktrees of members about to be deleted ----------------
+
+function tellKept(dirs?: string[]) {
+  if (dirs?.length) alert(`下面的工作目录里有没提交的改动（或没能确认），已保留，没有删除：\n\n${dirs.join('\n')}`);
+}
+
+/** Says, before deleting, which members' own worktrees still hold uncommitted work. */
+function WorktreeNote({ members }: { members: ProjectMemberInfo[] }) {
+  const own = members.filter((m) => m.sessionId !== null && m.worktreeBranch);
+  const [dirty, setDirty] = useState<string[]>([]);
+  const key = own.map((m) => m.sessionId).join(',');
+  useEffect(() => {
+    let off = false;
+    setDirty([]);
+    void Promise.all(
+      own.map((m) =>
+        api<{ isWorktree: boolean; dirty?: boolean }>('GET', `/_tw/api/sessions/${m.sessionId}/worktree`)
+          .then((w) => (w.dirty ? `${m.roleTitle}（${m.worktreeBranch}）` : ''))
+          .catch(() => ''),
+      ),
+    ).then((all) => !off && setDirty(all.filter(Boolean)));
+    return () => {
+      off = true;
+    };
+  }, [key]);
+  if (!own.length) return null;
+  return (
+    <>
+      {dirty.length > 0 && <p class="error small">有没提交的改动：{dirty.join('、')}。这些工作目录会保留。</p>}
+      <p class="dim small">成员的独立工作目录会一起删除，但有没提交改动的会保留；已提交的内容都在各自分支里。</p>
+    </>
   );
 }
 

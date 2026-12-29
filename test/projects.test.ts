@@ -22,6 +22,7 @@ import {
   deleteProject,
   deleteProjectKv,
   deleteTask,
+  docsSettled,
   getProjectDetail,
   getProjectPresets,
   listProjects,
@@ -58,7 +59,7 @@ const localHostId = Number(
 );
 
 function installMockSessions() {
-  const deleted: { id: number; removeWorktree?: boolean }[] = [];
+  const deleted: { id: number; removeWorktree?: boolean | 'clean' }[] = [];
   setProjectSessionOpsForTest({
     resolveSessionCwd: async (_host, cwd) => cwd || '/tmp',
     createSession: async (owner, input) => {
@@ -195,9 +196,11 @@ test('project lifecycle: create, list, detail, access control, update, member bi
     assert.equal(q.folderById.get(folderId), undefined);
     for (const sid of sessionIds) {
       assert.ok(deleted.some((d) => d.id === sid));
+      assert.notEqual(deleted.find((d) => d.id === sid)!.removeWorktree, true, 'never deletes uncommitted work');
     }
   } finally {
     setProjectSessionOpsForTest();
+    await docsSettled();
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 });
@@ -291,6 +294,7 @@ test('tasks CRUD, BOARD.md/PROJECT.md rendering, broadcast/meeting, syncToPm, an
     assert.equal(getProjectDetail(user, detail.id).tasks.length, 0);
   } finally {
     setProjectSessionOpsForTest();
+    await docsSettled();
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 });
@@ -368,6 +372,7 @@ test('project circuit breaker pauses after max_rounds across 3 agents and resets
   } finally {
     notices.off('notice', onNotice);
     setProjectSessionOpsForTest();
+    await docsSettled();
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 });
@@ -503,6 +508,7 @@ test('agent CLI handlers: team, broadcast permissions, report notice, tasks, and
   } finally {
     notices.off('notice', onNotice);
     setProjectSessionOpsForTest();
+    await docsSettled();
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 });
@@ -521,5 +527,27 @@ test('TW_SCRIPT passes bash -n and documents team/broadcast/report/task/info com
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('BOARD.md ends up with the last of many quick changes', async () => {
+  installMockSessions();
+  const user = makeUser();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-sync-'));
+  try {
+    const detail = await createProject(user, { name: '连续修改', goal: '', hostId: localHostId, cwd: workDir, members: [{ roleKey: 'pm', roleTitle: '项目经理', agent: 'agy' }] });
+    const t = createTask(user, detail.id, { title: '第 0 版' });
+    for (let i = 1; i <= 12; i++) {
+      updateTask(user, detail.id, t.id, { title: `第 ${i} 版` });
+      if (i % 4 === 0) await new Promise((r) => setTimeout(r, 5));
+    }
+    await syncProjectDocs(detail.id);
+    const board = fs.readFileSync(path.join(workDir, '.tw-project', 'BOARD.md'), 'utf8');
+    assert.match(board, /第 12 版/);
+    assert.deepEqual(fs.readdirSync(path.join(workDir, '.tw-project')).filter((f) => f.endsWith('.tmp')), []);
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(workDir, { recursive: true, force: true });
   }
 });
