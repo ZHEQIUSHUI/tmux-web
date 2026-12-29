@@ -1,12 +1,13 @@
 import { Fragment } from 'preact';
-import { BoardCard, ProjectBoard } from './project-board';
+import { BoardCard, Coming, ProjectBoard } from './project-board';
+import { keepProject, peekProject } from './project-store';
 import { leadFirst, MemberRow, spoken, Talk, type TaskPatch } from './project-parts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   api,
   type AutoContinueConfig,
   type Me,
-  type ProjectDetail,
+  type ProjectDetail, type ProjectSummary,
   type ProjectEvent,
   type ProjectKvEntry,
   type ProjectMemberInfo,
@@ -1547,6 +1548,7 @@ function MemberEditRow({
 export function ProjectView({
   me: _me,
   projectId,
+  summary,
   sessions,
   narrow,
   onBack,
@@ -1556,6 +1558,8 @@ export function ProjectView({
 }: {
   me: Me;
   projectId: number;
+  /** what the list knows of it: shown while the rest is on its way */
+  summary?: ProjectSummary;
   sessions: SessionInfo[];
   narrow?: boolean;
   onBack: () => void;
@@ -1563,7 +1567,8 @@ export function ProjectView({
   onDeleted: () => void;
   onChanged?: () => void;
 }) {
-  const [detail, setDetail] = useState<ProjectDetail | null>(null);
+  // as it was when last seen, until the server answers
+  const [detail, setDetail] = useState<ProjectDetail | null>(() => peekProject(projectId));
   const roles = useRoles();
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -1643,6 +1648,8 @@ export function ProjectView({
   const settingsInitIdRef = useRef<number | null>(null);
 
   const reqSeqRef = useRef(0);
+  const shownSeqRef = useRef(0);
+  const openRef = useRef(projectId);
 
   const syncSettingsFromDetail = useCallback((d: ProjectDetail, force = false) => {
     if (!force && settingsInitIdRef.current === d.id) return;
@@ -1663,15 +1670,19 @@ export function ProjectView({
       }
       try {
         const res = await api<ProjectDetail>('GET', `/_tw/api/projects/${projectId}`);
-        if (seq !== reqSeqRef.current) return;
+        // over a slow line the next question goes out before this answer is in: only an older one than shown is dropped
+        if (seq < shownSeqRef.current || projectId !== openRef.current) return;
+        // the form was filled in from what was remembered: once more from the first real answer
+        const first = shownSeqRef.current === 0;
+        shownSeqRef.current = seq;
         setDetail(res);
         setErr('');
-        syncSettingsFromDetail(res, false);
+        syncSettingsFromDetail(res, first);
       } catch (e: any) {
-        if (seq !== reqSeqRef.current) return;
+        if (projectId !== openRef.current || seq < shownSeqRef.current) return;
         if (!silent) setErr(e?.message || '加载团队项目失败');
       } finally {
-        if (seq === reqSeqRef.current) setLoading(false);
+        if (projectId === openRef.current && !silent) setLoading(false);
       }
     },
     [projectId, syncSettingsFromDetail],
@@ -1680,7 +1691,12 @@ export function ProjectView({
   useEffect(() => {
     settingsInitIdRef.current = null;
     prevTlLenRef.current = 0;
-    setDetail(null);
+    shownSeqRef.current = 0;
+    reqSeqRef.current = 0;
+    openRef.current = projectId;
+    const seen = peekProject(projectId);
+    setDetail(seen);
+    if (seen) syncSettingsFromDetail(seen, true);
     setPicked([]);
     setTell([]);
     setTellNote('');
@@ -1691,6 +1707,10 @@ export function ProjectView({
     setKvSearch('');
     load(false);
   }, [projectId, load]);
+
+  useEffect(() => {
+    if (detail?.id === projectId) keepProject(detail);
+  }, [detail]);
 
   useEffect(() => {
     let off = false;
@@ -2089,20 +2109,20 @@ export function ProjectView({
     }
   };
 
-  if (loading && !detail) {
+  if (!detail && (loading || !err)) {
     return (
-      <div class="proj-view">
-        <header class="proj-head">
+      <div class="proj-view" ref={root}>
+        <header class="team-head">
           {narrow && (
             <button type="button" class="icon-btn" onClick={onBack} aria-label="返回">
               <Icon.back />
             </button>
           )}
-          <div class="proj-head-main">
-            <h2 class="proj-title-text">加载项目中…</h2>
+          <div class="team-name">
+            <h2>{summary?.name ?? '项目'}</h2>
           </div>
         </header>
-        <div class="proj-empty-state dim">正在获取成员状态、任务看板与协作记录…</div>
+        <div class={`deck${wide ? ' wide' : ''}`} aria-busy="true">{summary ? <Coming p={summary} /> : <p class="board-none">正在打开…</p>}</div>
       </div>
     );
   }

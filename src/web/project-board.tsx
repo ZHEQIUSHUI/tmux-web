@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'preact/hooks';
-import type { ProjectDetail, ProjectMemberInfo, ProjectTaskStatus } from './api';
+import type { ProjectDetail, ProjectMemberInfo, ProjectSummary, ProjectTaskStatus } from './api';
 import { Markdown } from './chat';
 import { ago } from './lib';
-import { countTasks, TASK_STATES, TaskBar, TaskColumns, TaskEdit, type TaskPatch } from './project-parts';
+import { countTasks, Face, TASK_STATES, TaskBar, TaskColumns, TaskEdit, type TaskPatch } from './project-parts';
 import { store } from './storage';
 import { Chevron, Icon } from './ui';
 
@@ -265,6 +265,62 @@ function Standing({ detail }: { detail: ProjectDetail }) {
           )}
         </dl>
       )}
+    </>
+  );
+}
+
+/** The first time a project is opened: what the list knows already, in the places it will have. */
+export function Coming({ p }: { p: ProjectSummary }) {
+  return (
+    <>
+      <section class="board board-project">
+        <header>
+          <div class="board-title">
+            <h3>项目看板</h3>
+          </div>
+        </header>
+        <div class="part">
+          {p.stage ? <p class="stand-stage coming-stage">{p.stage}</p> : <i class="coming" />}
+          {p.openTasks + p.doneTasks > 0 && (
+            <div class="stand-bar">
+              <TaskBar counts={p.taskCounts} />
+              <span>
+                完成 {p.doneTasks}/{p.openTasks + p.doneTasks}
+              </span>
+            </div>
+          )}
+          <i class="coming" />
+          <i class="coming short" />
+        </div>
+      </section>
+      <section class="board">
+        <header>
+          <div class="board-title">
+            <h3>成员看板</h3>
+            <span class="board-note">{p.memberCount} 人</span>
+          </div>
+        </header>
+        {p.members.map((m) => (
+          <div class="crew-main" key={m.id}>
+            <Face agent={m.agent} status={m.status} />
+            <span class="crew-who">
+              <b>{m.roleTitle}</b>
+              {m.task && <span class="crew-on">{m.task}</span>}
+            </span>
+          </div>
+        ))}
+      </section>
+      <section class="board">
+        <header>
+          <div class="board-title">
+            <h3>信息看板</h3>
+          </div>
+        </header>
+        <div class="part">
+          <i class="coming" />
+          <i class="coming short" />
+        </div>
+      </section>
     </>
   );
 }

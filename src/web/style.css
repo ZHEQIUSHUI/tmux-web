@@ -6518,6 +6518,31 @@ b.warn {
   overflow: hidden;
 }
 
+/* a line still on its way */
+.coming-stage {
+  margin: 0;
+}
+.coming {
+  display: block;
+  height: 13px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  animation: coming 1.1s ease-in-out infinite alternate;
+}
+.coming.short {
+  width: 55%;
+}
+@keyframes coming {
+  to {
+    opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .coming {
+    animation: none;
+  }
+}
+
 /* the plan as a chart */
 .gantt {
   display: grid;

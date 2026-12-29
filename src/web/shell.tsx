@@ -16,6 +16,7 @@ import { FeedModal } from './feed';
 import { DocsModal } from './docs';
 import { NewProjectModal, ProjectView } from './projects';
 import { whole } from './project-parts';
+import { keepList, openProjects } from './project-store';
 import { clearSessionSnapshot, readSessionSnapshot, saveSessionSnapshot } from './session-store';
 
 export type Tab = 'chat' | 'term' | 'files' | 'preview';
@@ -201,12 +202,15 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     setModal('new');
   };
   const [modal, setModal] = useState<'new' | 'new-project' | 'admin' | 'password' | 'menu' | 'tokens' | 'stats' | 'quick' | 'feed' | 'mail' | 'docs' | null>(null);
-  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [projects, setProjects] = useState<ProjectSummary[]>(() => openProjects(me.id));
   const [currentProject, setCurrentProject] = useState<number | null>(null);
   const loadProjects = useCallback(async () => {
     try {
       const list = await api<ProjectSummary[]>('GET', '/_tw/api/projects');
-      if (Array.isArray(list)) setProjects(list.map(whole));
+      if (!Array.isArray(list)) return;
+      const all = list.map(whole);
+      setProjects(all);
+      void keepList(all);
     } catch {
       /* ignore */
     }
@@ -489,6 +493,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
               <ProjectView
                 me={me}
                 projectId={currentProject}
+                summary={projects.find((p) => p.id === currentProject)}
                 sessions={sessions || []}
                 narrow
                 onBack={() => setCurrentProject(null)}
@@ -565,6 +570,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             <ProjectView
               me={me}
               projectId={currentProject}
+              summary={projects.find((p) => p.id === currentProject)}
               sessions={sessions || []}
               onBack={() => setCurrentProject(null)}
               onOpenSession={(sid: number) => pick(sid)}

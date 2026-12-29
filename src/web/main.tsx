@@ -6,6 +6,7 @@ import { Shell } from './shell';
 import { applyRecentPref } from './lists';
 import { chatCache, type ChatCache } from './chat';
 import { clearChats, loadChats } from './chat-store';
+import { forgetProjects } from './project-store';
 import { clearSessionSnapshot } from './session-store';
 import './style.css';
 import { Lightbox } from './lightbox';
@@ -83,6 +84,7 @@ async function signedIn(m: Me): Promise<Me> {
 function signedOut() {
   accountEpoch++;
   if (lastUser) clearSessionSnapshot(lastUser);
+  forgetProjects();
   lastUser = 0;
   chatCache.clear();
   void clearChats();
