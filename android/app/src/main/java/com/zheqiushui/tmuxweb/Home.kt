@@ -95,6 +95,8 @@ fun HomeScreen(m: AppModel, a: Actions) {
   var about by remember { mutableStateOf(false) }
   val prefs = remember { activity.getSharedPreferences("look", android.content.Context.MODE_PRIVATE) }
   var showScene by remember { mutableStateOf(prefs.getBoolean("scene", true)) }
+  // on a phone the tree is behind the list; only the small row under it stays free (it has to take taps)
+  val behind = showScene && !searching && androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
   val setScene = { on: Boolean -> showScene = on; prefs.edit().putBoolean("scene", on).apply() }
   val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
@@ -160,7 +162,7 @@ fun HomeScreen(m: AppModel, a: Actions) {
     },
     floatingActionButton = {
       if (m.profiles.isNotEmpty()) {
-        ExtendedFloatingActionButton(onClick = { a.edit(Screen.Editor()) }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("新建服务器") })
+        ExtendedFloatingActionButton(modifier = Modifier.padding(bottom = if (behind) 30.dp else 0.dp), onClick = { a.edit(Screen.Editor()) }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("新建服务器") })
       }
     },
   ) { pad ->
@@ -176,20 +178,22 @@ fun HomeScreen(m: AppModel, a: Actions) {
       // The tree gets what the servers leave free, within limits; none on a screen too low for both, or while searching.
       val columns = maxOf(1, ((maxWidth - 20.dp) / 332.dp).toInt())
       val servers = 70.dp + 128.dp * ((list.size + columns - 1) / columns)
-      // (a phone: a small picture at the foot of the list)
-      val scene = if (!showScene || searching || maxHeight < 480.dp) null else if (maxWidth < 600.dp) minOf(maxHeight * 0.3f, 220.dp) else (maxHeight - 80.dp - servers).coerceIn(260.dp, minOf(maxHeight * 0.6f, maxWidth * 1.2f).coerceAtLeast(260.dp))
-      Column(Modifier.fillMaxSize()) {
-        PullToRefreshBox(isRefreshing = pulled && m.probing > 0, onRefresh = { pulled = true; a.probeAll() }, modifier = Modifier.weight(1f).fillMaxWidth()) {
+      // (a phone: behind the list, so it takes no room)
+      val scene = if (!showScene || searching || maxHeight < 480.dp) null else if (maxWidth < 600.dp) minOf(maxHeight * 0.46f, 340.dp) else (maxHeight - 80.dp - servers).coerceIn(260.dp, minOf(maxHeight * 0.6f, maxWidth * 1.2f).coerceAtLeast(260.dp))
+      val under = scene != null && behind
+      Box(Modifier.fillMaxSize()) {
+        if (scene != null) SceneView(playing = m.resumed, MaterialTheme.colorScheme.background, Modifier.align(Alignment.BottomCenter).padding(bottom = if (under) 0.dp else 80.dp).fillMaxWidth().height(scene)) { setScene(false) }
+        PullToRefreshBox(isRefreshing = pulled && m.probing > 0, onRefresh = { pulled = true; a.probeAll() }, modifier = Modifier.fillMaxSize().padding(bottom = if (under) 34.dp else if (scene != null) scene + 80.dp else 0.dp)) {
           LazyVerticalGrid(
             columns = GridCells.Adaptive(320.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (scene == null) 104.dp else 4.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (scene == null) 104.dp else if (under) 84.dp else 4.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize(),
           ) {
             items(list, key = { it.id }) { p ->
               ServerCard(
-                p, m.probes[p.id], if (m.isOpen(p.id)) m.tunnelOf(p.id) to m.pageOf(p.id) else null,
+                p, m.probes[p.id], if (m.isOpen(p.id)) m.tunnelOf(p.id) to m.pageOf(p.id) else null, clear = under,
                 onOpen = { a.connect(p) }, onMore = { sheet = p }, onDisconnect = { a.close(p) },
               )
             }
@@ -199,7 +203,6 @@ fun HomeScreen(m: AppModel, a: Actions) {
             item(span = { GridItemSpan(maxLineSpan) }) { Footer(a) }
           }
         }
-        if (scene != null) SceneView(playing = m.resumed, MaterialTheme.colorScheme.background, Modifier.padding(bottom = 80.dp).fillMaxWidth().height(scene)) { setScene(false) }
       }
     }
   }
@@ -216,14 +219,15 @@ fun HomeScreen(m: AppModel, a: Actions) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ServerCard(
-  p: Profile, probe: Probe.Result?, state: Pair<TunnelState, PageLoad>?,
+  p: Profile, probe: Probe.Result?, state: Pair<TunnelState, PageLoad>?, clear: Boolean,
   onOpen: () -> Unit, onMore: () -> Unit, onDisconnect: () -> Unit,
 ) {
   val active = state != null && state.first !is TunnelState.Idle
   val shape = RoundedCornerShape(22.dp)
   Surface(
     shape = shape,
-    color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+    // (the tree shows through a little)
+    color = (if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow).copy(alpha = if (clear) 0.72f else 1f),
     tonalElevation = if (active) 0.dp else 1.dp,
     modifier = Modifier.fillMaxWidth().clip(shape).combinedClickable(onClick = onOpen, onLongClick = onMore),
   ) {

@@ -16,8 +16,8 @@ struct HomeView: View {
   /// The tree gets what the servers leave free, within limits; none on a screen too low for both.
   private func sceneHeight(_ size: CGSize) -> CGFloat? {
     guard showScene, size.height > 480 else { return nil }
-    // (a phone: a small picture at the foot of the list)
-    if size.width < 600 { return min(size.height * 0.3, 220) }
+    // (a phone: behind the list, so it takes no room)
+    if size.width < 600 { return min(size.height * 0.46, 340) }
     let servers = 50 + CGFloat(max(1, store.profiles.count)) * 84
     return min(max(size.height - servers, 290), size.height * 0.62, size.width * 1.1)
   }
@@ -25,7 +25,13 @@ struct HomeView: View {
   var body: some View {
     NavigationStack {
       GeometryReader { area in
-      VStack(spacing: 0) {
+      let scene = sceneHeight(area.size)
+      let behind = scene != nil && area.size.width < 600
+      ZStack(alignment: .bottom) {
+      if let scene {
+        SceneView(playing: !conn.showingPage && phase != .background) { withAnimation { showScene = false } }
+          .frame(height: scene)
+      }
       List {
         if store.profiles.isEmpty {
           Section {
@@ -40,6 +46,8 @@ struct HomeView: View {
         ForEach(store.sorted) { p in
           Button { conn.open(p) } label: { row(p) }
             .foregroundStyle(.primary)
+            // (the tree shows through a little)
+            .listRowBackground(Color(.secondarySystemGroupedBackground).opacity(behind ? 0.72 : 1))
             .swipeActions {
               Button("删除", role: .destructive) { deleting = p }
               Button("编辑") { editing = p }.tint(.blue)
@@ -55,11 +63,11 @@ struct HomeView: View {
             }
         }
       }
-      if let height = sceneHeight(area.size) {
-        SceneView(playing: !conn.showingPage && phase != .background) { withAnimation { showScene = false } }
-          .frame(height: height)
+      .scrollContentBackground(.hidden)
+      // on a phone only the small row under the tree stays free: it has to take taps
+      .padding(.bottom, behind ? 34 : scene ?? 0)
       }
-      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
       .background(Color(.systemGroupedBackground))
       }
       .navigationTitle("tmux-web")
