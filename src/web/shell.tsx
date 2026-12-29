@@ -2,7 +2,7 @@ import { AgentMailModal } from './mail-view';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { api, type Folder, type HostInfo, type JumpTarget, type Notice, type Me, type ProjectRoleKey, type ProjectSummary, type SessionInfo } from './api';
 import { AGENT_LABEL, STATUS_LABEL, liveStream, quotePath, store, useHashFilePreview, useHashFiles, useHashSession, useNarrow } from './lib';
-import { Icon } from './ui';
+import { Icon, Safe } from './ui';
 import { ChatView } from './chat';
 import { TerminalView } from './terminal-view';
 import { AdminModal, FolderModal, NewSession, PasswordModal, SessionSettings, TokensModal, useHosts } from './dialogs';
@@ -15,6 +15,7 @@ import { StatsModal } from './stats-view';
 import { FeedModal } from './feed';
 import { DocsModal } from './docs';
 import { NewProjectModal, ProjectView } from './projects';
+import { whole } from './project-parts';
 import { clearSessionSnapshot, readSessionSnapshot, saveSessionSnapshot } from './session-store';
 
 export type Tab = 'chat' | 'term' | 'files' | 'preview';
@@ -205,7 +206,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const loadProjects = useCallback(async () => {
     try {
       const list = await api<ProjectSummary[]>('GET', '/_tw/api/projects');
-      if (Array.isArray(list)) setProjects(list);
+      if (Array.isArray(list)) setProjects(list.map(whole));
     } catch {
       /* ignore */
     }
@@ -484,6 +485,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           />
           {currentProject !== null && (
             <SwipeBack onBack={() => setCurrentProject(null)}>
+              <Safe>
               <ProjectView
                 me={me}
                 projectId={currentProject}
@@ -497,6 +499,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
                 }}
                 onChanged={() => void loadProjects()}
               />
+              </Safe>
             </SwipeBack>
           )}
           {currentProject === null && session && (
@@ -558,6 +561,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           />
           <div class="side-resizer" onPointerDown={resizeSide} title="拖动调整宽度" />
           {currentProject !== null ? (
+            <Safe>
             <ProjectView
               me={me}
               projectId={currentProject}
@@ -570,6 +574,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
               }}
               onChanged={() => void loadProjects()}
             />
+            </Safe>
           ) : view && sessions ? (
             <MultiPane
               me={me}

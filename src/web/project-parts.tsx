@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import type { ProjectDetail, ProjectMemberInfo, ProjectSummary, ProjectTask, ProjectTaskPriority, ProjectTaskStatus, ProjectTimelineEntry, SessionInfo, Status } from './api';
 import { AGENT_LABEL, ago, STATUS_LABEL } from './lib';
-import { Chevron, Icon } from './ui';
+import { Chevron, Icon, Safe } from './ui';
 
 // What a team project is drawn with, in the sidebar and on its page: a member's face, the bar of its tasks.
 
@@ -44,6 +44,14 @@ export function TaskBar({ counts }: { counts: Counts }) {
   );
 }
 
+/** A server not updated yet leaves out what a newer page wants: filled in, not a broken page. */
+export const whole = (p: ProjectSummary): ProjectSummary => ({
+  ...p,
+  stage: p.stage ?? '',
+  taskCounts: p.taskCounts ?? { todo: p.openTasks ?? 0, doing: 0, review: 0, blocked: 0, done: p.doneTasks ?? 0 },
+  members: p.members.map((m) => ({ ...m, agent: m.agent ?? 'claude', task: m.task ?? '' })),
+});
+
 // ---------- the sidebar ----------
 
 /** What to know about it at a glance: somebody waiting for you first, then what is stuck, then how far it is. */
@@ -74,7 +82,9 @@ export function ProjectSection(props: {
   return (
     <TopFold name="项目" n={projects.length} open={!props.collapsed.has('proj')} onToggle={() => props.toggle('proj')} waiting={waiting} onNew={props.onNew} newTitle="新建项目">
       {projects.map((p) => (
-        <SideProject key={p.id} p={p} {...props} />
+        <Safe key={p.id}>
+          <SideProject p={p} {...props} />
+        </Safe>
       ))}
     </TopFold>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useErrorBoundary, useState } from 'preact/hooks';
 import { THEME_LABEL, ThemePref, copyText, useTheme } from './lib';
 
 /** Compact cycling button for the desktop sidebar. */
@@ -248,5 +248,19 @@ export function CopyBtn({
     >
       {label ? (done === 'ok' ? '已复制' : done === 'fail' ? '复制失败' : label) : done === 'ok' ? <Icon.check /> : <Icon.copy />}
     </button>
+  );
+}
+
+/** Keeps a fault in one part from breaking the page around it (left alone, the page would draw itself twice). */
+export function Safe({ children }: { children: any }) {
+  const [err, retry] = useErrorBoundary((e) => console.error(e));
+  if (!err) return children;
+  return (
+    <p class="dim small pad">
+      这里显示出错了。
+      <button type="button" class="link small" onClick={retry}>
+        重试
+      </button>
+    </p>
   );
 }
