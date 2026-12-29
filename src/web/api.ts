@@ -203,6 +203,8 @@ export interface ProjectTimelineEntry {
   title: string;
   from: string;
   fromId?: number | null;
+  /** sent by tmux-web itself, not by a member */
+  system?: boolean;
   to?: string;
   toId?: number | null;
   targets?: string[];
@@ -246,6 +248,8 @@ export interface ProjectKvEntry {
   category: string;
   note: string;
   sensitive: boolean;
+  /** remembered without its value, which only the server has */
+  unread?: boolean;
   updatedBy: string;
   updatedAt: number;
 }

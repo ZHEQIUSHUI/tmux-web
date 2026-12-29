@@ -1017,7 +1017,7 @@ async function readFormOrJson(req: IncomingMessage): Promise<Record<string, unkn
   return await readJson(req);
 }
 
-route('GET', '/_tw/api/projects/presets', (req, res) => sendJson(req, res, 200, getProjectPresets(requireUser(req))));
+route('GET', '/_tw/api/projects/presets', (req, res, _, url) => sendJson(req, res, 200, getProjectPresets(requireUser(req), Number(url.searchParams.get('project')) || undefined)));
 // duties the person adds to the built-in ones
 route('POST', '/_tw/api/project-roles', async (req, res) => sendJson(req, res, 200, saveOwnRole(requireUser(req), await readJson(req))));
 route('PUT', '/_tw/api/project-roles/:id', async (req, res, [id]) => sendJson(req, res, 200, saveOwnRole(requireUser(req), await readJson(req), id)));

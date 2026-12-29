@@ -11,7 +11,7 @@ test('remembered projects: no secrets, no long texts, nothing old or broken', ()
   });
   const s = forStorage(d);
   assert.ok(!JSON.stringify(s).includes('hunter2'));
-  assert.equal(s.kv[1].value, '10.0.0.1');
+  assert.deepEqual([s.kv[0].unread, s.kv[1].unread, s.kv[1].value], [true, undefined, '10.0.0.1']);
   assert.equal(s.timeline.length, 30);
   assert.ok(s.timeline[29].text.length < 700);
   assert.equal(d.kv[0].value, 'hunter2'); // the one in use is left alone

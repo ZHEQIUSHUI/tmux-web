@@ -173,6 +173,8 @@ export interface ProjectMemberRow {
   can_broadcast: number;
   /** names of the sessions that had this place before, one per line */
   was: string;
+  /** what its session was last told of the goal, its duty and its rules (JSON: part -> text); '' if not noted */
+  told: string;
   position: number;
   created_at: number;
 }
@@ -472,6 +474,7 @@ addColumn('project_members', 'patrol_min', 'alter table project_members add colu
 addColumn('project_members', 'patrol_at', 'alter table project_members add column patrol_at integer not null default 0');
 addColumn('project_members', 'can_staff', 'alter table project_members add column can_staff integer not null default 0');
 addColumn('project_members', 'can_broadcast', 'alter table project_members add column can_broadcast integer not null default 0');
+addColumn('project_members', 'told', "alter table project_members add column told text not null default ''");
 addColumn('project_members', 'is_lead', 'alter table project_members add column is_lead integer not null default 0');
 // what came with the role "pm" is now set per member: teams from before keep what they had
 db.transaction(() => {
@@ -635,6 +638,7 @@ export const q = {
   updateProject: db.prepare(
     `update projects set name = @name, goal = @goal, base_branch = @base_branch, status = @status, max_rounds = @max_rounds, dev_limit = @dev_limit, updated_at = @updated_at where id = @id`,
   ),
+  setMemberTold: db.prepare('update project_members set told = ? where id = ?'),
   setProjectBoard: db.prepare('update projects set board = ?, updated_at = ? where id = ?'),
   setProjectStatus: db.prepare('update projects set status = ?, updated_at = ? where id = ?'),
   touchProject: db.prepare('update projects set updated_at = ? where id = ?'),

@@ -75,6 +75,8 @@ export function ProjectSection(props: {
   toggle: (key: string) => void;
   onPick?: (projectId: number) => void;
   onPickSession: (id: number) => void;
+  /** makes a member's row draggable (next to the open session) */
+  drag?: (sessionId: number) => object | undefined;
 }) {
   const { projects } = props;
   if (!projects.length) return null;
@@ -134,6 +136,7 @@ export function SideSwitch({ side, onPick, projects, sessions, waiting }: { side
       onPointerMove={(e) => {
         const f = from.current;
         if (!f || f.id !== e.pointerId) return;
+        if (!e.buttons && !f.moved) return void (from.current = null); // let go outside of it
         if (!f.moved) {
           if (Math.abs(e.clientX - f.x) < 5) return;
           f.moved = true;
@@ -227,6 +230,7 @@ function SideProject({ p, ...props }: { p: ProjectSummary } & Parameters<typeof 
               disabled={m.sessionId === null}
               onClick={() => m.sessionId !== null && props.onPickSession(m.sessionId)}
               title={m.task || undefined}
+              {...(m.sessionId !== null ? props.drag?.(m.sessionId) : undefined)}
             >
               <Face agent={m.agent} status={m.status} tiny />
               <span class="side-mem-name">
@@ -390,6 +394,13 @@ export function TaskColumns({
   );
 }
 
+/** While a date is typed the field already has values: a year like 0002, or none. Only a whole one counts. */
+const pickDay = (e: Event, set: (day: string) => void) => {
+  const el = e.target as HTMLInputElement;
+  if (el.validity.badInput || (el.value && Number(el.value.slice(0, 4)) < 2000)) return;
+  set(el.value);
+};
+
 export function TaskEdit({ t, detail, onUpdate, onDelete }: { t: ProjectTask; detail: ProjectDetail; onUpdate: (p: TaskPatch) => void; onDelete: () => void }) {
   return (
     <div class="kan-edit">
@@ -426,11 +437,11 @@ export function TaskEdit({ t, detail, onUpdate, onDelete }: { t: ProjectTask; de
       </label>
       <label>
         开始
-        <input type="date" value={t.startOn} onChange={(e) => onUpdate({ startOn: (e.target as HTMLInputElement).value })} />
+        <input type="date" value={t.startOn} onChange={(e) => pickDay(e, (startOn) => onUpdate({ startOn }))} />
       </label>
       <label>
         截止
-        <input type="date" value={t.dueOn} onChange={(e) => onUpdate({ dueOn: (e.target as HTMLInputElement).value })} />
+        <input type="date" value={t.dueOn} onChange={(e) => pickDay(e, (dueOn) => onUpdate({ dueOn }))} />
       </label>
       {t.branch && <p class="mono small dim kan-branch">{t.branch}</p>}
       <button type="button" class="link small danger-link" onClick={onDelete}>
@@ -498,7 +509,7 @@ function Words({ text }: { text: string }) {
  * Who said what to whom, by the names in the team. What the server itself delivers (the rules for a new
  * member, each copy of a message to several) is left out: the event that caused it says it once.
  */
-export const spoken = (e: ProjectTimelineEntry) => e.source !== 'mail' || !!e.fromId;
+export const spoken = (e: ProjectTimelineEntry) => e.source !== 'mail' || !e.system;
 
 export function Talk({ entry: e, detail, onOpenSession }: { entry: ProjectTimelineEntry; detail: ProjectDetail; onOpenSession: (sessionId: number) => void }) {
   const byName = (name: string) => detail.members.find((m) => m.roleTitle === name || m.sessionName === name || name === `${m.roleTitle}(${m.sessionName})`);

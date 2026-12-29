@@ -770,6 +770,13 @@ label select {
   background: var(--line);
   color: var(--dim);
 }
+.msg.pending.mail.delivered .bubble {
+  background: var(--agent);
+  color: var(--text);
+}
+.msg.pending.mail.delivered .pending-tag {
+  color: var(--agent-name);
+}
 .msg.pending.lost .bubble {
   opacity: 1;
   outline: 1px dashed color-mix(in srgb, var(--danger) 60%, transparent);

@@ -2182,12 +2182,19 @@ export function ChatView({
             </div>
           ))}
           {mail.map((m, i) => (
-            <div key={m.uid} class="msg user pending mail">
+            <div key={m.uid} class={`msg user pending mail${m.sent ? ' delivered' : ''}`}>
               <div class="bubble">
                 <div class="from-name">来自 {m.from}</div>
                 <ChatContent sid={id} text={m.text} />
                 <span class="pending-tag queued">
-                  {m.why || '马上送达'}
+                  {m.sent ? (
+                    <span>✓ 已送达，{m.why || '等它读'}</span>
+                  ) : (
+                    <span>
+                      <b>未送达</b>，{m.why || '马上送达'}
+                      {Date.now() - m.at > 60_000 && `，已等 ${Math.floor((Date.now() - m.at) / 60_000)} 分钟`}
+                    </span>
+                  )}
                   {canPush(m) && m.paused && (
                     <button onClick={() => api('POST', `/_tw/api/sessions/${id}/mail/continue`).catch((e) => setError(e.message))}>继续</button>
                   )}

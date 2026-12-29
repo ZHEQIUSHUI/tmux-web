@@ -707,7 +707,7 @@ export async function waitingFor(id: number) {
       sent: false,
     })),
   );
-  return [...unread.map((m) => ({ uid: m.uid, from: m.from_name, text: m.text.slice(0, 4000), at: m.created_at, why: '已插入，它做完这一步就会看到', paused: false, sent: true })), ...queued];
+  return [...unread.map((m) => ({ uid: m.uid, from: m.from_name, text: m.text.slice(0, 4000), at: m.created_at, why: '做完手头这一步就会读', paused: false, sent: true })), ...queued];
 }
 
 /** The person says to put a waiting message (or all, uid '') in without waiting for the agent to finish. */

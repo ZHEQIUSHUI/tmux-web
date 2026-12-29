@@ -207,6 +207,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
   // a member's session opened from its project: the project stays under it, and "back" goes there
   const [under, setUnderState] = useState<number | null>(null);
   const underRef = useRef<number | null>(null);
+  const projectInner = useRef<(() => void) | null>(null);
   const setUnder = (pid: number | null) => ((underRef.current = pid), setUnderState(pid));
   const loadProjects = useCallback(async () => {
     try {
@@ -408,6 +409,12 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     if (filesOpen) setFilesOpen(false);
     setCurrentProject(pid);
   };
+  const closeProject = () => {
+    setUnder(null);
+    setCurrentProject(null);
+    // it was under a session that is gone meanwhile
+    if (current !== null) setCurrent(null);
+  };
   const pick = (id: number, loc?: { messageId?: string; offset?: number }, from: number | null = null) => {
     // (a project has no address of its own: a step back from here is the page it is on)
     fromList.current = current === null && !filesOpen && (currentProject === null || from !== null);
@@ -505,18 +512,19 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             unread={unread}
           />
           {shownProject !== null && (
-            <SwipeBack key="project" onBack={() => setCurrentProject(null)}>
-              <Safe>
+            <SwipeBack key="project" inner={projectInner} onBack={closeProject}>
+              <Safe key={shownProject}>
               <ProjectView
                 me={me}
                 projectId={shownProject}
+                innerBack={projectInner}
                 summary={projects.find((p) => p.id === shownProject)}
                 sessions={sessions || []}
                 narrow
-                onBack={() => setCurrentProject(null)}
+                onBack={closeProject}
                 onOpenSession={(sid: number) => pick(sid, undefined, currentProject)}
                 onDeleted={() => {
-                  setCurrentProject(null);
+                  closeProject();
                   void loadProjects();
                 }}
                 onChanged={() => void loadProjects()}
@@ -583,13 +591,13 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           />
           <div class="side-resizer" onPointerDown={resizeSide} title="拖动调整宽度" />
           {currentProject !== null ? (
-            <Safe>
+            <Safe key={currentProject}>
             <ProjectView
               me={me}
               projectId={currentProject}
               summary={projects.find((p) => p.id === currentProject)}
               sessions={sessions || []}
-              onBack={() => setCurrentProject(null)}
+              onBack={closeProject}
               onOpenSession={(sid: number) => pick(sid, undefined, currentProject)}
               onDeleted={() => {
                 setCurrentProject(null);
@@ -918,7 +926,8 @@ function prevIsThisPage(): boolean {
   return !!prev?.sameDocument;
 }
 
-function SwipeBack({ onBack, children }: { onBack: () => void; children: any }) {
+/** `inner`: when filled, a swipe takes one step back inside the page and the page stays. */
+function SwipeBack({ onBack, inner, children }: { onBack: () => void; inner?: { current: (() => void) | null }; children: any }) {
   const el = useRef<HTMLDivElement>(null);
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
@@ -968,6 +977,11 @@ function SwipeBack({ onBack, children }: { onBack: () => void; children: any }) 
       start = null;
       dragging = false;
       if (dx > node.clientWidth * 0.3 || (speed > 0.5 && dx > 40)) {
+        if (inner?.current) {
+          inner.current();
+          set(0, true);
+          return;
+        }
         set(node.clientWidth, true);
         setTimeout(() => onBackRef.current(), 180);
       } else set(0, true);

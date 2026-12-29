@@ -130,6 +130,8 @@ export interface ProjectTimelineEntry {
   title: string;
   from: string;
   fromId?: number | null;
+  /** sent by tmux-web itself (instructions, reminders), not by a member */
+  system?: boolean;
   to?: string;
   toId?: number | null;
   targets?: string[];
@@ -433,8 +435,10 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   },
 ];
 
-export function getProjectPresets(user?: UserRow) {
-  return { roles: user ? presetsFor(user.id) : ROLE_PRESETS, templates: PROJECT_TEMPLATES };
+/** `projectId`: the duties its owner has, which are the ones that count there. */
+export function getProjectPresets(user?: UserRow, projectId?: number) {
+  const owner = user && projectId ? projectFor(user, projectId).owner_id : user?.id;
+  return { roles: owner ? presetsFor(owner) : ROLE_PRESETS, templates: PROJECT_TEMPLATES, mine: owner === user?.id };
 }
 
 // ---------- testability hooks ----------
@@ -493,7 +497,10 @@ const dutiesOf = (m: ProjectMemberRow) => rolesOf(m).map((k) => DUTY_ZH[k] ?? k)
 /** `had`: what the member has already, among it duties that are deleted by now. */
 function cleanRoles(ownerId: number, keys: unknown, key: unknown, had: ProjectRoleKey[] = []): ProjectRoleKey[] {
   const known = new Set<string>([...VALID_ROLES, ...had, ...ownRoles(ownerId).map((r) => r.name)]);
-  const list = [...new Set((Array.isArray(keys) && keys.length ? keys : [key]).map(String))].filter((k) => known.has(k));
+  const asked = [...new Set((Array.isArray(keys) && keys.length ? keys : [key]).map(String))];
+  const gone = Array.isArray(keys) ? asked.find((k) => !known.has(k)) : undefined;
+  if (gone) throw new HttpError(400, `没有「${gone}」这项职责，可能刚改名或删除了，请重新选`);
+  const list = asked.filter((k) => known.has(k));
   const real = list.filter((k) => k !== 'custom');
   return real.length ? real : ['custom'];
 }
@@ -656,6 +663,9 @@ export function projectFor(user: UserRow, id: number | string): ProjectRow {
 
 const budgetNotified = new Map<number, number>();
 
+/** Who a system event is from when a member brought it about (hired, let go, took on a duty). */
+const BY_MEMBER = '成员';
+
 function projectBudgetUsage(proj: ProjectRow, members = q.projectMembers.all(proj.id)): { since: number; count: number; sessionIds: number[] } {
   const sessionIds = members.map((m) => m.session_id).filter((id): id is number => id !== null);
   if (!sessionIds.length) return { since: 0, count: 0, sessionIds };
@@ -669,7 +679,7 @@ function projectBudgetUsage(proj: ProjectRow, members = q.projectMembers.all(pro
     .prepare<[number], { t: number | null }>(
       `select max(created_at) as t from project_events
        where project_id = ? and (
-         kind = 'system'
+         (kind = 'system' and from_name <> '${BY_MEMBER}')
          or (kind in ('meeting', 'broadcast') and from_name = '用户')
        )`,
     )
@@ -861,6 +871,7 @@ export function getProjectDetail(user: UserRow, projectId: number): ProjectDetai
       title: '',
       from: m.from_name,
       fromId: m.from_id,
+      system: m.from_id === null && /^项目(通知|会议|决策|巡检)?「/.test(m.from_name),
       to: m.to_name,
       toId: m.to_id,
       text: m.text,
@@ -1082,37 +1093,107 @@ async function writeProjectDocs(projId: number): Promise<void> {
 // ---------- onboarding prompt builder ----------
 
 /** What a member may do and whom it answers to: in its instructions, and again when the documents changed. */
-function permsText(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]): string[] {
+function permsOf(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]): [string, string][] {
   const lead = leadOf(members);
   const keeper = keeperOf(members);
   // releases: whoever has the duty, else the lead
   const releaser = members.find((x) => x.session_id !== null && rolesOf(x).includes('release')) ?? lead;
   return [
-    lead && lead.id !== m.id
-      ? `- 主联系人（PM）是「${lead.role_title}」：进展和问题告诉它，由它统一向用户汇报`
-      : '- 你是主联系人（PM）：用户的消息默认发给你，日常进展由你汇总后用 tw report 向用户汇报',
-    ...(!lead || lead.id === m.id ?[
-          '- 用户没有找你说话时，你的本职是把住项目的总体方向，并让项目看板始终和实际一致。队友来消息、任务有变化时，先看看板要不要改，再安排下一步；发现大家做的事偏离目标，及时拉回来，要改方向先问用户',
-          `- 看板由你维护，用户随时会看：任务用 tw task 建好并指派给具体的人，开始、受阻、完成时及时改状态；概况有变化就更新：\`~/.local/bin/tw board set --aim "总体方向" --stage "当前阶段" --now "进展" --next "下一步" --risk "风险，没有就写无"\`，只写要改的几项，每项一句话，30 字以内，写给用户看，不要堆技术细节。一两步就能做完的小事不用建任务`,
-          `- 看板放哪些内容由你按项目决定，挑用户最该看到的，不要什么都放：\`~/.local/bin/tw board set --show "概况,任务"\` 选择显示哪几块和先后，自带的有概况、任务、甘特图；还可以自己加一块：\`~/.local/bin/tw board add "测速结果" "内容"\`（可用 Markdown 的表格、列表，再次 add 就是更新，\`tw board del "测速结果"\` 拿掉）。甘特图不是必要的，有明确工期、多项任务并行时才放；放了就给任务排日期并跟着实际改：\`~/.local/bin/tw task update <id> --start 01-05 --due 01-08\``,
-        ] : []),
+    [
+      'contact',
+      lead && lead.id !== m.id
+        ? `- 主联系人（PM）是「${lead.role_title}」：进展和问题告诉它，由它统一向用户汇报`
+        : '- 你是主联系人（PM）：用户的消息默认发给你，日常进展由你汇总后用 tw report 向用户汇报',
+    ],
+    ...(!lead || lead.id === m.id
+      ? ([
+          ['lead', '- 用户没有找你说话时，你的本职是把住项目的总体方向，并让项目看板始终和实际一致。队友来消息、任务有变化时，先看看板要不要改，再安排下一步；发现大家做的事偏离目标，及时拉回来，要改方向先问用户'],
+          ['board', `- 看板由你维护，用户随时会看：任务用 tw task 建好并指派给具体的人，开始、受阻、完成时及时改状态；概况有变化就更新：\`~/.local/bin/tw board set --aim "总体方向" --stage "当前阶段" --now "进展" --next "下一步" --risk "风险，没有就写无"\`，只写要改的几项，每项一句话，30 字以内，写给用户看，不要堆技术细节。一两步就能做完的小事不用建任务`],
+          ['parts', `- 看板放哪些内容由你按项目决定，挑用户最该看到的，不要什么都放：\`~/.local/bin/tw board set --show "概况,任务"\` 选择显示哪几块和先后，自带的有概况、任务、甘特图；还可以自己加一块：\`~/.local/bin/tw board add "测速结果" "内容"\`（可用 Markdown 的表格、列表，再次 add 就是更新，\`tw board del "测速结果"\` 拿掉）。甘特图不是必要的，有明确工期、多项任务并行时才放；放了就给任务排日期并跟着实际改：\`~/.local/bin/tw task update <id> --start 01-05 --due 01-08\``],
+        ] as [string, string][])
+      : []),
     ...(keeper?.id === m.id
-      ? [KEEPS_INFO]
+      ? [['info', KEEPS_INFO] as [string, string]]
       : keeper
-        ? [`- 信息看板由「${keeper.role_title}」维护：得到新的地址、账号、约定时直接用 tw info set 记下，不用专门发消息告诉它；要查先看 tw info list`]
+        ? [['info', `- 信息看板由「${keeper.role_title}」维护：得到新的地址、账号、约定时直接用 tw info set 记下，不用专门发消息告诉它；要查先看 tw info list`] as [string, string]]
         : !lead || lead.id === m.id
-          ? ['- 现在没有信息管理员：重要的地址、账号、约定由你用 tw info set 记进信息看板']
+          ? [['info', '- 现在没有信息管理员：重要的地址、账号、约定由你用 tw info set 记进信息看板'] as [string, string]]
           : []),
     ...(releaser?.id === m.id || rolesOf(m).includes('release')
-      ? [RELEASES]
+      ? [['release', RELEASES] as [string, string]]
       : releaser && lead?.id === m.id
-        ? [`- 发布由「${releaser.role_title}」负责：要发布时把已验证的提交号和改动告诉它，不用自己发`]
+        ? [['release', `- 发布由「${releaser.role_title}」负责：要发布时把已验证的提交号和改动告诉它，不用自己发`] as [string, string]]
         : []),
-    '- 职责有变化要登记，用户在设置里看的就是它：用户让你兼任或不再担任某项职责时，用 `~/.local/bin/tw role "成员名" --add 发布`（去掉用 --del）'+(m.can_staff ? '；用户让你安排别人兼任时也用它，只口头告诉对方不算' : ''),
-    ...(m.patrol_min > 0 ? [`- 定时巡检：有未完成的任务时，每 ${m.patrol_min} 分钟提醒你检查一次`] : []),
-    ...(m.can_staff ? [`- 可以增减人员：${staffingRule(devLimitOf(proj), ownRoles(proj.owner_id))}`] : []),
-    ...(m.can_broadcast ? ['- 可以全员广播：`~/.local/bin/tw broadcast "内容"`，每人都要花一份额度，少用'] : []),
+    [
+      'role',
+      `- 职责有变化要登记，用户在设置里看的就是它：用户让你兼任或不再担任某项职责时，用 \`~/.local/bin/tw role "成员名" --add 发布\`（去掉用 --del）${m.can_staff ? '；用户让你安排别人兼任时也用它，只口头告诉对方不算' : ''}`,
+    ],
+    ...(m.patrol_min > 0 ? [['patrol', `- 定时巡检：有未完成的任务时，每 ${m.patrol_min} 分钟提醒你检查一次`] as [string, string]] : []),
+    ...(m.can_staff ? [['staff', `- 可以增减人员：${staffingRule(devLimitOf(proj), ownRoles(proj.owner_id))}`] as [string, string]] : []),
+    ...(m.can_broadcast ? [['broadcast', '- 可以全员广播：`~/.local/bin/tw broadcast "内容"`，每人都要花一份额度，少用'] as [string, string]] : []),
   ];
+}
+
+/** All a member is told about its place, by part: noted as `told`, so that later only what changed is sent. */
+const briefOf = (proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]): Record<string, string> => ({
+  goal: proj.goal,
+  name: `${m.role_title}（${dutiesOf(m)}）`,
+  duty: m.duty,
+  ...(m.worktree_branch ? { branch: `- 你的专属 Git Worktree 分支：${m.worktree_branch}` } : {}),
+  ...(m.subagents ? {} : { alone: `- 限制：${SUBAGENT_RULE}` }),
+  ...Object.fromEntries(permsOf(proj, m, members)),
+});
+
+const noteTold = (proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]) => q.setMemberTold.run(JSON.stringify(briefOf(proj, m, members)), m.id);
+
+/** What it was told so far. From before that was noted: what its last instructions say. */
+function toldTo(m: ProjectMemberRow, now: Record<string, string>): Record<string, string> {
+  try {
+    if (m.told) return JSON.parse(m.told);
+  } catch {
+    /* as if not noted */
+  }
+  const last = m.session_id
+    ? db
+        .prepare<[number], { text: string }>(
+          `select text from agent_mail where to_id = ? and from_id is null and status = 'sent' and (text like '%【项目文档有更新%' or text like '%你已加入多 Agent 协作项目%') order by created_at desc, rowid desc limit 1`,
+        )
+        .get(m.session_id)?.text
+    : '';
+  if (!last) return {};
+  return Object.fromEntries(Object.entries(now).flatMap(([k, v]) => (k === 'goal' || k === 'name' || k === 'duty' ? (last.includes(v) ? [[k, v]] : []) : [[k, v.split('\n').filter((l) => last.includes(l.trim())).join('\n')]])));
+}
+
+const NO_LONGER: Record<string, string> = {
+  alone: '- 现在可以开子 Agent 了',
+  info: '- 信息看板不用你维护了',
+  release: '- 发布不用你负责了',
+  patrol: '- 不再定时提醒你巡检',
+  staff: '- 你不能再增减人员了',
+  broadcast: '- 你不能再全员广播了',
+};
+
+/** What is new for it since it was last told, a line each; nothing if all is as it knows it. */
+function changesFor(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]): string[] {
+  const now = briefOf(proj, m, members);
+  const was = toldTo(m, now);
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(now)) {
+    if (v === was[k]) continue;
+    const had = (was[k] ?? '').split('\n').map((l) => l.trim());
+    const lines = v.split('\n').filter((l) => l.trim());
+    const added = lines.filter((l) => !had.includes(l.trim()));
+    if (k === 'goal' || k === 'duty') {
+      const what = k === 'goal' ? '项目目标' : '你的职责';
+      // only added to: just that
+      const grew = !!was[k] && had.every((l) => !l || lines.some((x) => x.trim() === l));
+      if (grew && !added.length) continue;
+      out.push(grew ? `${what}增加：${added.join('\n')}` : `${what}：${v || '（未填写）'}`);
+    } else if (k === 'name') out.push(`你的名字和职责：${v}`);
+    else out.push(...added);
+  }
+  for (const k of Object.keys(was)) if (was[k] && !(k in now) && NO_LONGER[k]) out.push(NO_LONGER[k]);
+  return out;
 }
 
 /** What goes with a duty, told to whoever has it. */
@@ -1133,6 +1214,7 @@ function buildOnboardingPrompt(
   roster: (ProjectMemberRow & { sessionName: string })[],
   handover: string[] = [],
 ): string {
+  noteTold(proj, me, roster);
   const lead = leadOf(roster);
   const rosterLines = roster
     .map((r) => {
@@ -1167,7 +1249,7 @@ function buildOnboardingPrompt(
     '',
     `【你的职责与权限】`,
     `- 你的名字：${me.role_title}（${dutiesOf(me)}）`,
-    ...permsText(proj, me, roster),
+    ...permsOf(proj, me, roster).map(([, text]) => text),
     ...(me.worktree_branch ? [`- 你的专属 Git Worktree 分支：${me.worktree_branch}`] : []),
     `- 职责：${me.duty}`,
     ...(me.subagents ? [] : [`- 限制：${SUBAGENT_RULE}`]),
@@ -1573,7 +1655,7 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
     kind: 'system',
     title: hired ? HIRED : '新增成员',
     content: `新成员 ${roleTitle}（${sess.name}）已加入项目${hired ? `，由「${hired.by.role_title}」增加。原因：${hired.why}` : ''}`,
-    from_name: '系统',
+    from_name: hired ? BY_MEMBER : '系统',
     targets: JSON.stringify([sess.name]),
     created_at: now,
   });
@@ -1674,7 +1756,7 @@ export async function setMemberSubagents(user: UserRow, projectId: number, membe
   return getProjectDetail(user, proj.id);
 }
 
-export async function removeProjectMember(user: UserRow, projectId: number, memberId: number, deleteSess = false): Promise<ProjectDetail & { keptWorktrees: string[] }> {
+export async function removeProjectMember(user: UserRow, projectId: number, memberId: number, deleteSess = false, by = '系统'): Promise<ProjectDetail & { keptWorktrees: string[] }> {
   const proj = projectFor(user, projectId);
   const member = q.projectMemberById.get(memberId);
   if (!member || member.project_id !== proj.id) throw new HttpError(404, '成员不存在');
@@ -1695,7 +1777,7 @@ export async function removeProjectMember(user: UserRow, projectId: number, memb
     kind: 'system',
     title: '移除成员',
     content: `已将 ${member.role_title}${sess ? `（${sess.name}）` : ''} 移出项目${kept ? `；工作目录里有没提交的改动，已保留：${kept}` : ''}`,
-    from_name: '系统',
+    from_name: by,
     targets: JSON.stringify(sess ? [sess.name] : []),
     created_at: now,
   });
@@ -1841,13 +1923,27 @@ export function agentRole(senderRow: SessionRow, input: { member?: unknown; add?
   const now = q.projectMemberById.get(m.id)!;
   const what = rolesOf(now).map((k) => DUTY_ZH[k] ?? k).join('、');
   if (rolesOf(now).join() !== had.join())
-    q.insertProjectEvent.run({ project_id: proj.id, kind: 'system', title: '调整职责', content: `「${m.role_title}」的职责现在是：${what}${m.id === me.id ? '' : `，由「${me.role_title}」调整`}`, from_name: '系统', targets: '[]', created_at: Date.now() });
-  const fresh = add.filter((k) => !had.includes(k));
-  const rules = [...(fresh.includes('info') ? [KEEPS_INFO] : []), ...(fresh.includes('release') ? [RELEASES] : [])];
+    q.insertProjectEvent.run({ project_id: proj.id, kind: 'system', title: '调整职责', content: `「${m.role_title}」的职责现在是：${what}${m.id === me.id ? '' : `，由「${me.role_title}」调整`}`, from_name: BY_MEMBER, targets: '[]', created_at: Date.now() });
+  const roster = q.projectMembers.all(proj.id);
+  const news = changesFor(proj, now, roster);
+  const say = `已登记：「${m.role_title}」的职责现在是 ${what}`;
+  if (m.id === me.id) {
+    noteTold(proj, now, roster);
+    return { ok: true, text: [say, ...news].join('\n') };
+  }
   const sess = m.session_id ? q.sessionById.get(m.session_id) : undefined;
-  const tell = m.id !== me.id && !!sess;
-  if (tell) void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` }, sess!.name, [`「${me.role_title}」调整了你的职责，现在是：${what}。${more ? `具体：${more}` : ''}不用回复。`, ...rules].join('\n')));
-  return { ok: true, text: [`已登记：「${m.role_title}」的职责现在是 ${what}${tell ? '，已通知它' : ''}`, ...(m.id === me.id ? rules : [])].join('\n') };
+  let told = false;
+  if (sess && news.length) {
+    // it is on record either way: a full inbox, or one that is closed, only means it has to hear it otherwise
+    try {
+      void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` }, sess.name, [`「${me.role_title}」调整了你的职责，现在是：${what}。不用回复。`, ...news].join('\n')));
+      noteTold(proj, now, roster);
+      told = true;
+    } catch {
+      /* said below */
+    }
+  }
+  return { ok: true, text: `${say}${told ? '，已通知它' : news.length ? '；但没能通知到它（没有会话，或关闭了接收消息）' : ''}` };
 }
 
 export async function agentHire(senderRow: SessionRow, input: { title?: unknown; role?: unknown; duty?: unknown; why?: unknown; agent?: unknown }) {
@@ -1942,7 +2038,7 @@ export async function agentDismiss(senderRow: SessionRow, ref: string) {
   const status = memberStatus(m.session_id);
   if (status === 'busy' || status === 'waiting') throw new HttpError(409, `「${m.role_title}」${STATUS_ZH[status] ?? status}，等它空闲再裁`);
   const name = m.session_id ? (q.sessionById.get(m.session_id)?.name ?? '') : '';
-  await removeProjectMember(owner, proj.id, m.id);
+  await removeProjectMember(owner, proj.id, m.id, false, BY_MEMBER);
   return { ok: true, text: `已把「${m.role_title}」移出团队${name ? `，会话「${name}」` : ''}${m.worktree_branch ? `和分支 ${m.worktree_branch} ` : ''}还保留着` };
 }
 
@@ -1952,7 +2048,7 @@ export async function broadcastProject(
   user: UserRow,
   projectId: number,
   input: { mode?: 'meeting' | 'broadcast' | 'report' | 'docs'; title?: string; text: string; memberIds?: number[]; urgent?: boolean },
-): Promise<{ ok: true; sent: number; event: ProjectEvent; detail: ProjectDetail }> {
+): Promise<{ ok: true; sent: number; same: number; event: ProjectEvent | null; detail: ProjectDetail }> {
   const proj = projectFor(user, projectId);
   // 'report': one member reports to the person, nobody else is woken
   const wantReport = input.mode === 'report';
@@ -1965,12 +2061,17 @@ export async function broadcastProject(
 
   const members = q.projectMembers.all(proj.id);
   const idFilter = Array.isArray(input.memberIds) && input.memberIds.length > 0 ? new Set(input.memberIds.map(Number)) : null;
-  const targets = members
+  const asked = members
     .filter((m) => m.session_id !== null && (!idFilter || idFilter.has(m.id)))
     .map((m) => ({ member: m, sess: q.sessionById.get(m.session_id!) }))
     .filter((x): x is { member: ProjectMemberRow; sess: SessionRow } => !!x.sess);
 
-  if (!targets.length) throw new HttpError(400, '没有可发送的目标成员会话');
+  if (!asked.length) throw new HttpError(400, '没有可发送的目标成员会话');
+  // whoever knows it all already isn't woken for nothing
+  const news = new Map(docs ? asked.map((t) => [t.member.id, changesFor(proj, t.member, members)] as const) : []);
+  const targets = docs && !text ? asked.filter((t) => news.get(t.member.id)!.length) : asked;
+  const same = asked.length - targets.length;
+  if (!targets.length) return { ok: true, sent: 0, same, event: null, detail: getProjectDetail(user, proj.id) };
   if (docs) await syncProjectDocs(proj.id); // it is pointed to below
   if (wantReport && targets.length !== 1) throw new HttpError(400, '汇报只找一个成员');
   if (wantReport && !targets[0].sess.agent_mail) throw new HttpError(400, `「${targets[0].member.role_title}」关闭了接收消息，没法让它汇报`);
@@ -1996,15 +2097,11 @@ export async function broadcastProject(
   const formatFor = (t: (typeof targets)[number]): string => {
     if (docs)
       return [
-        '【项目文档有更新，以这份为准】',
+        '【项目安排有变化】',
         ...(text ? [`说明：${text}`] : []),
-        `项目目标：${proj.goal || '（未填写）'}`,
-        `你的名字：${t.member.role_title}（${dutiesOf(t.member)}）`,
-        `你的职责：${t.member.duty || '（未填写）'}`,
-        ...permsText(proj, t.member, members),
-        `团队分工等完整内容在 ${proj.cwd.replace(/\/$/, '')}/.tw-project/PROJECT.md，需要时再看。`,
+        ...news.get(t.member.id)!,
         '',
-        '（按新的内容继续做，不用回复确认，也不用转告别人。）',
+        `（其他安排不变，完整内容在 ${proj.cwd.replace(/\/$/, '')}/.tw-project/PROJECT.md。按新的继续做，不用回复确认，也不用转告别人。）`,
       ].join('\n');
     if (wantReport)
       return [
@@ -2033,7 +2130,7 @@ export async function broadcastProject(
       project_id: proj.id,
       kind: mode,
       title: title || (docs ? '项目文档更新' : wantReport ? `请「${targets[0].member.role_title}」汇报` : mode === 'meeting' ? '圆桌会议' : targets.length === members.length ? '全员通知' : '通知'),
-      content: text || (docs ? '把最新的目标和各自职责发给了成员。' : '说说目前的进展。'),
+      content: text || (docs ? '把有变化的安排发给了成员。' : '说说目前的进展。'),
       from_name: '用户',
       targets: JSON.stringify(targetNames),
       created_at: now,
@@ -2053,6 +2150,7 @@ export async function broadcastProject(
         { urgent: !!input.urgent },
       );
       void dispatch(mail);
+      if (docs) noteTold(proj, t.member, members);
       sent++;
     } catch {
       /* continue delivering to other members */
@@ -2060,7 +2158,7 @@ export async function broadcastProject(
   }
 
   hub.emit('list');
-  return { ok: true, sent, event: formatEvent(evRow), detail: getProjectDetail(user, proj.id) };
+  return { ok: true, sent, same, event: formatEvent(evRow), detail: getProjectDetail(user, proj.id) };
 }
 
 export async function setProjectStatus(user: UserRow, projectId: number, status: ProjectStatus): Promise<ProjectDetail> {
@@ -2210,16 +2308,17 @@ function planDay(raw: unknown, now = Date.now()): string {
   if (!m) throw say();
   const at = (y: number) => new Date(y, Number(m[2]) - 1, Number(m[3]));
   const year = new Date(now).getFullYear();
+  if (m[1] && Math.abs(Number(m[1]) - year) > 50) throw say();
   const d = m[1] ? at(Number(m[1])) : [year - 1, year, year + 1].map(at).sort((a, b) => Math.abs(+a - now) - Math.abs(+b - now))[0];
   if (d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) throw say();
   return dayOf(+d);
 }
 
 /** The plan after a change; work that starts without a planned day starts today, so the chart shows it. */
-function planOf(was: Pick<ProjectTaskRow, 'start_on' | 'due_on' | 'done_at'> | null, patch: { startOn?: unknown; dueOn?: unknown }, status: ProjectTaskStatus, now: number) {
+function planOf(was: Pick<ProjectTaskRow, 'start_on' | 'due_on' | 'done_at' | 'status'> | null, patch: { startOn?: unknown; dueOn?: unknown }, status: ProjectTaskStatus, now: number) {
   let start_on = patch.startOn === undefined ? (was?.start_on ?? '') : planDay(patch.startOn, now);
   const due_on = patch.dueOn === undefined ? (was?.due_on ?? '') : planDay(patch.dueOn, now);
-  if (patch.startOn === undefined && !start_on && status !== 'todo') start_on = due_on && due_on < dayOf(now) ? due_on : dayOf(now);
+  if (patch.startOn === undefined && !start_on && status !== 'todo' && (!was || was.status === 'todo')) start_on = due_on && due_on < dayOf(now) ? due_on : dayOf(now);
   if (start_on && due_on && due_on < start_on) throw new HttpError(400, `截止日期 ${due_on} 早于开始日期 ${start_on}`);
   return { start_on, due_on, done_at: status === 'done' ? was?.done_at || now : 0 };
 }
@@ -2519,17 +2618,32 @@ export function agentBoard(senderRow: SessionRow, input: Record<string, unknown>
 }
 
 /** The person arranges the board on the page: the parts and their order, blocks added, changed or taken away. */
-export function setBoardParts(user: UserRow, projectId: number, input: { show?: unknown; blocks?: unknown }): ProjectDetail {
+/**
+ * The person arranges the board. `was`: the parts it was showing when they did; what the lead added since stays.
+ * One block at a time: `block` (with `was`, its name before, when it is changed) or `drop`.
+ */
+export function setBoardParts(
+  user: UserRow,
+  projectId: number,
+  input: { show?: unknown; was?: unknown; block?: { was?: unknown; name?: unknown; text?: unknown }; drop?: unknown },
+): ProjectDetail {
   const proj = projectFor(user, projectId);
   const old = boardOf(proj);
-  const blocks = (Array.isArray(input.blocks) ? input.blocks : (old?.blocks ?? []))
-    .map((b: any) => ({ name: String(b?.name ?? '').trim().slice(0, 30), text: String(b?.text ?? '').trim().slice(0, 4000) }))
-    .filter((b) => b.name && b.text);
+  let blocks = old?.blocks ?? [];
+  if (input.block) {
+    const block = { name: String(input.block.name ?? '').trim().slice(0, 30), text: String(input.block.text ?? '').trim().slice(0, 4000) };
+    if (!block.name || !block.text) throw new HttpError(400, '名称和内容都要写');
+    const at = input.block.was ? blocks.findIndex((b) => b.name === input.block!.was) : -1;
+    blocks = at < 0 ? [...blocks, block] : blocks.map((b, i) => (i === at ? block : b));
+  }
+  if (input.drop) blocks = blocks.filter((b) => b.name !== input.drop);
   if (blocks.some((b) => /[,，、]/.test(b.name) || BOARD_PARTS.includes(b.name))) throw new HttpError(400, '名称不能带逗号或顿号，也不能和自带的「概况」「任务」「甘特图」相同');
   if (new Set(blocks.map((b) => b.name)).size < blocks.length) throw new HttpError(400, '已经有同名的一块');
   if (blocks.length > 8) throw new HttpError(400, '自己加的最多 8 块');
   const known = [...BOARD_PARTS, ...blocks.map((b) => b.name)];
-  const show = [...new Set((Array.isArray(input.show) ? input.show : (old?.show ?? ['概况', '任务'])).map(String))].filter((n) => known.includes(n));
+  const shown = old?.show ?? ['概况', '任务'];
+  const since = Array.isArray(input.was) ? shown.filter((n) => !(input.was as unknown[]).includes(n)) : [];
+  const show = [...new Set([...(Array.isArray(input.show) ? input.show.map(String) : shown), ...since])].filter((n) => known.includes(n));
   const now = Date.now();
   const board: ProjectBoard = { aim: '', stage: '', now: '', next: '', risk: '', by: '', at: 0, ...old, show, blocks };
   q.setProjectBoard.run(JSON.stringify(board), now, proj.id);

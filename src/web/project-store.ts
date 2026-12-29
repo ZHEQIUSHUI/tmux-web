@@ -27,7 +27,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 export function forStorage(d: ProjectDetail): ProjectDetail {
   return {
     ...d,
-    kv: d.kv.map((e) => (e.sensitive ? { ...e, value: '' } : e)),
+    kv: d.kv.map((e) => (e.sensitive ? { ...e, value: '', unread: true } : e)),
     timeline: d.timeline.slice(-30).map((e) => (e.text.length > 600 ? { ...e, text: `${e.text.slice(0, 600)}…` } : e)),
   };
 }
@@ -103,7 +103,7 @@ export async function keepList(next: ProjectSummary[]) {
 }
 
 export function forgetProjects() {
-  if (user) store.set(key(user), null);
+  store.drop('tw:projects:'); // whoever they belong to: a login can have ended while no page was open
   clearTimeout(timer);
   timer = undefined;
   user = 0;

@@ -661,10 +661,26 @@ test('messages to the team: one member can be asked to report, and in a group on
     updateProjectMember(user, d.id, qa.id, { duty: '只测手机端' });
     const [pmHad, devHad] = [pm, dev].map(count);
     const docs = await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [qa.id, dev.id] });
-    assert.deepEqual([docs.sent, docs.event.title], [2, '项目文档更新']);
+    assert.deepEqual([docs.sent, docs.same, docs.event!.title], [1, 1, '项目文档更新']);
     assert.match(last(qa), /你的职责：只测手机端/);
-    assert.ok(!last(dev).includes('只测手机端'));
-    assert.deepEqual([pm, dev].map(count), [pmHad, devHad + 1]);
+    assert.ok(!/项目目标|主联系人|tw board/.test(last(qa)), 'only what changed');
+    assert.deepEqual([pm, dev].map(count), [pmHad, devHad], 'nothing new, nothing sent');
+    // told once is told
+    assert.deepEqual(await broadcastProject(user, d.id, { mode: 'docs', text: '' }).then((r) => [r.sent, r.same]), [0, 3]);
+    updateProject(user, d.id, { goal: '新目标' });
+    updateProjectMember(user, d.id, qa.id, { duty: '只测手机端\n也测平板', canBroadcast: true });
+    assert.equal((await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [qa.id] })).sent, 1);
+    assert.match(last(qa), /项目目标：新目标\n你的职责增加：也测平板\n- 可以全员广播/);
+    assert.ok(!last(qa).includes('只测手机端'));
+    updateProjectMember(user, d.id, qa.id, { canBroadcast: false });
+    await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [qa.id] });
+    assert.match(last(qa), /不能再全员广播了/);
+    // from before it was noted: what the last instructions said counts
+    db.prepare("update project_members set told = '' where id = ?").run(pm.id);
+    db.prepare("update agent_mail set status = 'sent' where to_id = ?").run(pm.sessionId);
+    assert.equal((await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [pm.id] })).sent, 1);
+    assert.match(last(pm), /项目目标：新目标/);
+    assert.ok(!/tw board|你的职责/.test(last(pm)));
     assert.match(fs.readFileSync(path.join(workDir, '.tw-project', 'PROJECT.md'), 'utf8'), /只测手机端/);
 
     await broadcastProject(user, d.id, { mode: 'meeting', text: '选哪个方案' });
@@ -875,8 +891,7 @@ test('a team of one lead: it takes on whom it needs, as asked or on its own, no 
     assert.match(told(dev.sessionId), /信息看板由「信息管理」维护/);
 
     // releases are the lead's until somebody has that duty
-    await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [d.members[0].id] });
-    assert.match(told(lead.id), /发布由你负责/);
+    assert.match((db.prepare('select text from agent_mail where to_id = ? order by rowid limit 1').get(lead.id) as { text: string }).text, /发布由你负责/);
     const rel = await hire({ role: '发布', agent: 'codex' });
     assert.deepEqual([rel.roleKeys, rel.roleTitle, rel.worktreeBranch, rel.subagents], [['release'], '发布', '', false]);
     assert.match(told(rel.sessionId), /发布由你负责/);
@@ -891,6 +906,15 @@ test('a team of one lead: it takes on whom it needs, as asked or on its own, no 
     assert.match(roles(info.id).duty, /每周五发一次$/);
     assert.deepEqual([roles(info.id).canStaff, roles(info.id).subagents], [infoWas.canStaff, infoWas.subagents]);
     assert.match(told(info.sessionId), /现在是：信息管理、发布[^]*发布由你负责/);
+    assert.equal((await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [info.id] })).same, 1, 'it has heard that');
+    // on record even if it can't be told
+    db.prepare('update sessions set agent_mail = 0 where id = ?').run(info.sessionId);
+    assert.match(agentRole(q.sessionById.get(lead.id)!, { member: '信息管理', add: '测试' }).text, /已登记[^]*没能通知/);
+    agentRole(q.sessionById.get(lead.id)!, { member: '信息管理', del: '测试' });
+    db.prepare('update sessions set agent_mail = 1 where id = ?').run(info.sessionId);
+    // members changing the team doesn't count as the person having looked
+    assert.ok((db.prepare("select from_name f from project_events where project_id = ? and title in ('调整职责', '成员增员', '增加成员')").all(d.id) as { f: string }[]).every((e) => e.f === '成员'));
+    assert.throws(() => updateProjectMember(user, d.id, info.id, { roleKeys: ['info', '没这项'] }), /没有「没这项」这项职责/);
     assert.throws(() => agentRole(q.sessionById.get(info.sessionId!)!, { member: '开发', add: '发布' }), /只能改自己的/);
     assert.throws(() => agentRole(q.sessionById.get(info.sessionId!)!, { add: '负责人' }), /只能选/);
     agentRole(q.sessionById.get(info.sessionId!)!, { del: '发布' });
@@ -907,7 +931,7 @@ test('a team of one lead: it takes on whom it needs, as asked or on its own, no 
     assert.deepEqual([b.stage, b.now, b.next, b.risk, b.by], ['开发中', '接口做完', '联调', '', '负责人']);
     // the plan: days of tasks, which the lead sets and the chart is drawn from
     assert.equal(task.startOn.length, 10); // work under way has a first day
-    assert.match(told(lead.id), /把住项目的总体方向[^]*甘特图不是必要的/);
+    assert.match((db.prepare('select text from agent_mail where to_id = ? order by rowid limit 1').get(lead.id) as { text: string }).text, /把住项目的总体方向[^]*甘特图不是必要的/);
     assert.throws(() => agentTasks(at(dev.sessionId!), 'update', { id: task.id, due: '2026-01-09' }), /排期由主联系人/);
     assert.throws(() => agentTasks(at(lead.id), 'update', { id: task.id, start: '2026-02-30' }), /看不懂/);
     assert.throws(() => agentTasks(at(lead.id), 'update', { id: task.id, start: '2026-01-09', due: '2026-01-05' }), /早于/);
@@ -927,9 +951,20 @@ test('a team of one lead: it takes on whom it needs, as asked or on its own, no 
     assert.deepEqual([shown.show, shown.blocks.length, shown.aim], [['测速', '概况', '甘特图'], 1, '先稳后快']);
     agentBoard(at(lead.id), { action: 'del', name: '测速' });
     assert.deepEqual(getProjectDetail(user, d.id).board!.show, ['概况', '甘特图']);
-    const mine = setBoardParts(user, d.id, { show: ['成本', '任务'], blocks: [{ name: '成本', text: '本周 3 元' }] }).board!;
+    const mine = setBoardParts(user, d.id, { show: ['成本', '任务'], block: { name: '成本', text: '本周 3 元' } }).board!;
     assert.deepEqual([mine.show, mine.blocks[0].text, mine.by, mine.stage], [['成本', '任务'], '本周 3 元', '负责人', '开发中']);
-    assert.throws(() => setBoardParts(user, d.id, { blocks: [{ name: '任务', text: 'x' }] }), /自带/);
+    assert.throws(() => setBoardParts(user, d.id, { block: { name: '任务', text: 'x' } }), /自带/);
+    // the lead adds one while the person moves others about: both stay
+    agentBoard(at(lead.id), { action: 'add', name: '测速', text: '42' });
+    const both = setBoardParts(user, d.id, { show: ['任务', '成本'], was: ['成本', '任务'] }).board!;
+    assert.deepEqual([both.show, both.blocks.map((x) => x.name)], [['任务', '成本', '测速'], ['成本', '测速']]);
+    assert.deepEqual(setBoardParts(user, d.id, { block: { was: '成本', name: '花费', text: '5 元' }, show: ['任务', '花费', '测速'], was: both.show }).board!.blocks, [{ name: '花费', text: '5 元' }, { name: '测速', text: '42' }]);
+    setBoardParts(user, d.id, { drop: '测速' });
+    setBoardParts(user, d.id, { block: { was: '花费', name: '成本', text: '本周 3 元' }, show: ['成本', '任务'], was: ['任务', '花费'] });
+    // an old task without days stays without when it is only edited
+    db.prepare("update project_tasks set start_on = '', due_on = '' where id = ?").run(task.id);
+    assert.equal(agentTasks(at(lead.id), 'update', { id: task.id, priority: 'high' }).task!.startOn, '');
+    assert.throws(() => agentTasks(at(lead.id), 'update', { id: task.id, start: '1902-01-05' }), /看不懂/);
     assert.match(agentBoard(at(dev.sessionId!)).text, new RegExp(`当前阶段：开发中[^]*开发\\t.*#${task.id} 导出接口（进行中）`));
     await syncProjectDocs(d.id);
     assert.match(fs.readFileSync(path.join(workDir, '.tw-project', 'BOARD.md'), 'utf8'), /下一步：联调[^]*导出接口/);
@@ -983,7 +1018,7 @@ test("a duty of the person's own: in the lists, on members, for the lead to take
     removeRole(user, role.own!.id);
     // deleted: those who have it keep it, also when something else is changed
     assert.deepEqual(updateProjectMember(user, d.id, m.id, { roleKeys: ['算法研究', 'dev'] }).members[1].roleKeys, ['算法研究', 'dev']);
-    assert.deepEqual(updateProjectMember(user, d.id, d.members[0].id, { roleKeys: ['pm', '算法研究'] }).members[0].roleKeys, ['pm']);
+    assert.throws(() => updateProjectMember(user, d.id, d.members[0].id, { roleKeys: ['pm', '算法研究'] }), /没有「算法研究」/);
   } finally {
     setProjectSessionOpsForTest();
     await docsSettled();

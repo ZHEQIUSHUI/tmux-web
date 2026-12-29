@@ -659,6 +659,10 @@ export function Sidebar(props: {
           <ProjectSection
             projects={visibleProjects}
             currentProject={props.currentProject}
+            drag={(id) => {
+              const s = coarsePointer ? undefined : sessions.find((x) => x.id === id);
+              return s && drag(s);
+            }}
             active={props.active}
             unread={props.unread}
             collapsed={collapsed}

@@ -54,7 +54,7 @@ export function ProjectBoard({
   fold: boolean;
   asking: boolean;
   onAsk: (lead: ProjectMemberInfo) => void;
-  onArrange: (show: string[], blocks: Block[]) => Promise<void>;
+  onArrange: (change: { show?: string[]; was?: string[]; block?: Block & { was?: string }; drop?: string }) => Promise<void>;
   /** opened from the list of tasks */
   taskForm: any;
   onUpdate: (id: number, patch: TaskPatch) => void;
@@ -68,10 +68,11 @@ export function ProjectBoard({
   const [adding, setAdding] = useState(false);
   const [edit, setEdit] = useState<{ was: string; name: string; text: string } | null>(null);
   const [err, setErr] = useState('');
-  const save = async (nextShow: string[], nextBlocks = blocks) => {
+  // only what is changed is sent, with what was on show: the lead may have changed the rest meanwhile
+  const save = async (nextShow: string[], more: { block?: Block & { was?: string }; drop?: string } = {}) => {
     setErr('');
     try {
-      await onArrange(nextShow, nextBlocks);
+      await onArrange({ show: nextShow, was: show, ...more });
       return true;
     } catch (e: any) {
       setErr(e?.message || '保存失败');
@@ -87,12 +88,7 @@ export function ProjectBoard({
     e.preventDefault();
     if (!edit) return;
     const block = { name: edit.name.trim(), text: edit.text.trim() };
-    const ok = edit.was
-      ? await save(
-          show.map((n) => (n === edit.was ? block.name : n)),
-          blocks.map((x) => (x.name === edit.was ? block : x)),
-        )
-      : await save([...show, block.name], [...blocks, block]);
+    const ok = edit.was ? await save(show.map((n) => (n === edit.was ? block.name : n)), { block: { ...block, was: edit.was } }) : await save([...show, block.name], { block });
     if (ok) setEdit(null);
   };
   const off = [...OWN_PARTS, ...blocks.map((x) => x.name)].filter((n) => !show.includes(n));
@@ -183,7 +179,7 @@ export function ProjectBoard({
                 显示「{n}」
               </button>
               {!OWN_PARTS.includes(n) && (
-                <button type="button" class="link small danger-link" onClick={() => confirm(`删除「${n}」这块内容？`) && save(show, blocks.filter((x) => x.name !== n))}>
+                <button type="button" class="link small danger-link" onClick={() => confirm(`删除「${n}」这块内容？`) && save(show, { drop: n })}>
                   删除
                 </button>
               )}
@@ -328,8 +324,8 @@ export function Coming({ p }: { p: ProjectSummary }) {
 
 const DAY = 86_400_000;
 const dayNo = (d: string) => Math.round(Date.parse(`${d}T00:00:00Z`) / DAY);
-const today = () => {
-  const d = new Date();
+const today = (at = Date.now()) => {
+  const d = new Date(at);
   return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY);
 };
 const dayName = (n: number) => {
@@ -348,7 +344,9 @@ function Gantt({ detail, wide, onUpdate, onDelete }: { detail: ProjectDetail; wi
           const a = dayNo(t.startOn || t.dueOn);
           const due = t.dueOn ? dayNo(t.dueOn) : 0;
           const late = !!due && due < now && t.status !== 'done';
-          return { t, a, due, late, z: Math.max(a, due || (t.status === 'done' ? a : now)) };
+          // done: to the day it was; else to the planned day, or as far as it has got
+          const end = t.status === 'done' ? (t.doneAt ? today(t.doneAt) : due || a) : due || now;
+          return { t, a, due, late, z: Math.max(a, end) };
         })
         .sort((x, y) => x.a - y.a || x.z - y.z),
     [detail.tasks, now],
@@ -384,7 +382,7 @@ function Gantt({ detail, wide, onUpdate, onDelete }: { detail: ProjectDetail; wi
               {ticks.map((n) => (
                 <i key={n} class="gantt-line" style={{ left: at(n) }} />
               ))}
-              <i class={`gantt-bar kan-mark ${t.status}${t.dueOn ? '' : ' endless'}`} style={{ left: at(a), width: `${((z + 1 - a) / (to - from)) * 100}%` }} />
+              <i class={`gantt-bar kan-mark ${t.status}${t.dueOn || t.status === 'done' ? '' : ' endless'}`} style={{ left: at(a), width: `${((z + 1 - a) / (to - from)) * 100}%` }} />
               {late && <i class="gantt-late" style={{ left: at(due + 1), width: `${((now - due) / (to - from)) * 100}%` }} />}
               <i class="gantt-now" style={{ left: at(now + 0.5) }} />
             </span>

@@ -328,6 +328,21 @@ function useRoles(): ProjectRolePreset[] {
   }, []);
   return roles;
 }
+/** Where the duties come from: a project's are those of its owner, who alone changes them. */
+let rolesFrom = '/_tw/api/projects/presets';
+let rolesMine = true;
+async function fetchRoles<T extends { roles: ProjectRolePreset[]; mine?: boolean }>(project?: number): Promise<T> {
+  const from = `/_tw/api/projects/presets${project ? `?project=${project}` : ''}`;
+  rolesFrom = from;
+  const res = await api<T>('GET', from);
+  if (rolesFrom === from) {
+    rolesMine = res.mine !== false;
+    setKnownRoles(res.roles);
+  }
+  return res;
+}
+/** told when a duty was renamed, or deleted (now: null) */
+const roleMoves = new Set<(was: string, now: string | null) => void>();
 function setKnownRoles(roles?: ProjectRolePreset[]) {
   if (!roles?.length) return;
   knownRoles = roles;
@@ -401,9 +416,11 @@ function DutyFields({ keys, duty, roles, onChange }: { keys: ProjectRoleKey[]; d
               {d.label}
             </button>
           ))}
-          <button type="button" class="chip proj-duty-add" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
-            {own.length ? '＋ 添加 / 修改' : '＋ 自己加'}
-          </button>
+          {rolesMine && (
+            <button type="button" class="chip proj-duty-add" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
+              {own.length ? '＋ 添加 / 修改' : '＋ 自己加'}
+            </button>
+          )}
         </div>
         {adding && <OwnRoleForm own={own} onDone={saved} />}
         {makes && keys.includes('qa') && <p class="dim small">又开发又测试，等于自己检查自己，容易漏问题，建议分给两个人。</p>}
@@ -439,7 +456,8 @@ function OwnRoleForm({ own, onDone }: { own: ProjectRolePreset[]; onDone: (now: 
     setErr('');
     try {
       const now = await f();
-      setKnownRoles((await api<{ roles: ProjectRolePreset[] }>('GET', '/_tw/api/projects/presets')).roles);
+      await fetchRoles();
+      if (was && now?.key !== was.key) roleMoves.forEach((f) => f(was.key, now?.key ?? null));
       onDone(now, was);
     } catch (e: any) {
       setErr(e?.message || '保存失败');
@@ -645,6 +663,18 @@ export function NewProjectModal({
   const touchedMembersRef = useRef(false);
   // one CLI for everybody ('' = as the template has it): not every machine has all of them
   const [everyone, setEveryone] = useState<ProjectAgent | ''>('');
+  useEffect(() => {
+    const moved = (was: string, now: string | null) =>
+      setMembers((all) =>
+        all.map((m) => {
+          if (!m.roleKeys.includes(was)) return m;
+          const keys = [...new Set(m.roleKeys.flatMap((k) => (k !== was ? [k] : now ? [now] : [])))];
+          return { ...m, roleKeys: keys.length ? keys : ['custom'] };
+        }),
+      );
+    roleMoves.add(moved);
+    return () => void roleMoves.delete(moved);
+  }, []);
 
   const [hosts] = useHosts();
   const [hostId, setHostId] = useState<number | null>(null);
@@ -665,10 +695,9 @@ export function NewProjectModal({
 
   useEffect(() => {
     let off = false;
-    api<{ roles: ProjectRolePreset[]; templates: ProjectTemplate[] }>('GET', '/_tw/api/projects/presets').then(
+    fetchRoles<{ roles: ProjectRolePreset[]; templates: ProjectTemplate[] }>().then(
       (res) => {
         if (off) return;
-        setKnownRoles(res.roles);
         if (res.templates?.length) {
           setTemplates(res.templates);
           if (!touchedMembersRef.current) {
@@ -1550,6 +1579,7 @@ export function ProjectView({
   me: _me,
   projectId,
   summary,
+  innerBack,
   sessions,
   narrow,
   onBack,
@@ -1561,6 +1591,8 @@ export function ProjectView({
   projectId: number;
   /** what the list knows of it: shown while the rest is on its way */
   summary?: ProjectSummary;
+  /** filled with the way back while a page of its own is open over the boards */
+  innerBack?: { current: (() => void) | null };
   sessions: SessionInfo[];
   narrow?: boolean;
   onBack: () => void;
@@ -1643,6 +1675,22 @@ export function ProjectView({
   // who is to hear of changed documents: whom a change concerns is picked already
   const [picks, setTell] = useState<number[]>([]);
   const [tellNote, setTellNote] = useState('');
+  // whom to tell, picked in the settings and not sent: dropped on the way out, else it would stand on the board
+  const lastTab = useRef(tab);
+  useEffect(() => {
+    if (lastTab.current === 'settings' && tab !== 'settings') {
+      setTell([]);
+      setTellNote('');
+      setTellMsg(null);
+    }
+    lastTab.current = tab;
+  }, [tab]);
+  // swiped back from the settings or the messages: to the boards first
+  useEffect(() => {
+    if (!innerBack) return;
+    innerBack.current = tab === 'over' ? null : () => setTab('over');
+    return () => void (innerBack.current = null);
+  }, [tab, innerBack]);
   const [telling, setTelling] = useState(false);
   const [tellMsg, setTellMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [cfgErr, setCfgErr] = useState('');
@@ -1652,14 +1700,19 @@ export function ProjectView({
   const shownSeqRef = useRef(0);
   const openRef = useRef(projectId);
 
-  const syncSettingsFromDetail = useCallback((d: ProjectDetail, force = false) => {
+  /** `typed`: keep the fields changed since they were last filled in */
+  const filledRef = useRef<ProjectDetail | null>(null);
+  const syncSettingsFromDetail = useCallback((d: ProjectDetail, force = false, typed = false) => {
     if (!force && settingsInitIdRef.current === d.id) return;
     settingsInitIdRef.current = d.id;
-    setCfgName(d.name);
-    setCfgGoal(d.goal);
-    setCfgBaseBranch(d.baseBranch);
-    setCfgMaxRounds(String(d.maxRounds));
-    setCfgDevLimit(String(d.devLimit));
+    const was = typed ? filledRef.current : null;
+    filledRef.current = d;
+    const fill = (set: (f: (cur: string) => string) => void, of: (d: ProjectDetail) => string) => set((cur) => (was && cur !== of(was) ? cur : of(d)));
+    fill(setCfgName, (d) => d.name);
+    fill(setCfgGoal, (d) => d.goal);
+    fill(setCfgBaseBranch, (d) => d.baseBranch);
+    fill(setCfgMaxRounds, (d) => String(d.maxRounds));
+    fill(setCfgDevLimit, (d) => String(d.devLimit));
   }, []);
 
   const load = useCallback(
@@ -1678,7 +1731,7 @@ export function ProjectView({
         shownSeqRef.current = seq;
         setDetail(res);
         setErr('');
-        syncSettingsFromDetail(res, first);
+        syncSettingsFromDetail(res, first, first);
       } catch (e: any) {
         if (projectId !== openRef.current || seq < shownSeqRef.current) return;
         if (!silent) setErr(e?.message || '加载团队项目失败');
@@ -1713,16 +1766,7 @@ export function ProjectView({
     if (detail?.id === projectId) keepProject(detail);
   }, [detail]);
 
-  useEffect(() => {
-    let off = false;
-    api<{ roles: ProjectRolePreset[] }>('GET', '/_tw/api/projects/presets').then(
-      (res) => !off && setKnownRoles(res.roles),
-      () => {},
-    );
-    return () => {
-      off = true;
-    };
-  }, []);
+  useEffect(() => void fetchRoles(projectId).catch(() => {}), [projectId]);
 
   useEffect(() => {
     const tick = () => {
@@ -1771,7 +1815,7 @@ export function ProjectView({
   useEffect(() => {
     const len = detail?.timeline?.length ?? 0;
     const prev = prevTlLenRef.current;
-    prevTlLenRef.current = len;
+    prevTlLenRef.current = tab === 'collab' ? len : 0; // opened: at its end
     if (tab !== 'collab' || len <= prev) return;
     const wrap = tlWrapRef.current;
     const nearBottom = !wrap || wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 140 || prev === 0;
@@ -2058,9 +2102,13 @@ export function ProjectView({
     setTelling(true);
     setTellMsg(null);
     try {
-      const res = await api<{ sent: number; detail: ProjectDetail }>('POST', `/_tw/api/projects/${projectId}/broadcast`, { mode: 'docs', text: tellNote.trim(), memberIds: tell });
+      const res = await api<{ sent: number; same: number; detail: ProjectDetail }>('POST', `/_tw/api/projects/${projectId}/broadcast`, { mode: 'docs', text: tellNote.trim(), memberIds: tell });
       setDetail(res.detail);
-      setTellMsg({ ok: true, text: `已发给 ${res.sent} 人，在忙的会空闲后收到${res.sent < tell.length ? `；另外 ${tell.length - res.sent} 人关闭了接收消息或没有会话` : ''}` });
+const missed = tell.length - res.sent - res.same;
+      setTellMsg({
+        ok: true,
+        text: [res.sent ? `已发给 ${res.sent} 人，在忙的会空闲后收到` : '', res.same ? `${res.same} 人没有变化，没有发` : '', missed > 0 ? `${missed} 人关闭了接收消息或没有会话` : ''].filter(Boolean).join('；'),
+      });
       setTell([]);
       setTellNote('');
       onChanged?.();
@@ -2249,7 +2297,7 @@ export function ProjectView({
   const tellCard = detail.members.length > 0 && (
               <div class={`proj-settings-card${tell.length ? ' proj-tell-on' : ''}`}>
                 <h3 class="proj-card-h">把最新安排通知成员</h3>
-                <p class="dim small">改完目标、职责或权限后，把保存好的最新内容发给要知道的人。每人只收到目标、自己的职责和权限；选几个人就花几份额度。</p>
+                <p class="dim small">改完目标、职责或权限后，把保存好的最新内容发给要知道的人。每人只收到和自己有关、有变化的几条；没有变化的人不会被打扰。</p>
                 <div class="proj-everyone" role="group" aria-label="通知哪些成员">
                   <button type="button" class={`chip${tellAll ? ' on' : ''}`} aria-pressed={tellAll} onClick={() => setTell(tellAll ? [] : detail.members.map((m) => m.id))}>
                     全体
@@ -2349,7 +2397,7 @@ export function ProjectView({
             fold={!!narrow}
             asking={asked.includes('board')}
             onAsk={(lead) => ask('board', lead)}
-            onArrange={async (show, blocks) => setDetail(await api<ProjectDetail>('PUT', `/_tw/api/projects/${projectId}/board`, { show, blocks }))}
+            onArrange={async (change) => setDetail(await api<ProjectDetail>('PUT', `/_tw/api/projects/${projectId}/board`, change))}
             taskForm={taskForm}
             onUpdate={updateTask}
             onDelete={deleteTask}
@@ -2507,15 +2555,18 @@ export function ProjectView({
                         {entry.note && <span class="kv-note">{entry.note}</span>}
                       </span>
                       <span class="kv-ops">
-                        {entry.sensitive && (
+                        {entry.unread && <span class="dim small">读取中…</span>}
+                        {entry.sensitive && !entry.unread && (
                           <button type="button" class="proj-icon-act" onClick={() => toggleRevealKv(entry.id)} title={revealed ? '隐藏内容' : '显示内容'} aria-label={revealed ? '隐藏内容' : '显示内容'}>
                             {revealed ? <Svg.eyeOff /> : <Svg.eye />}
                           </button>
                         )}
-                        <CopyBtn text={entry.value} title="复制内容" />
-                        <button type="button" class="proj-icon-act" onClick={() => editKvEntry(entry)} title="编辑" aria-label="编辑条目">
-                          <Svg.edit />
-                        </button>
+                        {!entry.unread && <CopyBtn text={entry.value} title="复制内容" />}
+                        {!entry.unread && (
+                          <button type="button" class="proj-icon-act" onClick={() => editKvEntry(entry)} title="编辑" aria-label="编辑条目">
+                            <Svg.edit />
+                          </button>
+                        )}
                       </span>
                     </div>
                     </Fragment>
