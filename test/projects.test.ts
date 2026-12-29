@@ -856,13 +856,15 @@ test('a team of one lead: it takes on whom it needs, as asked or on its own, no 
     const make = (args: string) => createProject(user, { name: '自动', hostId: localHostId, cwd: workDir, members: [{ ...getProjectPresets().templates[0].members[0], args, canStaff: true }] });
     const d = await make('--dangerously-skip-permissions --model opus');
     const lead = q.sessionById.get(d.members[0].sessionId!)!;
-    assert.match((db.prepare('select text from agent_mail where to_id = ?').get(lead.id) as { text: string }).text, /团队由你组建[^]*tw hire/);
+    assert.match((db.prepare('select text from agent_mail where to_id = ?').get(lead.id) as { text: string }).text, /团队由你组建[^]*tw hire[^]*--agent claude/);
     const hire = async (o: object) => (await agentHire(q.sessionById.get(lead.id)!, { why: '要', ...o })).member;
     const dev = await hire({ role: '开发' });
     assert.deepEqual([dev.roleTitle, dev.agent, dev.args.includes('--model opus'), dev.subagents, !!dev.worktreeBranch], ['开发', 'claude', true, true, true]);
     assert.equal((await hire({ role: '开发' })).roleTitle, '开发 2');
     const info = await hire({ role: '信息管理', agent: 'agy' });
     assert.deepEqual([info.roleKeys, info.agent, info.args, info.subagents, info.worktreeBranch], [['info'], 'agy', '--dangerously-skip-permissions', false, '']);
+    const cx = await hire({ role: '调研', agent: 'codex' });
+    assert.deepEqual([cx.agent, cx.args], ['codex', '--yolo']);
     // whoever keeps the information is told so, and everybody else who that is
     const told = (id: number | null) => (db.prepare('select text from agent_mail where to_id = ? order by rowid desc limit 1').get(id) as { text: string }).text;
     assert.match(told(info.sessionId), /信息看板由你维护/);
