@@ -1982,6 +1982,7 @@ a.btn {
   flex-direction: column;
   min-height: 0;
   position: relative;
+  z-index: 1;
   background: var(--bg);
 }
 .m-head {
@@ -2274,7 +2275,7 @@ a.btn {
   position: absolute;
   right: 18px;
   bottom: calc(20px + env(safe-area-inset-bottom));
-  z-index: 30;
+  z-index: 2;
 }
 .new-menu.fab-menu .fab {
   position: static;
