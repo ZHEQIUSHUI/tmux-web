@@ -121,7 +121,7 @@ export interface PeerRow {
 }
 
 export type ProjectStatus = 'active' | 'paused' | 'archived';
-export type ProjectRoleKey = 'pm' | 'architect' | 'dev' | 'qa' | 'ui' | 'ops' | 'research' | 'info' | 'release' | 'custom';
+export type ProjectRoleKey = 'pm' | 'architect' | 'dev' | 'qa' | 'ui' | 'ops' | 'research' | 'info' | 'release' | 'custom' | (string & {}); // else one the person added, by its name
 export type ProjectTaskStatus = 'todo' | 'doing' | 'review' | 'blocked' | 'done';
 export type ProjectTaskPriority = 'high' | 'medium' | 'low';
 export type ProjectEventKind = 'meeting' | 'broadcast' | 'report' | 'decision' | 'system';

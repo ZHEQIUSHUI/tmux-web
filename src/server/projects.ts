@@ -16,6 +16,7 @@ import {
   type SessionRow,
   type UserRow,
 } from './db.js';
+import { ownRoles, saveRole, type OwnRole } from './roles.js';
 import { getHost, type Host } from './host.js';
 import { config } from './config.js';
 import { HttpError } from './http.js';
@@ -46,6 +47,8 @@ export interface ProjectRolePreset {
   defaultAgent: 'agy' | 'claude' | 'codex';
   defaultWorktree: boolean;
   duty: string;
+  /** one the person added */
+  own?: { id: number; subagents: boolean };
 }
 
 export interface ProjectTemplate {
@@ -281,6 +284,9 @@ export const ROLE_PRESETS: ProjectRolePreset[] = [
 
 const presetByKey = new Map<ProjectRoleKey, ProjectRolePreset>(ROLE_PRESETS.map((r) => [r.key, r]));
 const presetDuty = (key: ProjectRoleKey) => presetByKey.get(key)!.duty;
+const presetOfOwn = (r: OwnRole): ProjectRolePreset => ({ key: r.name, title: r.name, badge: r.name, defaultAgent: r.agent, defaultWorktree: !!r.worktree, duty: r.duty, own: { id: r.id, subagents: !!r.subagents } });
+/** The built-in duties and those the person added; 'custom' (none of them) comes last. */
+const presetsFor = (ownerId: number): ProjectRolePreset[] => [...ROLE_PRESETS.filter((r) => r.key !== 'custom'), ...ownRoles(ownerId).map(presetOfOwn), presetByKey.get('custom')!];
 
 /** What every team lead owes the person: added to that role's duty in the templates below. */
 const LEAD =
@@ -408,8 +414,8 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   },
 ];
 
-export function getProjectPresets() {
-  return { roles: ROLE_PRESETS, templates: PROJECT_TEMPLATES };
+export function getProjectPresets(user?: UserRow) {
+  return { roles: user ? presetsFor(user.id) : ROLE_PRESETS, templates: PROJECT_TEMPLATES };
 }
 
 // ---------- testability hooks ----------
@@ -465,8 +471,10 @@ export function argsWithSubagents(agent: string, args: string, allowed: boolean)
 const DUTY_ZH: Record<ProjectRoleKey, string> = { pm: '项目管理', architect: '架构', dev: '开发', qa: '测试', ui: '界面', ops: '运维', research: '调研', info: '信息管理', release: '发布', custom: '自定义' };
 const rolesOf = (m: ProjectMemberRow): ProjectRoleKey[] => (m.role_keys ? (m.role_keys.split(',') as ProjectRoleKey[]) : [m.role_key]);
 const dutiesOf = (m: ProjectMemberRow) => rolesOf(m).map((k) => DUTY_ZH[k] ?? k).join('、');
-function cleanRoles(keys: unknown, key: unknown): ProjectRoleKey[] {
-  const list = [...new Set((Array.isArray(keys) && keys.length ? keys : [key]).map(String))].filter((k): k is ProjectRoleKey => VALID_ROLES.has(k as ProjectRoleKey));
+/** `had`: what the member has already, among it duties that are deleted by now. */
+function cleanRoles(ownerId: number, keys: unknown, key: unknown, had: ProjectRoleKey[] = []): ProjectRoleKey[] {
+  const known = new Set<string>([...VALID_ROLES, ...had, ...ownRoles(ownerId).map((r) => r.name)]);
+  const list = [...new Set((Array.isArray(keys) && keys.length ? keys : [key]).map(String))].filter((k) => known.has(k));
   const real = list.filter((k) => k !== 'custom');
   return real.length ? real : ['custom'];
 }
@@ -487,6 +495,9 @@ function ensureLead(projectId: number) {
 /** What a member may take on; not another manager. */
 const HIREABLE: ProjectRoleKey[] = ['dev', 'ui', 'qa', 'ops', 'research', 'info', 'architect', 'release'];
 const ROLE_WORDS: Record<string, ProjectRoleKey> = { 前端: 'ui', 信息: 'info', 信息管理员: 'info', 架构师: 'architect', 开发员: 'dev', 开发人员: 'dev', 监控: 'ops', 发布管理员: 'release', 发布管理: 'release', 设计: 'ui', 后端: 'dev', 算法: 'dev', 验证: 'qa' };
+/** Adds or changes a duty of the person's own. */
+export const saveOwnRole = (user: UserRow, b: Record<string, unknown>, id?: unknown) =>
+  presetOfOwn(saveRole(user, b, (n) => VALID_ROLES.has(n.toLowerCase()) || Object.values(DUTY_ZH).includes(n), id));
 /** How many the members may have taken on at a time, in the whole team. */
 const devLimitOf = (proj: ProjectRow) => proj.dev_limit || 5;
 const minutes = (v: unknown, was: number) => (v !== undefined && Number.isFinite(Number(v)) ? Math.min(1440, Math.max(0, Math.round(Number(v)))) : was);
@@ -1071,15 +1082,15 @@ function permsText(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMember
         ? [`- 发布由「${releaser.role_title}」负责：要发布时把已验证的提交号和改动告诉它，不用自己发`]
         : []),
     ...(m.patrol_min > 0 ? [`- 定时巡检：有未完成的任务时，每 ${m.patrol_min} 分钟提醒你检查一次`] : []),
-    ...(m.can_staff ? [`- 可以增减人员：${staffingRule(devLimitOf(proj))}`] : []),
+    ...(m.can_staff ? [`- 可以增减人员：${staffingRule(devLimitOf(proj), ownRoles(proj.owner_id))}`] : []),
     ...(m.can_broadcast ? ['- 可以全员广播：`~/.local/bin/tw broadcast "内容"`，每人都要花一份额度，少用'] : []),
   ];
 }
 
 /** What a member is told when it may size the team. */
-const staffingRule = (limit: number) =>
+const staffingRule = (limit: number, own: OwnRole[]) =>
   `团队由你组建，名字和职责你来定，不用问用户。用户说要加哪种人（如「加个信息管理」）就照做；没说就自己判断：任务能拆成互不依赖的几块、现有的人忙不过来，或缺某种能力时才加，简单任务自己或一个人做完，每个人都会多花额度。自己加的人同时最多 ${limit} 个。
-  加人：\`~/.local/bin/tw hire "短名字" --role 开发 --duty "具体负责什么、交付什么" --why "原因"\`。--role 可选 ${HIREABLE.map((k) => DUTY_ZH[k]).join('、')}，可以用逗号写几个；前端选界面，算法选开发并在 --duty 里写清。用哪种 agent 用 --agent claude、codex 或 agy 指定，每个人可以不同：用户说了（如「信息管理用 codex，开发用 claude」）就照做，没说可以按任务挑，不写就和做同类事的队友一样；没安装的会提示你换。会改代码的人有自己的分支，做完由你验证并安排合并。
+  加人：\`~/.local/bin/tw hire "短名字" --role 开发 --duty "具体负责什么、交付什么" --why "原因"\`。--role 可选 ${HIREABLE.map((k) => DUTY_ZH[k]).join('、')}，可以用逗号写几个；前端选界面，算法选开发并在 --duty 里写清。用哪种 agent 用 --agent claude、codex 或 agy 指定，每个人可以不同：用户说了（如「信息管理用 codex，开发用 claude」）就照做，没说可以按任务挑，不写就和做同类事的队友一样；没安装的会提示你换。${own.length ? `\n  --role 还可选用户自己定的职责，合适时优先用：${own.map((r) => `${r.name}（${r.duty.replace(/\s+/g, ' ').slice(0, 60)}）`).join('、')}。` : ''}会改代码的人有自己的分支，做完由你验证并安排合并。
   裁人：你加的人做完、改动已提交后及时 \`~/.local/bin/tw dismiss "名字"\`，只移出团队，会话和代码保留。要超过上限，先用 tw report 征得用户同意。`;
 
 function buildOnboardingPrompt(
@@ -1187,14 +1198,15 @@ function freeTitle(title: string, members: { role_title: string }[]): string {
   return t;
 }
 
-function normalizeMemberInput(m: CreateProjectMemberInput, idx: number, projId: number) {
-  const roleKeys = cleanRoles(m.roleKeys, m.roleKey);
+function normalizeMemberInput(ownerId: number, m: CreateProjectMemberInput, idx: number, projId: number) {
+  const roleKeys = cleanRoles(ownerId, m.roleKeys, m.roleKey);
   const roleKey = roleKeys[0];
-  const preset = presetByKey.get(roleKey)!;
+  const known = new Map(presetsFor(ownerId).map((p) => [p.key, p]));
+  const preset = known.get(roleKey)!;
   const roleTitle = String(m.roleTitle || preset.title).trim().slice(0, 40) || preset.title;
-  const duty = String(m.duty !== undefined ? m.duty : roleKeys.map((k) => presetDuty(k)).join('\n')).trim().slice(0, 2000);
+  const duty = String(m.duty !== undefined ? m.duty : roleKeys.map((k) => known.get(k)!.duty).join('\n')).trim().slice(0, 2000);
   const agent: 'agy' | 'claude' | 'codex' = VALID_AGENTS.has(m.agent as any) ? (m.agent as 'agy' | 'claude' | 'codex') : preset.defaultAgent;
-  const subagents = typeof m.subagents === 'boolean' ? m.subagents : roleKeys.some((k) => !COORDINATORS.has(k));
+  const subagents = typeof m.subagents === 'boolean' ? m.subagents : roleKeys.some((k) => known.get(k)!.own?.subagents ?? !COORDINATORS.has(k));
   const args = argsWithSubagents(agent, String(m.args || '').replace(/[\r\n]/g, ' ').trim().slice(0, 400), subagents);
   const useWorktree = typeof m.useWorktree === 'boolean' ? m.useWorktree : preset.defaultWorktree;
   const worktreeBranch = useWorktree ? String(m.worktreeBranch || '').trim().slice(0, 100) || `proj-${projId}-${branchSlug(roleKey, idx)}` : '';
@@ -1251,7 +1263,7 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
 
   try {
     for (let i = 0; i < input.members.length; i++) {
-      const m = normalizeMemberInput(input.members[i], i, projId);
+      const m = normalizeMemberInput(user.id, input.members[i], i, projId);
       m.roleTitle = freeTitle(m.roleTitle, roster);
       const sessName = freeName(user.id, `${shortProj}-${m.roleTitle}`.slice(0, 56));
       const sess = await sessionOps.createSession(user, {
@@ -1444,7 +1456,7 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
     if (bound) {
       throw new HttpError(409, bound.project_id === proj.id ? '该会话已在当前项目团队中' : '该会话已属于其他项目');
     }
-    const m = normalizeMemberInput({ ...input, agent: found.agent, useWorktree: false }, nextPos, proj.id);
+    const m = normalizeMemberInput(proj.owner_id, { ...input, agent: found.agent, useWorktree: false }, nextPos, proj.id);
     m.roleTitle = freeTitle(m.roleTitle, existingMembers);
     sess = found;
     roleKey = m.roleKey;
@@ -1460,7 +1472,7 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
     const live = getLive(sess.id);
     if (live) live.row.agent_mail = 1;
   } else {
-    const m = normalizeMemberInput(input, nextPos, proj.id);
+    const m = normalizeMemberInput(proj.owner_id, input, nextPos, proj.id);
     m.roleTitle = freeTitle(m.roleTitle, existingMembers);
     const shortProj = sanitizeShortProj(proj.name);
     const sessName = freeName(proj.owner_id, `${shortProj}-${m.roleTitle}`.slice(0, 56));
@@ -1565,7 +1577,7 @@ export function updateProjectMember(
   const member = q.projectMemberById.get(memberId);
   if (!member || member.project_id !== proj.id) throw new HttpError(404, '成员不存在');
 
-  const roleKeys = patch.roleKeys !== undefined || patch.roleKey !== undefined ? cleanRoles(patch.roleKeys, patch.roleKey) : rolesOf(member);
+  const roleKeys = patch.roleKeys !== undefined || patch.roleKey !== undefined ? cleanRoles(proj.owner_id, patch.roleKeys, patch.roleKey, rolesOf(member)) : rolesOf(member);
   const roleTitle = typeof patch.roleTitle === 'string' && patch.roleTitle.trim() ? patch.roleTitle.trim().slice(0, 40) : member.role_title;
   if (roleTitle !== member.role_title && q.projectMembers.all(proj.id).some((m) => m.id !== member.id && m.role_title.toLowerCase() === roleTitle.toLowerCase())) throw new HttpError(409, `团队里已经有「${roleTitle}」了，换个名字`);
   const duty = typeof patch.duty === 'string' ? patch.duty.trim().slice(0, 2000) : member.duty;
@@ -1769,8 +1781,10 @@ export async function agentHire(senderRow: SessionRow, input: { title?: unknown;
   if (!why) throw new HttpError(400, '请用 --why 写明为什么要加人，用户会看到');
 
   const asked = String(input.role || '').split(/[,，、+\s]+/).filter(Boolean);
-  const roleKeys = [...new Set(asked.map((w) => HIREABLE.find((k) => k === w.toLowerCase() || DUTY_ZH[k] === w) ?? ROLE_WORDS[w]))];
-  if (roleKeys.some((k) => !k)) throw new HttpError(400, `--role 只能选：${HIREABLE.map((k) => `${DUTY_ZH[k]}(${k})`).join('、')}，可以用逗号写几个`);
+  const own = ownRoles(proj.owner_id);
+  const label = (k: string) => DUTY_ZH[k] ?? k;
+  const roleKeys = [...new Set(asked.map((w) => own.find((r) => r.name.toLowerCase() === w.toLowerCase())?.name ?? HIREABLE.find((k) => k === w.toLowerCase() || DUTY_ZH[k] === w) ?? ROLE_WORDS[w]))];
+  if (roleKeys.some((k) => !k)) throw new HttpError(400, `--role 只能选：${[...HIREABLE.map((k) => `${DUTY_ZH[k]}(${k})`), ...own.map((r) => r.name)].join('、')}，可以用逗号写几个`);
   if (!roleKeys.length) roleKeys.push('dev');
 
   const members = q.projectMembers.all(proj.id);
@@ -1787,9 +1801,12 @@ export async function agentHire(senderRow: SessionRow, input: { title?: unknown;
     const there = await (host ? sessionOps.lookAround(host, proj.cwd) : Promise.reject(new Error())).catch(() => ({ git: false, agents: [] as string[] }));
 
     // It works the way a colleague already does: same program, same options, so nothing the person hasn't allowed
-    const want = String(input.agent || '').trim().toLowerCase();
+    let want = String(input.agent || '').trim().toLowerCase();
     const others = members.filter((m) => m.id !== me.id);
     const same = others.filter((m) => rolesOf(m).some((k) => roleKeys.includes(k)));
+    const theirs = own.filter((r) => roleKeys.includes(r.name));
+    // the program the person chose for that duty, where it is in use here already
+    if (!want && !same.length && theirs[0] && members.some((m) => m.agent === theirs[0].agent)) want = theirs[0].agent;
     const like = [...same, ...others, me].find((m) => !want || m.agent === want);
     const likeSess = like?.session_id ? q.sessionById.get(like.session_id) : undefined;
     let agent = like?.agent;
@@ -1805,31 +1822,32 @@ export async function agentHire(senderRow: SessionRow, input: { title?: unknown;
     }
 
     // names may have been taken meanwhile
-    const title = freeTitle(String(input.title || '').replace(/\s+/g, ' ').trim().slice(0, 36) || roleKeys.map((k) => DUTY_ZH[k]).join(''), q.projectMembers.all(proj.id));
+    const title = freeTitle(String(input.title || '').replace(/\s+/g, ' ').trim().slice(0, 36) || roleKeys.map(label).join(''), q.projectMembers.all(proj.id));
     // those who change code get a branch of their own, so they don't write over each other
-    const useWorktree = there.git && roleKeys.some((k) => k === 'dev' || k === 'ui');
+    const useWorktree = there.git && (roleKeys.some((k) => k === 'dev' || k === 'ui') || theirs.some((r) => r.worktree));
     const detail = await addProjectMember(
       owner,
       proj.id,
       {
         roleKeys,
         roleTitle: title,
-        duty: String(input.duty || '').trim() || undefined, // else that of the role
+        // that of the role, if none is given; what the person wrote for a duty of theirs always counts
+        duty: input.duty && String(input.duty).trim() ? [...theirs.map((r) => r.duty), String(input.duty).trim()].join('\n') : undefined,
         agent,
         args,
         subagents: like && same.includes(like) ? maySpawn(like, likeSess) : undefined, // else as the role has it
         useWorktree,
         // its own name each time: the branch of one let go earlier is still there
-        worktreeBranch: useWorktree ? `proj-${proj.id}-${roleKeys[0]}-${Date.now().toString(36)}` : undefined,
+        worktreeBranch: useWorktree ? `proj-${proj.id}-${/^[a-z]+$/.test(roleKeys[0]) ? roleKeys[0] : 'role'}-${Date.now().toString(36)}` : undefined,
       },
       { by: me, why },
     );
     const added = detail.members.reduce((a, b) => (b.id > a.id ? b : a)); // two at once may want one name
-    push({ sessionId: senderRow.id, projectId: proj.id, kind: 'report', title: `「${proj.name}」增加了成员：${added.roleTitle}`, text: `${roleKeys.map((k) => DUTY_ZH[k]).join('、')}，原因：${why}` });
+    push({ sessionId: senderRow.id, projectId: proj.id, kind: 'report', title: `「${proj.name}」增加了成员：${added.roleTitle}`, text: `${roleKeys.map(label).join('、')}，原因：${why}` });
     return {
       ok: true,
       member: added,
-      text: `已增加「${added.roleTitle}」（${roleKeys.map((k) => DUTY_ZH[k]).join('、')}，会话 ${added.sessionName}，${added.agent}${added.worktreeBranch ? `，分支 ${added.worktreeBranch}` : ''}），自己加的现有 ${hired + 1}/${limit} 人。用 tw task add … --to "${added.roleTitle}" 派活，并用 tw send 告诉它`,
+      text: `已增加「${added.roleTitle}」（${roleKeys.map(label).join('、')}，会话 ${added.sessionName}，${added.agent}${added.worktreeBranch ? `，分支 ${added.worktreeBranch}` : ''}），自己加的现有 ${hired + 1}/${limit} 人。用 tw task add … --to "${added.roleTitle}" 派活，并用 tw send 告诉它`,
     };
   } finally {
     const left = (hiring.get(proj.id) ?? 1) - 1;

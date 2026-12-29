@@ -322,8 +322,26 @@ function buildMemberArgs(agent: ProjectAgent, skipConfirm: boolean, extraArgs: s
 
 const devLimitOptions = (now: string) => [...new Set(['1', '2', '3', '5', '8', '12', now])].sort((a, b) => Number(a) - Number(b));
 
+/** The duties there are, the person's own among them: one list for every form, as any of them can add to it. */
+let knownRoles: ProjectRolePreset[] = FALLBACK_ROLES;
+const roleForms = new Set<(r: ProjectRolePreset[]) => void>();
+function useRoles(): ProjectRolePreset[] {
+  const [roles, setRoles] = useState(knownRoles);
+  useEffect(() => {
+    setRoles(knownRoles);
+    roleForms.add(setRoles);
+    return () => void roleForms.delete(setRoles);
+  }, []);
+  return roles;
+}
+function setKnownRoles(roles?: ProjectRolePreset[]) {
+  if (!roles?.length) return;
+  knownRoles = roles;
+  roleForms.forEach((f) => f(roles));
+}
+
 /** Those who build may start subagents; who only manages or keeps records has no need to (the server has the same rule). */
-const roleSpawns = (keys: ProjectRoleKey[]) => keys.some((k) => k !== 'pm' && k !== 'info' && k !== 'release');
+const roleSpawns = (keys: ProjectRoleKey[]) => keys.some((k) => knownRoles.find((r) => r.key === k)?.own?.subagents ?? (k !== 'pm' && k !== 'info' && k !== 'release'));
 
 const DUTIES: { key: ProjectRoleKey; label: string }[] = [
   { key: 'pm', label: '项目管理' },
@@ -367,17 +385,33 @@ function DutyFields({ keys, duty, roles, onChange }: { keys: ProjectRoleKey[]; d
     onChange([...keys.filter((x) => x !== 'custom'), k], own && !base.includes(own) ? `${base}\n${own}`.trim() : base);
   };
   const makes = keys.some((k) => k === 'dev' || k === 'ui');
+  const [adding, setAdding] = useState(false);
+  const own = roles.filter((r) => r.own);
+  // (one that was deleted stays with those who have it)
+  const chips = [...DUTIES, ...own.map((r) => ({ key: r.key, label: r.title })), ...keys.filter((k) => k !== 'custom' && !DUTIES.some((d) => d.key === k) && !own.some((r) => r.key === k)).map((k) => ({ key: k, label: k }))];
+  const saved = (now: ProjectRolePreset | null, was: ProjectRolePreset | null) => {
+    setAdding(false);
+    if (!now) return;
+    if (!was) {
+      const base = keys.includes('custom') && duty.trim() === textOf('custom') ? '' : duty.trim();
+      onChange([...keys.filter((x) => x !== 'custom'), now.key], `${base}\n${now.duty}`.trim());
+    } else if (keys.includes(was.key)) onChange(keys.map((k) => (k === was.key ? now.key : k)), duty.replace(was.duty, () => now.duty));
+  };
   return (
     <>
       <div class="proj-field" role="group" aria-label="职责">
         <span>职责（可多选）</span>
         <div class="proj-duties">
-          {DUTIES.map((d) => (
+          {chips.map((d) => (
             <button type="button" key={d.key} class={`chip${keys.includes(d.key) ? ' on' : ''}`} aria-pressed={keys.includes(d.key)} onClick={() => toggle(d.key)}>
               {d.label}
             </button>
           ))}
+          <button type="button" class="chip proj-duty-add" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
+            {own.length ? '＋ 添加 / 修改' : '＋ 自己加'}
+          </button>
         </div>
+        {adding && <OwnRoleForm own={own} onDone={saved} />}
         {makes && keys.includes('qa') && <p class="dim small">又开发又测试，等于自己检查自己，容易漏问题，建议分给两个人。</p>}
       </div>
       <label>
@@ -390,6 +424,106 @@ function DutyFields({ keys, duty, roles, onChange }: { keys: ProjectRoleKey[]; d
         />
       </label>
     </>
+  );
+}
+
+/** A duty of the person's own: a new one, or one of those there are. No <form>: it sits inside one. */
+function OwnRoleForm({ own, onDone }: { own: ProjectRolePreset[]; onDone: (now: ProjectRolePreset | null, was: ProjectRolePreset | null) => void }) {
+  const BLANK = { name: '', duty: '', agent: 'claude' as ProjectAgent, worktree: false, subagents: true };
+  const [was, setWas] = useState<ProjectRolePreset | null>(null);
+  const [d, setD] = useState(BLANK);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const pick = (r: ProjectRolePreset | null) => {
+    setWas(r);
+    setErr('');
+    setD(r ? { name: r.title, duty: r.duty, agent: r.defaultAgent, worktree: r.defaultWorktree, subagents: r.own!.subagents } : BLANK);
+  };
+  const act = async (f: () => Promise<ProjectRolePreset | null>) => {
+    if (busy) return;
+    setBusy(true);
+    setErr('');
+    try {
+      const now = await f();
+      setKnownRoles((await api<{ roles: ProjectRolePreset[] }>('GET', '/_tw/api/projects/presets')).roles);
+      onDone(now, was);
+    } catch (e: any) {
+      setErr(e?.message || '保存失败');
+      setBusy(false);
+    }
+  };
+  const save = () => act(() => api<ProjectRolePreset>(was ? 'PUT' : 'POST', `/_tw/api/project-roles${was ? `/${was.own!.id}` : ''}`, d));
+  const remove = () => {
+    if (!confirm(`删除职责「${was!.title}」？已经有这项职责的成员不受影响。`)) return;
+    void act(async () => {
+      await api('DELETE', `/_tw/api/project-roles/${was!.own!.id}`);
+      return null;
+    });
+  };
+  return (
+    <div class="proj-own-role" role="group" aria-label="自己加职责">
+      {own.length > 0 && (
+        <div class="proj-duties">
+          <button type="button" class={`chip${was ? '' : ' on'}`} onClick={() => pick(null)}>
+            新职责
+          </button>
+          {own.map((r) => (
+            <button type="button" key={r.key} class={`chip${was?.key === r.key ? ' on' : ''}`} onClick={() => pick(r)}>
+              改「{r.title}」
+            </button>
+          ))}
+        </div>
+      )}
+      <label>
+        职责名称
+        <input
+          value={d.name}
+          maxLength={12}
+          placeholder="例如：算法、数据标注"
+          onInput={(e) => setD({ ...d, name: (e.target as HTMLInputElement).value })}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.preventDefault(); // (it would send the form around this)
+          }}
+        />
+      </label>
+      <label>
+        职责描述
+        <textarea rows={3} value={d.duty} maxLength={1500} placeholder="负责什么、不负责什么、做完交给谁" onInput={(e) => setD({ ...d, duty: (e.target as HTMLTextAreaElement).value })} />
+      </label>
+      <details class="proj-own-more">
+        <summary class="dim small">更多（可不填）</summary>
+        <label>
+          默认用
+          <select value={d.agent} onChange={(e) => setD({ ...d, agent: (e.target as HTMLSelectElement).value as ProjectAgent })}>
+            <option value="claude">Claude Code</option>
+            <option value="codex">Codex</option>
+            <option value="agy">AGY</option>
+          </select>
+        </label>
+        <label class="proj-check">
+          <input type="checkbox" checked={d.worktree} onChange={(e) => setD({ ...d, worktree: (e.target as HTMLInputElement).checked })} />
+          <span>会改代码，给它单独的分支</span>
+        </label>
+        <label class="proj-check">
+          <input type="checkbox" checked={d.subagents} onChange={(e) => setD({ ...d, subagents: (e.target as HTMLInputElement).checked })} />
+          <span>允许开子 Agent</span>
+        </label>
+      </details>
+      {err && <p class="error small">{err}</p>}
+      <div class="proj-own-foot">
+        {was && (
+          <button type="button" class="small-btn danger" disabled={busy} onClick={remove}>
+            删除
+          </button>
+        )}
+        <button type="button" class="small-btn" onClick={() => onDone(null, null)}>
+          取消
+        </button>
+        <button type="button" class="small-btn primary" disabled={busy || !d.name.trim() || !d.duty.trim()} onClick={() => void save()}>
+          {was ? '保存' : '添加'}
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -510,7 +644,7 @@ export function NewProjectModal({
   onClose: () => void;
   onCreated: (projectId: number) => void;
 }) {
-  const [roles, setRoles] = useState<ProjectRolePreset[]>(FALLBACK_ROLES);
+  const roles = useRoles();
   const [templates, setTemplates] = useState<ProjectTemplate[]>(FALLBACK_TEMPLATES);
   const [selectedTpl, setSelectedTpl] = useState<string>(FALLBACK_TEMPLATES[0].id);
   const [drafts, setMembers] = useState<MemberDraft[]>(() => FALLBACK_TEMPLATES[0].members.map((m) => makeDraft(m)));
@@ -540,7 +674,7 @@ export function NewProjectModal({
     api<{ roles: ProjectRolePreset[]; templates: ProjectTemplate[] }>('GET', '/_tw/api/projects/presets').then(
       (res) => {
         if (off) return;
-        if (res.roles?.length) setRoles(res.roles);
+        setKnownRoles(res.roles);
         if (res.templates?.length) {
           setTemplates(res.templates);
           if (!touchedMembersRef.current) {
@@ -1550,7 +1684,7 @@ export function ProjectView({
   onChanged?: () => void;
 }) {
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
-  const [roles, setRoles] = useState<ProjectRolePreset[]>(FALLBACK_ROLES);
+  const roles = useRoles();
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [tab, setTab] = useState<'collab' | 'tasks' | 'kv' | 'settings'>('collab');
@@ -1676,7 +1810,7 @@ export function ProjectView({
   useEffect(() => {
     let off = false;
     api<{ roles: ProjectRolePreset[] }>('GET', '/_tw/api/projects/presets').then(
-      (res) => !off && res.roles?.length && setRoles(res.roles),
+      (res) => !off && setKnownRoles(res.roles),
       () => {},
     );
     return () => {

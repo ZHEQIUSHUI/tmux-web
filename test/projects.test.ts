@@ -29,6 +29,7 @@ import {
   docsSettled,
   getProjectDetail,
   getProjectPresets,
+  saveOwnRole,
   listProjects,
   projectBudgetPause,
   projectFor,
@@ -50,6 +51,7 @@ import {
   updateTask,
   upsertProjectKv,
 } from '../src/server/projects.js';
+import { removeRole } from '../src/server/roles.js';
 import { Screen } from '../src/server/screen.js';
 
 let seq = 0;
@@ -896,6 +898,53 @@ test('a team of one lead: it takes on whom it needs, as asked or on its own, no 
     // one that has to ask first can't take on one that needn't
     const careful = await make('--model opus');
     await assert.rejects(() => agentHire(q.sessionById.get(careful.members[0].sessionId!)!, { why: '要', agent: 'codex' }), /不能用 codex/);
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test("a duty of the person's own: in the lists, on members, for the lead to take on, renamed and deleted", async () => {
+  installMockSessions();
+  const user = makeUser();
+  const other = makeUser();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-own-'));
+  try {
+    for (const [b, re] of [
+      [{ name: '', duty: 'x' }, /起个名字/],
+      [{ name: '测试', duty: 'x' }, /自带的职责/],
+      [{ name: 'QA', duty: 'x' }, /自带的职责/],
+      [{ name: 'a,b', duty: 'x' }, /不能有空格或标点/],
+      [{ name: '算法', duty: ' ' }, /负责什么/],
+    ] as const)
+      assert.throws(() => saveOwnRole(user, b), re);
+    const role = saveOwnRole(user, { name: '算法', duty: '负责模型结构', agent: 'claude', worktree: true, subagents: false });
+    assert.throws(() => saveOwnRole(user, { name: '算法', duty: 'x' }), /已经有/);
+    assert.throws(() => saveOwnRole(other, { duty: 'x' }, role.own!.id), /没有这项职责/);
+    assert.ok(getProjectPresets(user).roles.some((r) => r.key === '算法'));
+    assert.ok(!getProjectPresets(other).roles.some((r) => r.key === '算法'));
+
+    const lead0 = { ...getProjectPresets().templates[0].members[0], args: '--dangerously-skip-permissions', canStaff: true };
+    const d = await createProject(user, { name: '自定', hostId: localHostId, cwd: workDir, members: [lead0, { roleKey: '算法', roleTitle: '小算', agent: 'claude' }] });
+    const m = d.members[1];
+    assert.deepEqual([m.roleKeys, m.duty, m.subagents, /^proj-\d+-role-2$/.test(m.worktreeBranch)], [['算法'], '负责模型结构', false, true]);
+    // somebody else's duty means nothing here
+    const theirs = await createProject(other, { name: '别人', hostId: localHostId, cwd: workDir, members: [{ roleKey: '算法', roleTitle: 'x', agent: 'agy' }] });
+    assert.deepEqual(theirs.members[0].roleKeys, ['custom']);
+
+    const lead = q.sessionById.get(d.members[0].sessionId!)!;
+    assert.match((db.prepare('select text from agent_mail where to_id = ?').get(lead.id) as { text: string }).text, /用户自己定的职责[^]*算法（负责模型结构）/);
+    const hired = (await agentHire(lead, { why: '要', role: '算法,测试', duty: '只做量化' })).member;
+    assert.deepEqual([hired.roleKeys, hired.roleTitle, hired.duty], [['算法', 'qa'], '算法测试', '负责模型结构\n只做量化']);
+    await assert.rejects(() => agentHire(lead, { why: '要', role: '厨师' }), /只能选：.*、算法/);
+
+    saveOwnRole(user, { name: '算法研究' }, role.own!.id);
+    assert.deepEqual(getProjectDetail(user, d.id).members.map((x) => x.roleKeys), [['pm'], ['算法研究'], ['算法研究', 'qa']]);
+    removeRole(user, role.own!.id);
+    // deleted: those who have it keep it, also when something else is changed
+    assert.deepEqual(updateProjectMember(user, d.id, m.id, { roleKeys: ['算法研究', 'dev'] }).members[1].roleKeys, ['算法研究', 'dev']);
+    assert.deepEqual(updateProjectMember(user, d.id, d.members[0].id, { roleKeys: ['pm', '算法研究'] }).members[0].roleKeys, ['pm']);
   } finally {
     setProjectSessionOpsForTest();
     await docsSettled();

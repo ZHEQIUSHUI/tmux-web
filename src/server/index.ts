@@ -64,6 +64,7 @@ import {
   deleteTask,
   getProjectDetail,
   getProjectPresets,
+  saveOwnRole,
   listProjects,
   removeProjectMember,
   replaceProjectMember,
@@ -78,6 +79,7 @@ import {
   updateTask,
   upsertProjectKv,
 } from './projects.js';
+import { removeRole } from './roles.js';
 import { parsePreviewPath, previewCookie, proxyHttp, proxyUpgrade, readPreviewCookie, type ProxyTarget } from './proxy.js';
 
 // ---------- helpers ----------
@@ -1013,9 +1015,13 @@ async function readFormOrJson(req: IncomingMessage): Promise<Record<string, unkn
   return await readJson(req);
 }
 
-route('GET', '/_tw/api/projects/presets', (req, res) => {
-  requireUser(req);
-  sendJson(req, res, 200, getProjectPresets());
+route('GET', '/_tw/api/projects/presets', (req, res) => sendJson(req, res, 200, getProjectPresets(requireUser(req))));
+// duties the person adds to the built-in ones
+route('POST', '/_tw/api/project-roles', async (req, res) => sendJson(req, res, 200, saveOwnRole(requireUser(req), await readJson(req))));
+route('PUT', '/_tw/api/project-roles/:id', async (req, res, [id]) => sendJson(req, res, 200, saveOwnRole(requireUser(req), await readJson(req), id)));
+route('DELETE', '/_tw/api/project-roles/:id', (req, res, [id]) => {
+  removeRole(requireUser(req), id);
+  sendJson(req, res, 200, { ok: true });
 });
 
 route('GET', '/_tw/api/projects', (req, res) => {
