@@ -320,7 +320,7 @@ uniform float uT, uMask, uBot, uTopY, uPx, uStars;
 uniform vec3 uSun[3], uCol[3];
 uniform float uSize[3];
 uniform vec3 uSkyT, uSkyM, uSkyL, uAmb, uBg;
-uniform float uVeil;        // 1 in a phone's small picture: only a breath of sky and land, the tree stands on the page itself
+uniform float uVeil;        // 1 in a phone's small picture: hardly any sky or land, the tree stands on the page itself
 uniform vec2 uRes;          // the picture's size in pixels where it fades out all round; else x is 0, or -1 where it fills the screen
 uniform float uLeaf, uBloom, uFresh, uTurn, uLitter, uSnow, uDry, uFlow, uFall, uCloud, uFlies;
 const vec3 WHITE=vec3(.8,.82,.86);
@@ -352,7 +352,7 @@ float gone(float y){
   vec2 q=pow(abs(e),vec2(2.4)); float d=pow(q.x+q.y,1./2.4)+m*.26*min(1.,1.15/asp);
   float a=clamp((d-.2)/.8,0.,1.); a=a*a*a*(a*(a*6.-15.)+10.); return max(a,smoothstep(.9,1.,max(abs(e.x),abs(e.y)))); }
 // ... the fainter, the further the hour's light is from the page's: no black hole in a white page at night
-float veil(){ return uVeil*mix(.3,.82,smoothstep(.12,.55,abs(dot(uBg-pow(uSkyM,vec3(1./2.2)),vec3(.3,.55,.15))))); }
+float veil(){ return uVeil*mix(.92,.97,smoothstep(.12,.55,abs(dot(uBg-pow(uSkyM,vec3(1./2.2)),vec3(.3,.55,.15))))); }
 // Straight from a night sky to a white page leads through grey; go by way of the colour's own bright hue.
 vec3 leave(vec3 c, float a){
   if(uRes.x<.5) return mix(c,uBg,a);
@@ -361,6 +361,7 @@ vec3 leave(vec3 c, float a){
   return mix(mix(c,via,a),mix(via,uBg,a),a); }
 vec4 done(vec3 c, float y, float thin){
   if(uMask>.5) return vec4(0,0,0,1);
+  c*=1.+1.6*uVeil*(1.-smoothstep(.1,.4,dot(uBg,vec3(.3,.55,.15)))); // faint on a dark page: more light
   c=c/(1.+max(max(c.r,max(c.g,c.b))-.75,0.)*.8);
   c=pow(max(c,0.),vec3(1./2.2));
   return vec4(leave(c,1.-(1.-gone(y))*(1.-thin)),1);

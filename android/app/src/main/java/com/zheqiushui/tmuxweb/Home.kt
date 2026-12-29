@@ -93,6 +93,9 @@ fun HomeScreen(m: AppModel, a: Actions) {
   var sheet by remember { mutableStateOf<Profile?>(null) }
   var deleting by remember { mutableStateOf<Profile?>(null) }
   var about by remember { mutableStateOf(false) }
+  val prefs = remember { activity.getSharedPreferences("look", android.content.Context.MODE_PRIVATE) }
+  var showScene by remember { mutableStateOf(prefs.getBoolean("scene", true)) }
+  val setScene = { on: Boolean -> showScene = on; prefs.edit().putBoolean("scene", on).apply() }
   val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
   // reachability: when the screen shows, then every half minute while it's in front
@@ -146,6 +149,7 @@ fun HomeScreen(m: AppModel, a: Actions) {
                 DropdownMenuItem(text = { Text("私钥") }, leadingIcon = { Icon(KeyIcon, null) }, onClick = { menu = false; a.keys() })
                 DropdownMenuItem(text = { Text("共享配置") }, leadingIcon = { Icon(ShareIcon, null) }, onClick = { menu = false; a.share() })
                 DropdownMenuItem(text = { Text("检查更新") }, leadingIcon = { Icon(UpdateIcon, null) }, onClick = { menu = false; a.checkUpdates() })
+                DropdownMenuItem(text = { Text(if (showScene) "隐藏树和动画" else "显示树和动画") }, leadingIcon = { Icon(TreeIcon, null) }, onClick = { menu = false; setScene(!showScene) })
                 DropdownMenuItem(text = { Text("关于") }, leadingIcon = { Icon(Icons.Filled.Info, null) }, onClick = { menu = false; about = true })
               }
             }
@@ -173,7 +177,7 @@ fun HomeScreen(m: AppModel, a: Actions) {
       val columns = maxOf(1, ((maxWidth - 20.dp) / 332.dp).toInt())
       val servers = 70.dp + 128.dp * ((list.size + columns - 1) / columns)
       // (a phone: a small picture at the foot of the list)
-      val scene = if (searching || maxHeight < 480.dp) null else if (maxWidth < 600.dp) minOf(maxHeight * 0.3f, 220.dp) else (maxHeight - 80.dp - servers).coerceIn(260.dp, minOf(maxHeight * 0.6f, maxWidth * 1.2f).coerceAtLeast(260.dp))
+      val scene = if (!showScene || searching || maxHeight < 480.dp) null else if (maxWidth < 600.dp) minOf(maxHeight * 0.3f, 220.dp) else (maxHeight - 80.dp - servers).coerceIn(260.dp, minOf(maxHeight * 0.6f, maxWidth * 1.2f).coerceAtLeast(260.dp))
       Column(Modifier.fillMaxSize()) {
         PullToRefreshBox(isRefreshing = pulled && m.probing > 0, onRefresh = { pulled = true; a.probeAll() }, modifier = Modifier.weight(1f).fillMaxWidth()) {
           LazyVerticalGrid(
@@ -195,7 +199,7 @@ fun HomeScreen(m: AppModel, a: Actions) {
             item(span = { GridItemSpan(maxLineSpan) }) { Footer(a) }
           }
         }
-        if (scene != null) SceneView(playing = m.resumed, MaterialTheme.colorScheme.background, Modifier.padding(bottom = 80.dp).fillMaxWidth().height(scene))
+        if (scene != null) SceneView(playing = m.resumed, MaterialTheme.colorScheme.background, Modifier.padding(bottom = 80.dp).fillMaxWidth().height(scene)) { setScene(false) }
       }
     }
   }

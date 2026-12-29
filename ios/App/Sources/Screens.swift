@@ -10,11 +10,12 @@ struct HomeView: View {
   @State private var deleting: Profile?
   @State private var sharing: ShareRequest?
   @AppStorage(Look.key) private var look = Look.auto
+  @AppStorage("scene") private var showScene = true
   @Environment(\.scenePhase) private var phase
 
   /// The tree gets what the servers leave free, within limits; none on a screen too low for both.
   private func sceneHeight(_ size: CGSize) -> CGFloat? {
-    guard size.height > 480 else { return nil }
+    guard showScene, size.height > 480 else { return nil }
     // (a phone: a small picture at the foot of the list)
     if size.width < 600 { return min(size.height * 0.3, 220) }
     let servers = 50 + CGFloat(max(1, store.profiles.count)) * 84
@@ -55,7 +56,7 @@ struct HomeView: View {
         }
       }
       if let height = sceneHeight(area.size) {
-        SceneView(playing: !conn.showingPage && phase != .background)
+        SceneView(playing: !conn.showingPage && phase != .background) { withAnimation { showScene = false } }
           .frame(height: height)
       }
       }
@@ -71,6 +72,7 @@ struct HomeView: View {
             Picker("外观", selection: $look) {
               ForEach(Look.allCases, id: \.self) { Text($0.label).tag($0) }
             }
+            Toggle("显示树和动画", isOn: $showScene)
           } label: { Image(systemName: "circle.lefthalf.filled") }
             .accessibilityLabel("外观")
         }

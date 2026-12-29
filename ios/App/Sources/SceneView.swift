@@ -6,6 +6,8 @@ import WebKit
 /// with two small rows to see it in another season or at another hour. It draws only while `playing`.
 struct SceneView: UIViewRepresentable {
   let playing: Bool
+  /// its small x was tapped
+  let onClose: () -> Void
 
   func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -26,11 +28,13 @@ struct SceneView: UIViewRepresentable {
 
   func updateUIView(_ web: WKWebView, context: Context) {
     context.coordinator.playing = playing
+    context.coordinator.onClose = onClose
     context.coordinator.apply(web)
   }
 
   final class Coordinator: NSObject, WKNavigationDelegate {
     var playing = true
+    var onClose: () -> Void = {}
 
     func load(_ web: WKWebView) {
       guard let page = Bundle.main.url(forResource: "scene", withExtension: "html") else { return }
@@ -38,10 +42,16 @@ struct SceneView: UIViewRepresentable {
     }
 
     func apply(_ web: WKWebView) {
-      web.evaluateJavaScript("window.scenePause && scenePause(\(!playing))")
+      web.evaluateJavaScript("window.scenePause && (scenePause(\(!playing)), sceneClosable())")
     }
 
     func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) { apply(web) }
+
+    func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+      guard action.request.url?.scheme == "scene" else { return decisionHandler(.allow) }
+      decisionHandler(.cancel)
+      onClose()
+    }
 
     // iOS ended its process while the app was in the background
     func webViewWebContentProcessDidTerminate(_ web: WKWebView) { load(web) }

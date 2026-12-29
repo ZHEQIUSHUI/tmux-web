@@ -12,7 +12,7 @@ body.on { opacity: 1; }
 canvas { display: block; width: 100%; flex: 1; min-height: 0; }
 body.wall { transition: none; }
 body.wall nav { display: none; }
-nav { flex: none; padding-bottom: 6px; opacity: 0.6; user-select: none; -webkit-user-select: none; }
+nav { position: relative; flex: none; padding-bottom: 6px; opacity: 0.6; user-select: none; -webkit-user-select: none; }
 nav div { display: flex; justify-content: center; }
 /* small to look at; the padding keeps them easy to tap */
 button {
@@ -27,10 +27,18 @@ button[aria-pressed='true'] { color: #1c1c1e; }
 [data-theme='light'] button[aria-pressed='true'] { color: #1c1c1e; }
 /* a phone: a small, quiet picture, and one row under it */
 @media (max-width: 599px) {
-  body:not(.wall) canvas { opacity: 0.85; }
+  /* the fainter the nearer to the list above it, so nothing ends where the list begins */
+  body:not(.wall) canvas {
+    --m: linear-gradient(to top, rgb(0 0 0 / 0.88), rgb(0 0 0 / 0.78) 25%, rgb(0 0 0 / 0.55) 50%, rgb(0 0 0 / 0.26) 72%, rgb(0 0 0 / 0.07) 90%, transparent);
+    -webkit-mask-image: var(--m); mask-image: var(--m);
+  }
   nav { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 12px; }
   button { padding: 6px; }
 }
+.close { position: absolute; right: 4px; bottom: 3px; padding: 12px; line-height: 0; }
+.close svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+@media (max-width: 599px) { .close { position: static; padding: 9px; } nav { column-gap: 8px; } }
+@media (max-width: 379px) { button { padding: 6px 4px; } nav { column-gap: 6px; } }
 @media (hover: hover) { nav { transition: opacity 0.2s; } nav:hover { opacity: 1; } }
 </style>
 </head>

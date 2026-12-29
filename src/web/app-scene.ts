@@ -51,6 +51,16 @@ Object.assign(window, {
   /** the app calls this when the list goes out of sight, and when it's back */
   scenePause: (on: boolean) => scene?.pause(on),
   sceneBackground: setBackground,
+  /** an app that can put the picture away calls this: a small x, which opens scene:close (for the app to catch) */
+  sceneClosable: () => {
+    if (nav.querySelector('.close')) return;
+    const b = document.createElement('button');
+    b.className = 'close';
+    b.setAttribute('aria-label', '关闭动画');
+    b.innerHTML = '<svg viewBox="0 0 10 10"><path d="M1 1l8 8M9 1l-8 8"/></svg>';
+    b.onclick = () => (location.href = 'scene:close');
+    nav.append(b);
+  },
   /** for the desktop background: frames a second (0: still), and which of SEASONS and HOURS to show */
   scenePace: (fps: number) => scene?.pace(fps),
   scenePick: (season: number, hour: number) => {
