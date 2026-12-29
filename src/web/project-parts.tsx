@@ -1,6 +1,7 @@
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import type { ProjectDetail, ProjectMemberInfo, ProjectSummary, ProjectTask, ProjectTaskPriority, ProjectTaskStatus, ProjectTimelineEntry, SessionInfo, Status } from './api';
 import { AGENT_LABEL, ago, STATUS_LABEL } from './lib';
+import { store } from './storage';
 import { Chevron, Icon, Safe } from './ui';
 
 // What a team project is drawn with, in the sidebar and on its page: a member's face, the bar of its tasks.
@@ -74,41 +75,83 @@ export function ProjectSection(props: {
   toggle: (key: string) => void;
   onPick?: (projectId: number) => void;
   onPickSession: (id: number) => void;
-  onNew?: () => void;
 }) {
   const { projects } = props;
   if (!projects.length) return null;
-  const waiting = projects.some((p) => p.waitingCount > 0);
   return (
-    <TopFold name="项目" n={projects.length} open={!props.collapsed.has('proj')} onToggle={() => props.toggle('proj')} waiting={waiting} onNew={props.onNew} newTitle="新建项目">
+    <div class="side-projs">
       {projects.map((p) => (
         <Safe key={p.id}>
           <SideProject p={p} {...props} />
         </Safe>
       ))}
-    </TopFold>
+    </div>
   );
 }
 
-/** The two halves of the list, 项目 and 会话: each folds as a whole, with its own groups inside. */
-export function TopFold(props: { name: string; n: number; open: boolean; onToggle: () => void; waiting?: boolean; onNew?: () => void; newTitle?: string; children: any }) {
+export type Side = 'proj' | 'sess';
+/** Which half of the list is up, as you left it. */
+export function useSide(): [Side, (s: Side) => void] {
+  const [side, set] = useState<Side>(() => (store.get('tw:side') === 'proj' ? 'proj' : 'sess'));
+  return [side, (s) => (store.set('tw:side', s), set(s))];
+}
+
+/** 项目 or 会话: one at a time, each with its own groups. */
+export function SideSwitch({ side, onPick, projects, sessions, waiting }: { side: Side; onPick: (s: Side) => void; projects: number; sessions: number; waiting: Record<Side, boolean> }) {
+  // the thumb can be dragged too: it follows the finger and settles on the nearer side
+  const [at, setAt] = useState<number | null>(null);
+  const from = useRef<{ x: number; w: number; id: number; moved: boolean } | null>(null);
+  const base = side === 'sess' ? 1 : 0;
+  const where = (x: number) => Math.min(1, Math.max(0, base + (x - from.current!.x) / from.current!.w));
+  const end = (e: PointerEvent, settle: boolean) => {
+    const f = from.current;
+    if (!f || f.id !== e.pointerId) return;
+    if (f.moved && settle) {
+      const next: Side = where(e.clientX) >= 0.5 ? 'sess' : 'proj';
+      if (next !== side) onPick(next);
+    }
+    from.current = null;
+    setAt(null);
+  };
   return (
-    <section class="top-fold">
-      <div class="top-fold-head">
-        <button type="button" onClick={props.onToggle} aria-expanded={props.open}>
-          <Chevron open={props.open} />
-          <b>{props.name}</b>
-          <span>{props.n}</span>
-          {!props.open && props.waiting && <i class="dot waiting" title="有人在等你" />}
+    <div
+      class={`side-switch${at !== null ? ' dragging' : ''}`}
+      style={{ '--at': at ?? base } as any}
+      role="group"
+      aria-label="看项目还是会话"
+      // not a swipe of the page around it
+      onTouchStart={(e) => e.stopPropagation()}
+      onPointerDown={(e) => {
+        if (e.button) return;
+        from.current = { x: e.clientX, w: (e.currentTarget as HTMLElement).clientWidth / 2, id: e.pointerId, moved: false };
+      }}
+      onPointerMove={(e) => {
+        const f = from.current;
+        if (!f || f.id !== e.pointerId) return;
+        if (!f.moved) {
+          if (Math.abs(e.clientX - f.x) < 5) return;
+          f.moved = true;
+          // from here on it is a drag: the button under the finger gets no click
+          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        }
+        setAt(where(e.clientX));
+      }}
+      onPointerUp={(e) => end(e, true)}
+      onPointerCancel={(e) => end(e, false)}
+    >
+      {(
+        [
+          ['proj', '项目', projects],
+          ['sess', '会话', sessions],
+        ] as const
+      ).map(([k, name, n]) => (
+        <button type="button" key={k} class={side === k ? 'on' : ''} aria-pressed={side === k} onClick={() => onPick(k)}>
+          {name}
+          {n > 0 && <span>{n}</span>}
+          {side !== k && waiting[k] && <i class="dot waiting" title="有人在等你" />}
         </button>
-        {props.onNew && (
-          <button type="button" class="icon-btn" onClick={props.onNew} aria-label={props.newTitle} title={props.newTitle}>
-            <Icon.plus />
-          </button>
-        )}
-      </div>
-      {props.open && <div class="top-fold-body">{props.children}</div>}
-    </section>
+      ))}
+    </div>
   );
 }
 

@@ -6016,42 +6016,101 @@ button,
   cursor: pointer;
 }
 
-/* ---------- the list: 项目 and 会话, each with its own groups ---------- */
-.top-fold {
+/* ---------- the list: 项目 or 会话 ---------- */
+.side-switch {
+  flex: none;
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  margin-bottom: 14px;
+  grid-template-columns: 1fr 1fr;
+  margin: 0 10px 9px;
+  padding: 3px;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
 }
-.top-fold-head {
-  position: sticky;
-  top: 0;
-  z-index: 3;
+/* the part that slides */
+.side-switch::before {
+  content: '';
+  position: absolute;
+  inset: 3px 50% 3px 3px;
+  border-radius: inherit;
+  background: var(--panel);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.16);
+  transform: translateX(calc(var(--at) * 100%));
+  transition: transform 0.26s cubic-bezier(0.3, 1.25, 0.5, 1), scale 0.15s ease;
+}
+.side-switch:active::before {
+  scale: 0.96 0.92;
+}
+/* the list comes in from the side it was switched to */
+.slid-proj > :is(.side-projs, .side-empty) {
+  --from: -14px;
+  animation: slid 0.22s ease-out;
+}
+.slid-sess > :is(.folder, .folder-body, .m-section) {
+  --from: 14px;
+  animation: slid 0.22s ease-out;
+}
+@keyframes slid {
+  from {
+    opacity: 0;
+    transform: translateX(var(--from));
+  }
+}
+.side-switch.dragging::before {
+  transition: none;
+}
+.side-switch button {
+  position: relative;
   display: flex;
   align-items: center;
-  background: var(--side);
-}
-.top-fold-head > button:first-child {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 9px 4px;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 0;
   border: 0;
+  touch-action: pan-y;
+  border-radius: inherit;
   background: transparent;
+  color: var(--dim);
+  font-size: 13.5px;
+}
+.side-switch .on {
   color: var(--text);
-  text-align: left;
+  font-weight: 600;
 }
-.top-fold-head b {
-  font-size: 14.5px;
-  font-weight: 650;
-}
-.top-fold-head span {
-  font-size: 12.5px;
+.side-switch span {
+  font-size: 12px;
+  font-weight: 400;
   color: var(--dim);
 }
-.top-fold-head .icon-btn {
-  width: 30px;
-  height: 30px;
+.side-empty {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 18px 10px;
+  color: var(--dim);
+}
+.side-empty p {
+  margin: 0;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .side-switch::before {
+    background: color-mix(in srgb, var(--text) 16%, var(--side));
+  }
+}
+:root[data-theme='dark'] .side-switch::before {
+  background: color-mix(in srgb, var(--text) 16%, var(--side));
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-switch::before {
+    transition: none;
+  }
+  .slid-proj > *,
+  .slid-sess > * {
+    animation: none !important;
+  }
 }
 .side-proj {
   border-radius: 9px;
@@ -7028,29 +7087,15 @@ button.danger-link {
 }
 
 @media (max-width: 720px) {
-  .top-fold {
-    gap: 0;
+  .side-switch {
     margin: 0;
   }
-  .top-fold-head {
-    margin: 0 -14px;
-    padding: 0 10px 0 14px;
-    background: var(--bg);
+  .side-switch button {
+    padding: 8px 0;
+    font-size: 15.5px;
   }
-  .top-fold-head > button:first-child {
-    padding: 10px 0;
-  }
-  .top-fold-head b {
-    font-size: 18px;
-  }
-  .top-fold-head .icon-btn {
-    width: 40px;
-    height: 40px;
-  }
-  .top-fold-body {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
+  .side-switch span {
+    font-size: 13px;
   }
   .side-proj {
     border: 1px solid var(--line);
@@ -7058,7 +7103,7 @@ button.danger-link {
     background: var(--panel);
   }
   .side-proj + .side-proj {
-    margin: -4px 0 0;
+    margin-top: 10px;
   }
   .side-proj.on > .side-proj-head {
     box-shadow: none;
