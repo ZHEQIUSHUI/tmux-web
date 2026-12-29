@@ -305,6 +305,8 @@ function buildMemberArgs(agent: ProjectAgent, skipConfirm: boolean, extraArgs: s
   return joined || undefined;
 }
 
+const devLimitOptions = (now: string) => [...new Set(['0', '2', '3', '4', '6', '8', now])].sort((a, b) => Number(a) - Number(b));
+
 /** Those who build may start subagents; a PM or info keeper has no need to (the server has the same rule). */
 const roleSpawns = (role: ProjectRoleKey) => role !== 'pm' && role !== 'info';
 
@@ -398,6 +400,7 @@ export function NewProjectModal({
   const [cwd, setCwd] = useState('');
   const [baseBranch, setBaseBranch] = useState('');
   const [maxRounds, setMaxRounds] = useState('30');
+  const [devLimit, setDevLimit] = useState('0');
   const [pmHeartbeatMin, setPmHeartbeatMin] = useState('0');
   const [showGuards, setShowGuards] = useState(false);
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
@@ -551,6 +554,7 @@ export function NewProjectModal({
         baseBranch: baseBranch.trim() || undefined,
         maxRounds: Math.floor(roundsNum),
         pmHeartbeatMin: Number(pmHeartbeatMin) || 0,
+        devLimit: Number(devLimit),
         members: members.map((m) => ({
           roleKey: m.roleKey,
           roleTitle: m.roleTitle.trim(),
@@ -861,6 +865,7 @@ export function NewProjectModal({
             <span class="proj-guard-summary">
               熔断 {Number(maxRounds) === 0 ? '不限' : `${maxRounds || 30} 轮`} · PM 巡检{' '}
               {Number(pmHeartbeatMin) > 0 ? `每 ${pmHeartbeatMin} 分` : '关闭'}
+              {Number(devLimit) > 0 && ` · 开发可增至 ${devLimit} 人`}
               <Svg.chevron open={showGuards} />
             </span>
           </button>
@@ -885,6 +890,17 @@ export function NewProjectModal({
                     </option>
                   ))}
                 </select>
+              </label>
+              <label>
+                负责人自己增减开发
+                <select value={devLimit} onChange={(e) => setDevLimit((e.target as HTMLSelectElement).value)}>
+                  {devLimitOptions(devLimit).map((n) => (
+                    <option key={n} value={n}>
+                      {n === '0' ? '不允许' : `允许，开发最多 ${n} 人`}
+                    </option>
+                  ))}
+                </select>
+                <span class="dim small">按任务难度加人，做完裁掉；只能裁它自己加的，会话和代码保留。人越多额度花得越快</span>
               </label>
             </div>
           )}
@@ -1151,6 +1167,8 @@ function MemberEditRow({
   member,
   roles,
   liveStatus,
+  sessions,
+  onReplace,
   onOpenSession,
   onSave,
   onRemove,
@@ -1159,6 +1177,8 @@ function MemberEditRow({
   roles: ProjectRolePreset[];
   liveStatus: Status;
   onOpenSession: (sessionId: number) => void;
+  sessions: SessionInfo[];
+  onReplace: (memberId: number, sessionId: number) => Promise<void>;
   onSave: (memberId: number, patch: { roleKey?: ProjectRoleKey; roleTitle?: string; duty?: string; worktreeBranch?: string; subagents?: boolean }) => Promise<void>;
   onRemove: (member: ProjectMemberInfo) => void;
 }) {
@@ -1167,6 +1187,7 @@ function MemberEditRow({
   const [duty, setDuty] = useState(member.duty);
   const [branch, setBranch] = useState(member.worktreeBranch);
   const [subagents, setSubagents] = useState(member.subagents);
+  const [swapTo, setSwapTo] = useState<string | null>(null); // null: not replacing it
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [err, setErr] = useState('');
@@ -1222,6 +1243,7 @@ function MemberEditRow({
         <span class={`proj-role-dot role-${roleKey}`} aria-hidden="true" />
         <b>{member.roleTitle}</b>
         <span class="proj-subtle-tag">{AGENT_SHORT[member.agent] ?? member.agent}</span>
+        {member.byPm && <span class="proj-subtle-tag">负责人增加的</span>}
         {member.sessionId !== null ? (
           <button type="button" class="link small" onClick={() => onOpenSession(member.sessionId!)}>
             打开对话
@@ -1273,10 +1295,50 @@ function MemberEditRow({
         <button type="button" class="primary small-btn" disabled={!dirty || saving} onClick={save}>
           {saving ? '保存中…' : saved ? '已保存' : '保存更改'}
         </button>
+        <button type="button" class="ghost small-btn" style="margin-left:auto" aria-expanded={swapTo !== null} onClick={() => setSwapTo(swapTo === null ? '' : null)}>
+          换人
+        </button>
         <button type="button" class="ghost danger small-btn" onClick={() => onRemove(member)}>
           移除成员
         </button>
       </div>
+      {swapTo !== null && (
+        <div class="proj-swap">
+          <label>
+            由哪个会话接替
+            <select value={swapTo} onChange={(e) => setSwapTo((e.target as HTMLSelectElement).value)}>
+              <option value="">{sessions.length ? '选择会话' : '没有可用的会话'}</option>
+              {sessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}（{AGENT_LABEL[s.agent]} · {s.host} · {STATUS_LABEL[s.status]}）
+                </option>
+              ))}
+            </select>
+          </label>
+          <p class="dim small">
+            角色、职责和名下任务都不变。现在的会话退出团队，但不会关闭{liveStatus === 'busy' ? '；它正在忙，手头的事会继续做完，不想要的话先停下它' : ''}。
+          </p>
+          <button
+            type="button"
+            class="primary small-btn"
+            disabled={!swapTo || saving}
+            onClick={async () => {
+              setSaving(true);
+              setErr('');
+              try {
+                await onReplace(member.id, Number(swapTo));
+                setSwapTo(null);
+              } catch (e: any) {
+                setErr(e?.message || '换人失败');
+              } finally {
+                setSaving(false);
+              }
+            }}
+          >
+            确认接替
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -1364,6 +1426,7 @@ export function ProjectView({
   const [cfgGoal, setCfgGoal] = useState('');
   const [cfgBaseBranch, setCfgBaseBranch] = useState('');
   const [cfgMaxRounds, setCfgMaxRounds] = useState('30');
+  const [cfgDevLimit, setCfgDevLimit] = useState('0');
   const [cfgHeartbeat, setCfgHeartbeat] = useState('0');
   const [cfgSaving, setCfgSaving] = useState(false);
   const [cfgSaved, setCfgSaved] = useState(false);
@@ -1380,6 +1443,7 @@ export function ProjectView({
     setCfgBaseBranch(d.baseBranch);
     setCfgMaxRounds(String(d.maxRounds));
     setCfgHeartbeat(String(d.pmHeartbeatMin));
+    setCfgDevLimit(String(d.devLimit));
   }, []);
 
   const load = useCallback(
@@ -1714,6 +1778,7 @@ export function ProjectView({
         baseBranch: cfgBaseBranch.trim(),
         maxRounds: Math.floor(roundsNum),
         pmHeartbeatMin: Number(cfgHeartbeat) || 0,
+        devLimit: Number(cfgDevLimit),
       });
       setDetail(updated);
       syncSettingsFromDetail(updated, true);
@@ -1733,6 +1798,11 @@ export function ProjectView({
   ) => {
     const updated = await api<ProjectDetail>('PATCH', `/_tw/api/projects/${projectId}/members/${memberId}`, patch);
     setDetail(updated);
+    onChanged?.();
+  };
+
+  const replaceMember = async (memberId: number, sessionId: number) => {
+    setDetail(await api<ProjectDetail>('POST', `/_tw/api/projects/${projectId}/members/${memberId}/replace`, { sessionId }));
     onChanged?.();
   };
 
@@ -1833,6 +1903,10 @@ export function ProjectView({
 
   const reportCount = detail.timeline.filter((e) => e.kind === 'report').length;
   const targetCount = recipients.length;
+  const inTeam = new Set(detail.members.map((m) => m.sessionId));
+  const freeSessions = sessions
+    .filter((s) => s.agent !== 'bash' && !inTeam.has(s.id))
+    .sort((a, b) => Number(b.hostId === detail.hostId) - Number(a.hostId === detail.hostId) || b.activityAt - a.activityAt);
   const toAll = targetCount === detail.members.length;
 
   return (
@@ -2456,6 +2530,17 @@ export function ProjectView({
                     </select>
                   </label>
                 </div>
+                <label>
+                  负责人自己增减开发
+                  <select value={cfgDevLimit} onChange={(e) => setCfgDevLimit((e.target as HTMLSelectElement).value)}>
+                    {devLimitOptions(cfgDevLimit).map((n) => (
+                      <option key={n} value={n}>
+                        {n === '0' ? '不允许' : `允许，开发最多 ${n} 人`}
+                      </option>
+                    ))}
+                  </select>
+                  <span class="dim small">按任务难度加人，做完裁掉；只能裁它自己加的，会话和代码保留。人越多额度花得越快</span>
+                </label>
                 {cfgErr && <p class="error small">{cfgErr}</p>}
                 <div class="row-actions">
                   <button type="submit" class="primary" disabled={cfgSaving}>
@@ -2485,6 +2570,8 @@ export function ProjectView({
                         roles={roles}
                         liveStatus={live?.status ?? m.status}
                         onOpenSession={onOpenSession}
+                        sessions={freeSessions}
+                        onReplace={replaceMember}
                         onSave={saveMember}
                         onRemove={(target) => {
                           setRemoveTarget(target);

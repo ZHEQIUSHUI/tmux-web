@@ -148,6 +148,8 @@ export interface ProjectMemberInfo {
   worktreeBranch: string;
   /** may start subagents */
   subagents: boolean;
+  /** taken on by the PM */
+  byPm: boolean;
   status: Status;
   activityAt: number;
   position: number;
@@ -207,6 +209,8 @@ export interface ProjectSummary {
   status: ProjectStatus;
   maxRounds: number;
   pmHeartbeatMin: number;
+  /** how many developers the PM may bring the team to by itself; 0: it may not */
+  devLimit: number;
   createdAt: number;
   updatedAt: number;
   memberCount: number;

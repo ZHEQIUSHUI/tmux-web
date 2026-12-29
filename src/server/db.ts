@@ -138,6 +138,8 @@ export interface ProjectRow {
   status: ProjectStatus;
   max_rounds: number;
   pm_heartbeat_min: number;
+  /** how many developers the PM may bring the team to by itself; 0: it may not */
+  dev_limit: number;
   pm_last_ping_at: number;
   created_at: number;
   updated_at: number;
@@ -155,6 +157,10 @@ export interface ProjectMemberRow {
   worktree_branch: string;
   /** 0: must not start subagents */
   subagents: number;
+  /** 1: taken on by the PM, which may also let it go */
+  by_pm: number;
+  /** names of the sessions that had this place before, one per line */
+  was: string;
   position: number;
   created_at: number;
 }
@@ -435,6 +441,9 @@ db.transaction(() => {
 })();
 addColumn('agent_mail', 'batch', 'alter table agent_mail add column batch text');
 addColumn('project_members', 'subagents', 'alter table project_members add column subagents integer not null default 1');
+addColumn('project_members', 'by_pm', 'alter table project_members add column by_pm integer not null default 0');
+addColumn('project_members', 'was', "alter table project_members add column was text not null default ''");
+addColumn('projects', 'dev_limit', 'alter table projects add column dev_limit integer not null default 0');
 
 /** `wanted`, or with -1, -2 … if the user has a session of that name already (names are addresses for agents). */
 export function freeName(ownerId: number, wanted: string, exceptId = 0): string {
@@ -578,11 +587,11 @@ export const q = {
   projectsAll: db.prepare<[], ProjectRow>('select * from projects order by updated_at desc, id desc'),
   projectById: db.prepare<[number], ProjectRow>('select * from projects where id = ?'),
   insertProject: db.prepare(
-    `insert into projects (owner_id, name, goal, host_id, cwd, base_branch, folder_id, status, max_rounds, pm_heartbeat_min, pm_last_ping_at, created_at, updated_at)
-     values (@owner_id, @name, @goal, @host_id, @cwd, @base_branch, @folder_id, @status, @max_rounds, @pm_heartbeat_min, @pm_last_ping_at, @created_at, @updated_at)`,
+    `insert into projects (owner_id, name, goal, host_id, cwd, base_branch, folder_id, status, max_rounds, pm_heartbeat_min, dev_limit, pm_last_ping_at, created_at, updated_at)
+     values (@owner_id, @name, @goal, @host_id, @cwd, @base_branch, @folder_id, @status, @max_rounds, @pm_heartbeat_min, @dev_limit, @pm_last_ping_at, @created_at, @updated_at)`,
   ),
   updateProject: db.prepare(
-    `update projects set name = @name, goal = @goal, base_branch = @base_branch, status = @status, max_rounds = @max_rounds, pm_heartbeat_min = @pm_heartbeat_min, updated_at = @updated_at where id = @id`,
+    `update projects set name = @name, goal = @goal, base_branch = @base_branch, status = @status, max_rounds = @max_rounds, pm_heartbeat_min = @pm_heartbeat_min, dev_limit = @dev_limit, updated_at = @updated_at where id = @id`,
   ),
   setProjectStatus: db.prepare('update projects set status = ?, updated_at = ? where id = ?'),
   touchProject: db.prepare('update projects set updated_at = ? where id = ?'),
@@ -599,6 +608,8 @@ export const q = {
   updateProjectMember: db.prepare(
     `update project_members set role_key = @role_key, role_title = @role_title, duty = @duty, worktree_branch = @worktree_branch where id = @id`,
   ),
+  replaceMember: db.prepare('update project_members set session_id = @session_id, agent = @agent, args = @args, worktree_branch = @worktree_branch, was = @was where id = @id'),
+  setMemberByPm: db.prepare('update project_members set by_pm = 1 where id = ?'),
   setMemberSubagents: db.prepare('update project_members set subagents = ?, args = ? where id = ?'),
   deleteProjectMember: db.prepare('delete from project_members where id = ?'),
 

@@ -6531,6 +6531,18 @@ button,
   flex-wrap: wrap;
   font-size: 13px;
 }
+.proj-swap {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.proj-swap p {
+  margin: 0;
+}
+.proj-swap button {
+  justify-self: start;
+}
 .proj-member-edit-ops {
   display: flex;
   align-items: center;

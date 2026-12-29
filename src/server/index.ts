@@ -53,6 +53,8 @@ import {
   agentReport,
   agentTasks,
   agentTeam,
+  agentDismiss,
+  agentHire,
   broadcastProject,
   createProject,
   createTask,
@@ -63,8 +65,10 @@ import {
   getProjectPresets,
   listProjects,
   removeProjectMember,
+  replaceProjectMember,
   setMemberSubagents,
   setProjectStatus,
+  successor,
   startProjectHeartbeat,
   syncToPm,
   updateProject,
@@ -895,9 +899,11 @@ route('POST', '/_tw/api/agent/send', (req, res) =>
       b.ask = b.ask === '1';
     } else b = await readJson(req);
     const ask = b.ask === true;
-    const told = await sendAndTell(sendMail(from, String(b.to ?? ''), String(b.text ?? ''), { urgent: b.now === true, ask }));
+    const asked = String(b.to ?? '');
+    const now = successor(from.row, asked);
+    const told = await sendAndTell(sendMail(from, now ?? asked, String(b.text ?? ''), { urgent: b.now === true, ask }));
     if (told.status === 'failed') throw new HttpError(502, `没有送达：${told.error}`);
-    const text = told.status === 'sent' ? `已送达「${told.to}」` : `已排队，之后自动送达「${told.to}」（${told.why || '前面还有消息'}）`;
+    const text = `${now ? `「${asked.trim()}」已由「${told.to}」接替，以后直接发给它。` : ''}${told.status === 'sent' ? `已送达「${told.to}」` : `已排队，之后自动送达「${told.to}」（${told.why || '前面还有消息'}）`}`;
     mailAnswer(req, res, 200, ask ? `${told.id}\n${text}` : text, { id: told.id, to: told.to, status: told.status, why: told.why });
   }),
 );
@@ -1042,6 +1048,10 @@ route('PATCH', '/_tw/api/projects/:id/members/:memberId', async (req, res, [id, 
   sendJson(req, res, 200, detail);
 });
 
+route('POST', '/_tw/api/projects/:id/members/:memberId/replace', async (req, res, [id, memberId]) => {
+  sendJson(req, res, 200, await replaceProjectMember(requireUser(req), Number(id), Number(memberId), Number((await readJson(req)).sessionId)));
+});
+
 route('DELETE', '/_tw/api/projects/:id/members/:memberId', async (req, res, [id, memberId], url) => {
   sendJson(req, res, 200, await removeProjectMember(requireUser(req), Number(id), Number(memberId), url.searchParams.get('deleteSession') === '1'));
 });
@@ -1095,6 +1105,25 @@ route('POST', '/_tw/api/agent/broadcast', (req, res) =>
     const b = await readFormOrJson(req);
     const urgent = b.now === true || b.now === '1' || b.urgent === true || b.urgent === '1';
     const out = agentBroadcast(me.row, String(b.text ?? ''), urgent);
+    mailAnswer(req, res, 200, out.text, out);
+  }),
+);
+
+route('POST', '/_tw/api/agent/hire', (req, res) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw hire');
+    const out = await agentHire(me.row, await readFormOrJson(req));
+    mailAnswer(req, res, 200, out.text, out);
+  }),
+);
+
+route('POST', '/_tw/api/agent/dismiss', (req, res) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw dismiss');
+    const b = await readFormOrJson(req);
+    const out = await agentDismiss(me.row, String(b.member ?? ''));
     mailAnswer(req, res, 200, out.text, out);
   }),
 );

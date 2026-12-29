@@ -76,6 +76,7 @@ export interface ProjectMemberInfo {
   args: string;
   worktreeBranch: string;
   subagents: boolean;
+  byPm: boolean;
   status: AgentStatus;
   activityAt: number;
   position: number;
@@ -147,6 +148,7 @@ export interface ProjectSummary {
   status: ProjectStatus;
   maxRounds: number;
   pmHeartbeatMin: number;
+  devLimit: number;
   createdAt: number;
   updatedAt: number;
   memberCount: number;
@@ -655,6 +657,7 @@ function buildSummary(proj: ProjectRow, hostNames: Map<number, string>): Project
     folderId: proj.folder_id,
     status: proj.status,
     maxRounds: proj.max_rounds,
+    devLimit: proj.dev_limit,
     pmHeartbeatMin: proj.pm_heartbeat_min,
     createdAt: proj.created_at,
     updatedAt: proj.updated_at,
@@ -695,6 +698,7 @@ export function getProjectDetail(user: UserRow, projectId: number): ProjectDetai
       args: m.args,
       worktreeBranch: m.worktree_branch,
       subagents: maySpawn(m, sess),
+      byPm: !!m.by_pm,
       status: live?.status ?? 'dead',
       activityAt: live?.activityAt || sess?.created_at || m.created_at,
       position: m.position,
@@ -948,10 +952,15 @@ async function writeProjectDocs(projId: number): Promise<void> {
 
 // ---------- onboarding prompt builder ----------
 
+/** What a PM is told when it may size the team. */
+const staffingRule = (limit: number) =>
+  `开发总数最多 ${limit} 人（含现有的）。只有任务能拆成互不依赖的几块、现有的人忙不过来时才增员，简单任务不要加人，每个人都会多花额度：\`~/.local/bin/tw hire "名称" --duty "职责" --why "原因"\`；你加的人做完、改动已提交后及时裁掉：\`~/.local/bin/tw dismiss "名称"\`（只移出团队，会话和代码保留）。要超过上限，先用 tw report 征得用户同意。`;
+
 function buildOnboardingPrompt(
   proj: ProjectRow,
   me: ProjectMemberRow & { sessionName: string },
   roster: (ProjectMemberRow & { sessionName: string })[],
+  handover: string[] = [],
 ): string {
   const rosterLines = roster
     .map((r) => {
@@ -992,9 +1001,11 @@ function buildOnboardingPrompt(
     `- 职责：${me.duty}`,
     ...(me.subagents ? [] : [`- 限制：${SUBAGENT_RULE}`]),
     '',
+    ...(handover.length ? ['【你是来接替的】', ...handover, ''] : []),
     `【团队花名册】`,
     rosterLines,
     '',
+    ...(me.role_key === 'pm' && proj.dev_limit > 0 ? ['【增减开发人员】', staffingRule(proj.dev_limit), ''] : []),
     `【可用协作命令】`,
     ...cmdLines,
     ...(hasInfoAdmin
@@ -1032,8 +1043,11 @@ export interface CreateProjectInput {
   baseBranch?: string;
   maxRounds?: number;
   pmHeartbeatMin?: number;
+  devLimit?: number;
   members: CreateProjectMemberInput[];
 }
+
+const devLimitOf = (v: unknown, was = 0) => (v !== undefined && Number.isFinite(Number(v)) ? Math.min(20, Math.max(0, Math.round(Number(v)))) : was);
 
 function normalizeMemberInput(m: CreateProjectMemberInput, idx: number, projId: number) {
   const roleKey: ProjectRoleKey = VALID_ROLES.has(m.roleKey as ProjectRoleKey) ? (m.roleKey as ProjectRoleKey) : 'custom';
@@ -1081,6 +1095,7 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
       status: 'active',
       max_rounds: maxRounds,
       pm_heartbeat_min: pmHeartbeatMin,
+      dev_limit: devLimitOf(input.devLimit),
       pm_last_ping_at: now,
       created_at: now,
       updated_at: now,
@@ -1185,6 +1200,7 @@ export function updateProject(
     status?: ProjectStatus;
     maxRounds?: number;
     pmHeartbeatMin?: number;
+    devLimit?: number;
   },
 ): ProjectDetail {
   const proj = projectFor(user, projectId);
@@ -1201,6 +1217,8 @@ export function updateProject(
       ? Math.min(1440, Math.max(0, Math.round(Number(patch.pmHeartbeatMin))))
       : proj.pm_heartbeat_min;
 
+  const devLimit = devLimitOf(patch.devLimit, proj.dev_limit);
+
   const now = Date.now();
   q.updateProject.run({
     id: proj.id,
@@ -1210,8 +1228,16 @@ export function updateProject(
     status,
     max_rounds: maxRounds,
     pm_heartbeat_min: pmHeartbeatMin,
+    dev_limit: devLimit,
     updated_at: now,
   });
+
+  if (devLimit !== proj.dev_limit) {
+    const pm = q.projectMembers.all(proj.id).find((m) => m.role_key === 'pm' && m.session_id !== null);
+    const sess = pm?.session_id ? q.sessionById.get(pm.session_id) : undefined;
+    const text = devLimit > 0 ? `用户允许你按任务难度增减开发人员。${staffingRule(devLimit)}` : '用户收回了你增减开发人员的权限，现有成员不变。';
+    if (sess?.agent_mail) void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${name}」` }, sess.name, `${text}不用回复。`));
+  }
 
   if (proj.folder_id && (name !== proj.name || goal !== proj.goal)) {
     const f = q.folderById.get(proj.folder_id);
@@ -1255,7 +1281,8 @@ export interface AddMemberInput extends CreateProjectMemberInput {
   sessionId?: number;
 }
 
-export async function addProjectMember(user: UserRow, projectId: number, input: AddMemberInput): Promise<ProjectDetail> {
+/** `why`: the PM takes it on, for this reason. */
+export async function addProjectMember(user: UserRow, projectId: number, input: AddMemberInput, why?: string): Promise<ProjectDetail> {
   const proj = projectFor(user, projectId);
   const existingMembers = q.projectMembers.all(proj.id);
   if (existingMembers.length >= 20) throw new HttpError(400, '团队成员已达上限（20 人）');
@@ -1347,12 +1374,13 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
       created_at: now,
     }).lastInsertRowid,
   );
+  if (why !== undefined) q.setMemberByPm.run(memberId);
   q.touchProject.run(now, proj.id);
   q.insertProjectEvent.run({
     project_id: proj.id,
     kind: 'system',
-    title: '新增成员',
-    content: `新成员 ${roleTitle}（${sess.name}）已加入项目`,
+    title: why === undefined ? '新增成员' : HIRED,
+    content: `新成员 ${roleTitle}（${sess.name}）已加入项目${why ? `。原因：${why}` : ''}`,
     from_name: '系统',
     targets: JSON.stringify([sess.name]),
     created_at: now,
@@ -1473,6 +1501,170 @@ export async function removeProjectMember(user: UserRow, projectId: number, memb
   void syncProjectDocs(proj.id);
   hub.emit('list');
   return { ...getProjectDetail(user, proj.id), keptWorktrees: kept ? [kept] : [] };
+}
+
+/**
+ * Another session takes a member's place: the role, duty and tasks stay, the one that had it leaves the
+ * team but keeps running. Teammates aren't told (each would spend a turn on it): see `successor`.
+ */
+export async function replaceProjectMember(user: UserRow, projectId: number, memberId: number, sessionId: number): Promise<ProjectDetail> {
+  const proj = projectFor(user, projectId);
+  const member = q.projectMemberById.get(memberId);
+  if (!member || member.project_id !== proj.id) throw new HttpError(404, '成员不存在');
+  const sess = q.sessionById.get(Number(sessionId));
+  if (!sess || accessOf(user, sess) !== 'control') throw new HttpError(404, '会话不存在或无控制权限');
+  if (sess.agent === 'bash') throw new HttpError(400, '普通终端会话不能加入项目团队');
+  const bound = q.projectMemberBySession.get(sess.id);
+  if (bound) throw new HttpError(409, bound.project_id === proj.id ? '该会话已在当前项目团队中' : '该会话已属于其他项目');
+
+  const old = member.session_id ? q.sessionById.get(member.session_id) : undefined;
+  const was = [...new Set([...member.was.split('\n'), old?.name ?? ''])].filter((n) => n && n !== sess.name);
+  q.replaceMember.run({ id: member.id, session_id: sess.id, agent: sess.agent, args: sess.args, worktree_branch: '', was: was.join('\n') });
+  const note = `[${proj.name}] ${member.role_title}`.slice(0, 500);
+  q.setAgentMail.run(1, sess.id);
+  if (!sess.note) q.setNote.run(note, sess.id);
+  if (proj.folder_id) q.assignFolder.run(proj.owner_id, sess.id, proj.folder_id);
+  const live = getLive(sess.id);
+  if (live) {
+    live.row.agent_mail = 1;
+    if (!live.row.note) live.row.note = note;
+  }
+  // it no longer is what its note says
+  if (old && old.note === note) {
+    q.setNote.run('', old.id);
+    const l = getLive(old.id);
+    if (l) l.row.note = '';
+  }
+
+  const now = Date.now();
+  q.touchProject.run(now, proj.id);
+  q.insertProjectEvent.run({
+    project_id: proj.id,
+    kind: 'system',
+    title: '成员换人',
+    content: `${member.role_title} 由「${sess.name}」${old ? `接替「${old.name}」` : '担任'}，职责和任务不变`,
+    from_name: '系统',
+    targets: JSON.stringify([sess.name]),
+    created_at: now,
+  });
+
+  const roster = q.projectMembers.all(proj.id).map((m) => ({ ...m, sessionName: m.session_id ? (q.sessionById.get(m.session_id)?.name ?? '') : '' }));
+  const open = q.projectTasks.all(proj.id).filter((t) => t.assignee_member_id === member.id && t.status !== 'done');
+  const handover = [
+    old ? `- 你接替「${old.name}」担任 ${member.role_title}，它已退出团队，会话还在。需要了解之前的进展时问它：\`~/.local/bin/tw ask ${shq(old.name)} "问题"\`，一次问全` : `- 你来担任 ${member.role_title}。`,
+    ...(old && member.worktree_branch ? [`- 它的代码在 ${old.cwd}，分支 ${member.worktree_branch}`] : []),
+    `- 名下没完成的任务：${open.length ? open.map((t) => `#${t.id} ${t.title}`).join('；') : '没有'}`,
+    '- 不用通知队友，发给它的团队消息会自动转给你',
+  ];
+  try {
+    const label = `项目「${proj.name}」`;
+    void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label }, sess.name, buildOnboardingPrompt(proj, roster.find((m) => m.id === member.id)!, roster, handover)));
+  } catch {
+    /* best-effort onboarding */
+  }
+  void syncProjectDocs(proj.id);
+  hub.emit('list');
+  return getProjectDetail(user, proj.id);
+}
+
+/** Who has the place now of the session a teammate writes to, if that one has been replaced. */
+export function successor(sender: SessionRow | null, to: string): string | null {
+  const me = sender && q.projectMemberBySession.get(sender.id);
+  if (!me) return null;
+  const members = q.projectMembers.all(me.project_id);
+  const names = new Map(members.map((m) => [m.id, m.session_id ? (q.sessionById.get(m.session_id)?.name ?? '') : '']));
+  const name = to.trim();
+  if ([...names.values()].includes(name)) return null; // back in the team
+  const m = members.find((x) => x.was.split('\n').includes(name));
+  // the one that took over may still ask it
+  return m && m.id !== me.id ? names.get(m.id) || null : null;
+}
+
+// ---------- the PM sizing the team ----------
+
+const HIRED = '负责人增员';
+/** Those let go keep their sessions, so taking on again and again would pile them up. */
+const HIRES_A_DAY = 10;
+const hiring = new Map<number, number>();
+
+function requireStaffing(senderRow: SessionRow): { proj: ProjectRow; me: ProjectMemberRow; owner: UserRow } {
+  const { proj, me } = requireSenderProject(senderRow);
+  if (me.role_key !== 'pm') throw new HttpError(403, '只有项目经理（PM）可以增减开发人员');
+  if (proj.dev_limit <= 0) throw new HttpError(403, '用户没有允许你增减开发人员；确实需要的话，用 tw report 说明原因，请用户来加');
+  const owner = q.userById.get(proj.owner_id);
+  if (!owner) throw new HttpError(404, '项目不存在');
+  return { proj, me, owner };
+}
+
+export async function agentHire(senderRow: SessionRow, input: { title?: unknown; duty?: unknown; why?: unknown; agent?: unknown }) {
+  const { proj, me, owner } = requireStaffing(senderRow);
+  if (proj.status !== 'active') throw new HttpError(409, '项目已暂停，暂时不能增员');
+  const why = String(input.why || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (!why) throw new HttpError(400, '请用 --why 写明为什么要加人，用户会看到');
+
+  const members = q.projectMembers.all(proj.id);
+  const devs = members.filter((m) => m.role_key === 'dev' && m.session_id !== null);
+  const coming = hiring.get(proj.id) ?? 0;
+  if (devs.length + coming >= proj.dev_limit) throw new HttpError(409, `开发已有 ${devs.length + coming} 人，到了上限 ${proj.dev_limit} 人。先裁掉做完的，或用 tw report 请用户调高上限`);
+  const today = db.prepare<[number, string, number], { n: number }>('select count(*) n from project_events where project_id = ? and title = ? and created_at > ?').get(proj.id, HIRED, Date.now() - 86_400_000)!.n;
+  if (today + coming >= HIRES_A_DAY) throw new HttpError(429, `一天最多增员 ${HIRES_A_DAY} 次，今天已经用完，请用 tw report 告诉用户`);
+
+  // It works the way a colleague already does: same program, same options, so nothing the person hasn't allowed
+  const want = String(input.agent || '').trim().toLowerCase();
+  const like = [...devs, ...members.filter((m) => m.role_key !== 'dev' && m.id !== me.id), me].find((m) => !want || m.agent === want);
+  if (!like) throw new HttpError(400, `团队里没有人用 ${want}，只能选：${[...new Set(members.map((m) => m.agent))].join('、')}`);
+  const likeSess = like.session_id ? q.sessionById.get(like.session_id) : undefined;
+
+  const base = String(input.title || '').replace(/\s+/g, ' ').trim().slice(0, 36) || '开发';
+  const taken = new Set(members.map((m) => m.role_title));
+  let title = base;
+  for (let i = 2; taken.has(title); i++) title = `${base} ${i}`;
+
+  hiring.set(proj.id, coming + 1);
+  try {
+    const useWorktree = members.some((m) => m.worktree_branch);
+    const detail = await addProjectMember(
+      owner,
+      proj.id,
+      {
+        roleKey: 'dev',
+        roleTitle: title,
+        duty: String(input.duty || ''),
+        agent: like.agent,
+        args: likeSess?.args ?? like.args,
+        subagents: like.role_key === 'dev' ? maySpawn(like, likeSess) : true,
+        useWorktree,
+        // its own name each time: the branch of one let go earlier is still there
+        worktreeBranch: useWorktree ? `proj-${proj.id}-dev-${Date.now().toString(36)}` : undefined,
+      },
+      why,
+    );
+    const added = detail.members.find((m) => m.roleTitle === title)!;
+    push({ sessionId: senderRow.id, projectId: proj.id, kind: 'report', title: `「${proj.name}」增加了开发：${title}`, text: `原因：${why}` });
+    return {
+      ok: true,
+      member: added,
+      text: `已增加「${title}」（会话 ${added.sessionName}，${added.agent}${added.worktreeBranch ? `，分支 ${added.worktreeBranch}` : ''}），开发现有 ${devs.length + 1}/${proj.dev_limit} 人。用 tw task add … --to "${title}" 派活，并用 tw send 告诉它`,
+    };
+  } finally {
+    const left = (hiring.get(proj.id) ?? 1) - 1;
+    if (left > 0) hiring.set(proj.id, left);
+    else hiring.delete(proj.id);
+  }
+}
+
+export async function agentDismiss(senderRow: SessionRow, ref: string) {
+  const { proj, owner } = requireStaffing(senderRow);
+  const m = resolveMemberRef(q.projectMembers.all(proj.id), String(ref || ''));
+  if (!m) throw new HttpError(400, '请写明要裁掉谁');
+  if (!m.by_pm) throw new HttpError(403, `「${m.role_title}」是用户安排的，你只能裁掉自己增加的人`);
+  const open = q.projectTasks.all(proj.id).filter((t) => t.assignee_member_id === m.id && t.status !== 'done');
+  if (open.length) throw new HttpError(409, `「${m.role_title}」还有 ${open.length} 项没完成的任务（${open.map((t) => `#${t.id}`).join('、')}），先完成或转给别人`);
+  const status = memberStatus(m.session_id);
+  if (status === 'busy' || status === 'waiting') throw new HttpError(409, `「${m.role_title}」${STATUS_ZH[status] ?? status}，等它空闲再裁`);
+  const name = m.session_id ? (q.sessionById.get(m.session_id)?.name ?? '') : '';
+  await removeProjectMember(owner, proj.id, m.id);
+  return { ok: true, text: `已把「${m.role_title}」移出团队${name ? `，会话「${name}」` : ''}${m.worktree_branch ? `和分支 ${m.worktree_branch} ` : ''}还保留着` };
 }
 
 // ---------- broadcast / meeting / status / sync-pm ----------
@@ -2281,6 +2473,7 @@ export function runProjectHeartbeatTick(now = Date.now()): number {
       '未完成任务：',
       ...taskLines,
       '',
+      ...(proj.dev_limit > 0 ? [`开发 ${members.filter((m) => m.role_key === 'dev').length}/${proj.dev_limit} 人：忙不过来可以 tw hire，你增加的人做完了就 tw dismiss。`] : []),
       '请跟进阻塞或停滞的任务；如达成阶段性成果或需要用户拍板，请通过 `tw report` 向用户汇报。若一切正常推进中，简短确认即可。',
     ].join('\n');
 

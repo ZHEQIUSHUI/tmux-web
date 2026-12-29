@@ -15,6 +15,8 @@ tw：和 tmux-web 里的其他 agent 会话互相发消息与团队协作
   tw team                                               查看项目成员、状态与待办数
   tw broadcast [--now] "内容"                           向全员广播（仅 PM / 架构师）
   tw report [--title "标题"] "内容"                     向用户发送重要进展汇报（弹窗提醒）
+  tw hire <名称> --why 原因 [--duty 职责] [--agent claude|codex|agy]  增加一名开发（仅 PM，且用户允许）
+  tw dismiss <名称>                                     裁掉自己增加的开发，会话和代码保留
   tw task list                                          查看项目任务看板
   tw task add <标题> [--to 角色/会话] [--priority high|medium|low] [--desc 说明]
   tw task update <id> [--status todo|doing|review|blocked|done] [--to 角色/会话]
@@ -73,6 +75,24 @@ case "$cmd" in
     now=0; [ "\${1:-}" = --now ] && { now=1; shift; }
     if [ $# -eq 0 ] || [ "$*" = - ]; then text=$(cat); else text=$*; fi
     printf %s "$text" | call broadcast --data-urlencode "now=$now" --data-urlencode "text@-" ;;
+  hire)
+    title=; duty=; why=; agent=
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --duty) [ $# -ge 2 ] || { usage >&2; exit 2; }; duty=$2; shift 2 ;;
+        --duty=*) duty=\${1#--duty=}; shift ;;
+        --why) [ $# -ge 2 ] || { usage >&2; exit 2; }; why=$2; shift 2 ;;
+        --why=*) why=\${1#--why=}; shift ;;
+        --agent) [ $# -ge 2 ] || { usage >&2; exit 2; }; agent=$2; shift 2 ;;
+        --agent=*) agent=\${1#--agent=}; shift ;;
+        -*) usage >&2; exit 2 ;;
+        *) title="\${title:+$title }$1"; shift ;;
+      esac
+    done
+    call hire --data-urlencode "title=$title" --data-urlencode "duty=$duty" --data-urlencode "why=$why" --data-urlencode "agent=$agent" ;;
+  dismiss)
+    [ $# -ge 1 ] || { usage >&2; exit 2; }
+    call dismiss --data-urlencode "member=$*" ;;
   report)
     title=
     while [ $# -gt 0 ]; do

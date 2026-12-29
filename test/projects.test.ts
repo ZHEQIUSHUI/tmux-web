@@ -12,6 +12,8 @@ import { notices, type Notice } from '../src/server/notify.js';
 import {
   addProjectMember,
   agentBroadcast,
+  agentDismiss,
+  agentHire,
   argsWithSubagents,
   agentInfo,
   agentReport,
@@ -30,12 +32,14 @@ import {
   projectBudgetPause,
   projectFor,
   removeProjectMember,
+  replaceProjectMember,
   renderBoardMd,
   renderProjectMd,
   renderVaultMd,
   setMemberSubagents,
   setProjectSessionOpsForTest,
   setProjectStatus,
+  successor,
   syncProjectDocs,
   syncToPm,
   updateProject,
@@ -535,7 +539,7 @@ test('TW_SCRIPT passes bash -n and documents team/broadcast/report/task/info com
     assert.equal(check.status, 0, check.stderr);
     const help = spawnSync('bash', [f, '--help'], { encoding: 'utf8' });
     assert.equal(help.status, 0);
-    for (const kw of ['tw team', 'tw broadcast', 'tw report', 'tw task', 'tw info']) {
+    for (const kw of ['tw team', 'tw broadcast', 'tw report', 'tw hire', 'tw dismiss', 'tw task', 'tw info']) {
       assert.ok(help.stdout.includes(kw), `help missing ${kw}`);
     }
   } finally {
@@ -653,6 +657,106 @@ test('messages to the team: one member can be asked to report, and in a group on
     await broadcastProject(user, d.id, { text: '接口改了', memberIds: [dev.id, qa.id] });
     assert.match(last(dev), /由你一个人统一汇报/, 'without the PM, the first one');
     assert.match(last(qa), /只告诉开发/);
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('the PM sizes the team only when allowed, up to the limit, and lets go only of those it took on', async () => {
+  const { deleted } = installMockSessions();
+  const user = makeUser();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-hire-'));
+  try {
+    const d = await createProject(user, {
+      name: '增减',
+      hostId: localHostId,
+      cwd: workDir,
+      members: [
+        { roleKey: 'pm', roleTitle: '经理', agent: 'agy' },
+        { roleKey: 'dev', roleTitle: '开发', agent: 'claude', args: '--model opus', worktreeBranch: 'feat/a', useWorktree: true },
+        { roleKey: 'qa', roleTitle: '测试', agent: 'codex' },
+      ],
+    });
+    const row = (t: string) => q.sessionById.get(getProjectDetail(user, d.id).members.find((m) => m.roleTitle === t)!.sessionId!)!;
+    const why = '接口和界面能分开做';
+    await assert.rejects(() => agentHire(row('经理'), { why }), /没有允许/, 'off unless the person turns it on');
+    updateProject(user, d.id, { devLimit: 3 });
+    assert.equal(updateProject(user, d.id, { name: '增减' }).devLimit, 3, 'other settings leave it alone');
+    await assert.rejects(() => agentHire(row('开发'), { why }), /只有项目经理/);
+    await assert.rejects(() => agentHire(row('经理'), {}), /--why/);
+    await assert.rejects(() => agentHire(row('经理'), { why, agent: 'bash' }), /没有人用/);
+
+    // like the developer already there: same program and options, a branch of its own; two at once stay in the limit
+    const got = await Promise.allSettled([1, 2, 3].map(() => agentHire(row('经理'), { title: `界面`, why })));
+    assert.deepEqual(got.map((g) => g.status), ['fulfilled', 'fulfilled', 'rejected']);
+    const hired = getProjectDetail(user, d.id).members.filter((m) => m.byPm);
+    assert.equal(hired.length, 2);
+    assert.deepEqual([hired[0].roleKey, hired[0].agent, row(hired[0].roleTitle).args], ['dev', 'claude', '--model opus']);
+    assert.ok(hired[0].worktreeBranch && hired[0].worktreeBranch !== 'feat/a');
+    assert.ok(getProjectDetail(user, d.id).timeline.some((e) => e.title === '负责人增员' && e.text.includes(why)));
+
+    await assert.rejects(() => agentDismiss(row('经理'), '测试'), /用户安排的/);
+    const t = createTask(user, d.id, { title: '活', assigneeMemberId: hired[0].id });
+    await assert.rejects(() => agentDismiss(row('经理'), String(hired[0].id)), /没完成的任务/);
+    updateTask(user, d.id, t.id, { status: 'done' });
+    await agentDismiss(row('经理'), String(hired[0].id));
+    assert.ok(!getProjectDetail(user, d.id).members.some((m) => m.id === hired[0].id));
+    assert.ok(q.sessionById.get(hired[0].sessionId!), 'its session stays');
+    assert.equal(deleted.length, 0);
+
+    updateProject(user, d.id, { devLimit: 0 });
+    await assert.rejects(() => agentDismiss(row('经理'), String(hired[1].id)), /没有允许/);
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('an existing session takes the place of a member: tasks and duty stay, messages to the old one follow', async () => {
+  installMockSessions();
+  const user = makeUser();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-swap-'));
+  try {
+    const d = await createProject(user, {
+      name: '换人',
+      hostId: localHostId,
+      cwd: workDir,
+      members: [
+        { roleKey: 'pm', roleTitle: '经理', agent: 'agy', duty: '统筹' },
+        { roleKey: 'dev', roleTitle: '开发', agent: 'claude', useWorktree: false },
+      ],
+    });
+    const [pm, dev] = d.members;
+    const dev0 = q.sessionById.get(dev.sessionId!)!;
+    const t = createTask(user, d.id, { title: '拆任务', assigneeMemberId: pm.id });
+    const fresh = makeDirectSession(user.id, '新经理', 'codex');
+    const mails = (id: number) => (db.prepare('select count(*) n from agent_mail where to_id = ?').get(id) as { n: number }).n;
+    const devMails = mails(dev0.id);
+
+    const after = await replaceProjectMember(user, d.id, pm.id, fresh.id);
+    const now = after.members.find((m) => m.id === pm.id)!;
+    assert.deepEqual([now.sessionId, now.agent, now.roleKey, now.roleTitle, now.duty], [fresh.id, 'codex', 'pm', '经理', '统筹']);
+    assert.equal(after.members.length, 2);
+    assert.equal(after.tasks.find((x) => x.id === t.id)!.assigneeMemberId, pm.id);
+    assert.ok(q.sessionById.get(pm.sessionId!), 'the old session goes on');
+    const told = (db.prepare('select text from agent_mail where to_id = ?').get(fresh.id) as { text: string }).text;
+    assert.ok(told.includes(`接替「${pm.sessionName}」`) && told.includes(`#${t.id} 拆任务`));
+    assert.equal(mails(dev0.id), devMails, 'teammates spend nothing on it');
+
+    assert.equal(successor(dev0, pm.sessionName), '新经理');
+    assert.equal(successor(q.sessionById.get(fresh.id)!, pm.sessionName), null, 'it can ask the one before it');
+    assert.equal(successor(null, pm.sessionName), null);
+    assert.throws(() => agentTeam(q.sessionById.get(pm.sessionId!)!), /不属于/);
+
+    await assert.rejects(() => replaceProjectMember(user, d.id, pm.id, dev0.id), /已在当前/);
+    await assert.rejects(() => replaceProjectMember(user, d.id, pm.id, makeDirectSession(makeUser().id, '别人的').id), /不存在/);
+    // and back again
+    await replaceProjectMember(user, d.id, pm.id, pm.sessionId!);
+    assert.equal(successor(dev0, pm.sessionName), null);
+    assert.equal(successor(dev0, '新经理'), pm.sessionName);
   } finally {
     setProjectSessionOpsForTest();
     await docsSettled();
