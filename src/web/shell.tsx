@@ -496,7 +496,6 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             sessions={sessions}
             folders={folders}
             projects={projects}
-            currentProject={currentProject}
             onPickProject={openProject}
             onNewProject={() => setModal('new-project')}
             hostBanner={hostBanner}

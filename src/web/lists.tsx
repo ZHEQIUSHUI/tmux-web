@@ -809,7 +809,6 @@ export function MobileHome(props: {
   sessions: SessionInfo[] | null;
   folders: Folder[];
   projects?: ProjectSummary[];
-  currentProject?: number | null;
   onPickProject?: (projectId: number) => void;
   onNewProject?: () => void;
   hostBanner: boolean;
@@ -926,7 +925,7 @@ export function MobileHome(props: {
     visibleProjects.length > 0 && (
           <ProjectSection
             projects={visibleProjects}
-            currentProject={props.currentProject}
+            // (not said which one is open: its members would unfold under the page sliding in)
             active={[]}
             unread={props.unread}
             collapsed={collapsed}
