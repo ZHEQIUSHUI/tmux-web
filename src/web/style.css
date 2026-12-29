@@ -6157,6 +6157,8 @@ button,
 }
 .side-proj-open {
   display: grid;
+  /* not as wide as a long line of progress */
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
   width: 100%;
   padding: 9px 10px 10px;

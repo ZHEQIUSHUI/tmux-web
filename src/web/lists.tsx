@@ -398,7 +398,13 @@ function AgentBadge({ s, small }: { s: SessionInfo; small?: boolean }) {
 
 /** Members of team projects are listed there, by their name in the team: not once more in 最近 and the folders. */
 const memberIds = (projects?: ProjectSummary[]) => new Set((projects || []).flatMap((p) => p.members.map((m) => m.sessionId)));
-/** ... which leaves the folder a project came with empty: no need to show it. */
+/** Who has left a team stays in the folder the project came with: still not what you were on lately yourself. */
+const ownLately = (list: SessionInfo[], projects?: ProjectSummary[]) => {
+  const now = memberIds(projects);
+  const folders = new Set((projects || []).map((p) => p.folderId));
+  return list.filter((s) => !now.has(s.id) && !(s.folderId !== null && folders.has(s.folderId)));
+};
+/** Members being listed with their team leaves the folder a project came with empty: no need to show it. */
 const withoutTeams = (groups: SessionGroup[], projects?: ProjectSummary[]) => {
   const own = new Set((projects || []).map((p) => p.folderId));
   return groups.filter((g) => g.sessions.length || !g.folder || !own.has(g.folder.id));
@@ -552,7 +558,7 @@ export function Sidebar(props: {
   const [recentMin, setRecentMin] = useRecentMinutes();
   const [recentDlg, setRecentDlg] = useState(false);
   const lately = filtering ? [] : recentSessions(sessions, recentMin);
-  const recent = lately.filter((s) => !inTeams.has(s.id));
+  const recent = ownLately(lately, props.projects);
   // split views stay in 最近 while one of their sessions does
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const recentIds = new Set(lately.map((s) => s.id));
@@ -847,7 +853,7 @@ export function MobileHome(props: {
   const groups = filtering ? groupByFolder(sorted, []) : withoutTeams(groupByFolder(sorted.filter((s) => !inTeams.has(s.id)), props.folders), props.projects);
   const [recentMin, setRecentMin] = useRecentMinutes();
   const [recentDlg, setRecentDlg] = useState(false);
-  const recent = filtering ? [] : recentSessions(sessions || [], recentMin).filter((s) => !inTeams.has(s.id));
+  const recent = filtering ? [] : ownLately(recentSessions(sessions || [], recentMin), props.projects);
   const recentRow = (s: SessionInfo) => (
     <button key={`r${s.id}`} class={`m-row ${s.status}`} onPointerDown={() => prefetchChat(s)} onClick={() => props.onPick(s.id)} {...drag(s)}>
       <span
