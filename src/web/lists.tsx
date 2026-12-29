@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { ProjectSection, SideSwitch, useSide } from './project-parts';
+import { Pager, ProjectSection, SideSwitch, useSide } from './project-parts';
 import { api, type Folder, type Notice, type Me, type ProjectSummary, type SessionInfo, type Status } from './api';
 import { AGENT_LABEL, LAYOUT_LABEL, STATUS_LABEL, ago, coarsePointer, layoutPref, setLayout, shortPath, store, type LayoutPref } from './lib';
 import { prefetchAll, prefetchChat } from './chat';
@@ -536,7 +536,6 @@ export function Sidebar(props: {
   const [query, setQuery] = useState('');
   const [agentFilter, setAgentFilter] = useState<SessionInfo['agent'] | 'all'>('all');
   const [side, setSide] = useSide();
-  const [slid, setSlid] = useState(false); // not on opening the page
   const agentTypes = (['claude', 'codex', 'agy', 'bash'] as SessionInfo['agent'][]).filter((a) => sessions.some((s) => s.agent === a));
   const agentCount = (a: SessionInfo['agent']) => sessions.filter((s) => s.agent === a).length;
   const activeAgentFilter = agentFilter !== 'all' && agentTypes.includes(agentFilter) ? agentFilter : 'all';
@@ -640,41 +639,9 @@ export function Sidebar(props: {
       <span class="s-time">{ago(s.activityAt)}</span>
     </button>
   );
-  return (
-    <aside class="sidebar">
-      <div class="side-head">
-        <span class="brand">tmux-web</span>
-        <button class="icon-btn badge-btn" onClick={props.onFeed} aria-label="全局动态" title="全局动态 (Alt+A)">
-          <Icon.bell />
-          {!!props.feedCount && <span class="badge-num">{props.feedCount > 99 ? '99+' : props.feedCount}</span>}
-        </button>
-        <button class="icon-btn" onClick={props.onStats} aria-label="服务器资源" title="服务器资源">
-          <Icon.gauge />
-        </button>
-        <button class={`icon-btn ${props.filesOpen ? 'on' : ''}`} onClick={props.onFiles} aria-label="文件浏览器" title="文件浏览器">
-          <Icon.files />
-        </button>
-        <button class="icon-btn" onClick={() => props.onEditFolder(null)} aria-label="新建文件夹" title="新建文件夹">
-          <Icon.folderPlus />
-        </button>
-        <NewMenu onNewSession={props.onNew} onNewProject={props.onNewProject} />
-      </div>
-      {props.hostBanner && (
-        <button class="host-banner" onClick={props.onAdmin}>
-          有主机连不上，点此查看
-        </button>
-      )}
-      <SideSwitch
-        side={side}
-        onPick={(k) => (k !== side && setSlid(true), setSide(k), setQuery(''), setAgentFilter('all'))}
-        projects={(props.projects || []).length}
-        sessions={sessions.filter((s) => !inTeams.has(s.id)).length}
-        waiting={{ proj: (props.projects || []).some((p) => p.waitingCount > 0), sess: sessions.some((s) => s.status === 'waiting' && !inTeams.has(s.id)) }}
-      />
-      {(sessions.length > 4 || (side === 'sess' && agentTypes.length > 1)) && (
-        <div class="side-filter" key="side-filter">
-          {sessions.length > 4 && (
-            <label class="side-search" key="side-search">
+  // each page has its own search box and, while searching, finds both kinds
+  const search = () => (
+            <label class="side-search">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
                 <circle cx="11" cy="11" r="7" />
                 <path d="M20 20l-3.5-3.5" />
@@ -686,25 +653,9 @@ export function Sidebar(props: {
                 </button>
               )}
             </label>
-          )}
-          {side === 'sess' && agentTypes.length > 1 && (
-            <div class="agent-pills" key="agent-pills" role="tablist" aria-label="按类型筛选">
-              <button key="all" type="button" class={`agent-pill ${activeAgentFilter === 'all' ? 'on' : ''}`} onClick={() => setAgentFilter('all')}>
-                全部 <span class="ap-n">{sessions.length}</span>
-              </button>
-              {agentTypes.map((a) => (
-                <button key={a} type="button" class={`agent-pill ${a} ${activeAgentFilter === a ? 'on' : ''}`} onClick={() => setAgentFilter(activeAgentFilter === a ? 'all' : a)}>
-                  <span class={`ap-dot ${a}`} />
-                  {AGENT_LABEL[a]} <span class="ap-n">{agentCount(a)}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-      {recentDlg && <RecentModal minutes={recentMin} onPick={setRecentMin} onClose={() => setRecentDlg(false)} />}
-      <nav class={`session-list${slid ? ` slid-${side}` : ''}`}>
-        {(q || side === 'proj') && visibleProjects.length > 0 && (
+  );
+  const projectList = () =>
+    visibleProjects.length > 0 && (
           <ProjectSection
             projects={visibleProjects}
             currentProject={props.currentProject}
@@ -715,8 +666,10 @@ export function Sidebar(props: {
             onPick={props.onPickProject}
             onPickSession={props.onPick}
           />
-        )}
-        {(q || side === 'sess') && sessions.length > 0 && (
+    );
+  const sessionList = () => (
+    <>
+        {sessions.length > 0 && (
           <>
         {(recent.length > 0 || views.length > 0) && (
           <div class="folder kind-recent" key="recent">
@@ -751,16 +704,87 @@ export function Sidebar(props: {
         )}
           </>
         )}
-        {!q && side === 'proj' && !visibleProjects.length && (
+    </>
+  );
+  return (
+    <aside class="sidebar">
+      <div class="side-head">
+        <span class="brand">tmux-web</span>
+        <button class="icon-btn badge-btn" onClick={props.onFeed} aria-label="全局动态" title="全局动态 (Alt+A)">
+          <Icon.bell />
+          {!!props.feedCount && <span class="badge-num">{props.feedCount > 99 ? '99+' : props.feedCount}</span>}
+        </button>
+        <button class="icon-btn" onClick={props.onStats} aria-label="服务器资源" title="服务器资源">
+          <Icon.gauge />
+        </button>
+        <button class={`icon-btn ${props.filesOpen ? 'on' : ''}`} onClick={props.onFiles} aria-label="文件浏览器" title="文件浏览器">
+          <Icon.files />
+        </button>
+        <button class="icon-btn" onClick={() => props.onEditFolder(null)} aria-label="新建文件夹" title="新建文件夹">
+          <Icon.folderPlus />
+        </button>
+        <NewMenu onNewSession={props.onNew} onNewProject={props.onNewProject} />
+      </div>
+      {props.hostBanner && (
+        <button class="host-banner" onClick={props.onAdmin}>
+          有主机连不上，点此查看
+        </button>
+      )}
+      <SideSwitch
+        side={side}
+        onPick={(k) => (setSide(k), setQuery(''), setAgentFilter('all'))}
+        projects={(props.projects || []).length}
+        sessions={sessions.filter((s) => !inTeams.has(s.id)).length}
+        waiting={{ proj: (props.projects || []).some((p) => p.waitingCount > 0), sess: sessions.some((s) => s.status === 'waiting' && !inTeams.has(s.id)) }}
+      />
+      {recentDlg && <RecentModal minutes={recentMin} onPick={setRecentMin} onClose={() => setRecentDlg(false)} />}
+      <Pager
+        side={side}
+        proj={
+          <>
+            {sessions.length > 4 && <div class="side-filter">{search()}</div>}
+            <nav class="session-list" aria-label="项目">
+              {projectList()}
+              {!!q && sessionList()}
+              {!q && !visibleProjects.length && (
           <div class="side-empty">
             <p>把几个 agent 组成一个团队，由负责人带着做一件事。</p>
             <button type="button" class="primary" onClick={props.onNewProject}>
               新建项目
             </button>
           </div>
-        )}
-        {side === 'sess' && !sessions.length && <p class="dim small pad">还没有会话，点「新建」开始。</p>}
-      </nav>
+              )}
+            </nav>
+          </>
+        }
+        sess={
+          <>
+            {(sessions.length > 4 || agentTypes.length > 1) && (
+              <div class="side-filter">
+                {sessions.length > 4 && search()}
+                {agentTypes.length > 1 && (
+            <div class="agent-pills" key="agent-pills" role="tablist" aria-label="按类型筛选">
+              <button key="all" type="button" class={`agent-pill ${activeAgentFilter === 'all' ? 'on' : ''}`} onClick={() => setAgentFilter('all')}>
+                全部 <span class="ap-n">{sessions.length}</span>
+              </button>
+              {agentTypes.map((a) => (
+                <button key={a} type="button" class={`agent-pill ${a} ${activeAgentFilter === a ? 'on' : ''}`} onClick={() => setAgentFilter(activeAgentFilter === a ? 'all' : a)}>
+                  <span class={`ap-dot ${a}`} />
+                  {AGENT_LABEL[a]} <span class="ap-n">{agentCount(a)}</span>
+                </button>
+              ))}
+            </div>
+                )}
+              </div>
+            )}
+            <nav class="session-list" aria-label="会话">
+              {!!q && projectList()}
+              {sessionList()}
+              {!sessions.length && <p class="dim small pad">还没有会话，点「新建」开始。</p>}
+            </nav>
+          </>
+        }
+      />
       {/* the rarely used settings live behind ⚙ (the same sheet as 我的 on phones): a narrow list can't push them out */}
       <div class="side-foot">
         <span class="dim small side-user" title={me.username}>
@@ -804,7 +828,6 @@ export function MobileHome(props: {
   const [query, setQuery] = useState('');
   const [agentFilter, setAgentFilter] = useState<SessionInfo['agent'] | 'all'>('all');
   const [side, setSide] = useSide();
-  const [slid, setSlid] = useState(false); // not on opening the page
   const agentTypes = (['claude', 'codex', 'agy', 'bash'] as SessionInfo['agent'][]).filter((a) => (sessions || []).some((s) => s.agent === a));
   const agentCount = (a: SessionInfo['agent']) => (sessions || []).filter((s) => s.agent === a).length;
   const activeAgentFilter = agentFilter !== 'all' && agentTypes.includes(agentFilter) ? agentFilter : 'all';
@@ -885,40 +908,8 @@ export function MobileHome(props: {
       </span>
     </button>
   );
-  return (
-    <section class="m-home">
-      <header class="m-head">
-        <div class="m-title">
-          <h1>首页</h1>
-          {summary && <span class="m-summary">{summary}</span>}
-        </div>
-        <button class="icon-btn badge-btn" onClick={props.onFeed} aria-label="全局动态">
-          <Icon.bell />
-          {!!props.feedCount && <span class="badge-num">{props.feedCount > 99 ? '99+' : props.feedCount}</span>}
-        </button>
-        <button class="icon-btn" onClick={props.onStats} aria-label="服务器资源">
-          <Icon.gauge />
-        </button>
-        <button class="icon-btn" onClick={props.onFiles} aria-label="文件浏览器">
-          <Icon.files />
-        </button>
-        <button class="icon-btn" onClick={() => props.onEditFolder(null)} aria-label="新建文件夹">
-          <Icon.folderPlus />
-        </button>
-        <button class="icon-btn" onClick={props.onMenu} aria-label="我的">
-          <Icon.user />
-        </button>
-      </header>
-      {recentDlg && <RecentModal minutes={recentMin} onPick={setRecentMin} onClose={() => setRecentDlg(false)} />}
-      <div class={`m-list${slid ? ` slid-${side}` : ''}`}>
-        <SideSwitch
-          side={side}
-          onPick={(k) => (k !== side && setSlid(true), setSide(k), setQuery(''), setAgentFilter('all'))}
-          projects={(props.projects || []).length}
-          sessions={(sessions || []).filter((s) => !inTeams.has(s.id)).length}
-          waiting={{ proj: (props.projects || []).some((p) => p.waitingCount > 0), sess: (sessions || []).some((s) => s.status === 'waiting' && !inTeams.has(s.id)) }}
-        />
-        {sessions && sessions.length > 4 && (
+  const search = () =>
+    !!sessions && sessions.length > 4 && (
           <label class="m-search">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
               <circle cx="11" cy="11" r="7" />
@@ -926,37 +917,9 @@ export function MobileHome(props: {
             </svg>
             <input type="search" value={query} onInput={(e) => setQuery((e.target as HTMLInputElement).value)} placeholder="搜索名称、备注、路径" />
           </label>
-        )}
-        {side === 'sess' && agentTypes.length > 1 && (
-          <div class="agent-pills m-agent-pills" key="m-agent-pills" role="tablist" aria-label="按类型筛选">
-            <button key="all" type="button" class={`agent-pill ${activeAgentFilter === 'all' ? 'on' : ''}`} onClick={() => setAgentFilter('all')}>
-              全部 <span class="ap-n">{(sessions || []).length}</span>
-            </button>
-            {agentTypes.map((a) => (
-              <button key={a} type="button" class={`agent-pill ${a} ${activeAgentFilter === a ? 'on' : ''}`} onClick={() => setAgentFilter(activeAgentFilter === a ? 'all' : a)}>
-                <span class={`ap-dot ${a}`} />
-                {AGENT_LABEL[a]} <span class="ap-n">{agentCount(a)}</span>
-              </button>
-            ))}
-          </div>
-        )}
-        {props.hostBanner && (
-          <button class="host-banner" onClick={props.onAdmin}>
-            有主机连不上，点此查看
-          </button>
-        )}
-        {sessions === null && <p class="dim pad">加载中…</p>}
-        {side === 'sess' && sessions?.length === 0 && <p class="dim pad">还没有会话，点右下角 ＋ 新建，或导入已有的 tmux 会话。</p>}
-        {!q && side === 'proj' && !visibleProjects.length && (
-          <div class="side-empty">
-            <p>把几个 agent 组成一个团队，由负责人带着做一件事。</p>
-            <button type="button" class="primary" onClick={props.onNewProject}>
-              新建项目
-            </button>
-          </div>
-        )}
-        {filtering && !shown.length && !visibleProjects.length && <p class="dim pad">没有匹配的会话</p>}
-        {(q || side === 'proj') && visibleProjects.length > 0 && (
+    );
+  const projectList = () =>
+    visibleProjects.length > 0 && (
           <ProjectSection
             projects={visibleProjects}
             currentProject={props.currentProject}
@@ -967,8 +930,10 @@ export function MobileHome(props: {
             onPick={props.onPickProject}
             onPickSession={props.onPick}
           />
-        )}
-        {(q || side === 'sess') && !!sessions?.length && (
+    );
+  const sessionList = () => (
+    <>
+        {!!sessions?.length && (
           <>
         {recent.length > 0 && (
           <div class="m-section kind-recent" key="recent">
@@ -1002,7 +967,88 @@ export function MobileHome(props: {
         })}
           </>
         )}
-      </div>
+    </>
+  );
+  const none = filtering && !shown.length && !(q && visibleProjects.length) && <p class="dim pad">没有匹配的会话</p>;
+  return (
+    <section class="m-home">
+      <header class="m-head">
+        <div class="m-title">
+          <h1>首页</h1>
+          {summary && <span class="m-summary">{summary}</span>}
+        </div>
+        <button class="icon-btn badge-btn" onClick={props.onFeed} aria-label="全局动态">
+          <Icon.bell />
+          {!!props.feedCount && <span class="badge-num">{props.feedCount > 99 ? '99+' : props.feedCount}</span>}
+        </button>
+        <button class="icon-btn" onClick={props.onStats} aria-label="服务器资源">
+          <Icon.gauge />
+        </button>
+        <button class="icon-btn" onClick={props.onFiles} aria-label="文件浏览器">
+          <Icon.files />
+        </button>
+        <button class="icon-btn" onClick={() => props.onEditFolder(null)} aria-label="新建文件夹">
+          <Icon.folderPlus />
+        </button>
+        <button class="icon-btn" onClick={props.onMenu} aria-label="我的">
+          <Icon.user />
+        </button>
+      </header>
+      {recentDlg && <RecentModal minutes={recentMin} onPick={setRecentMin} onClose={() => setRecentDlg(false)} />}
+        <SideSwitch
+          side={side}
+          onPick={(k) => (setSide(k), setQuery(''), setAgentFilter('all'))}
+          projects={(props.projects || []).length}
+          sessions={(sessions || []).filter((s) => !inTeams.has(s.id)).length}
+          waiting={{ proj: (props.projects || []).some((p) => p.waitingCount > 0), sess: (sessions || []).some((s) => s.status === 'waiting' && !inTeams.has(s.id)) }}
+        />
+        {props.hostBanner && (
+          <button class="host-banner" onClick={props.onAdmin}>
+            有主机连不上，点此查看
+          </button>
+        )}
+      <Pager
+        side={side}
+        proj={
+          <div class="m-list">
+            {search()}
+            {projectList()}
+            {!!q && sessionList()}
+            {!q && !visibleProjects.length && (
+          <div class="side-empty">
+            <p>把几个 agent 组成一个团队，由负责人带着做一件事。</p>
+            <button type="button" class="primary" onClick={props.onNewProject}>
+              新建项目
+            </button>
+          </div>
+            )}
+            {none}
+          </div>
+        }
+        sess={
+          <div class="m-list">
+            {search()}
+            {agentTypes.length > 1 && (
+          <div class="agent-pills m-agent-pills" key="m-agent-pills" role="tablist" aria-label="按类型筛选">
+            <button key="all" type="button" class={`agent-pill ${activeAgentFilter === 'all' ? 'on' : ''}`} onClick={() => setAgentFilter('all')}>
+              全部 <span class="ap-n">{(sessions || []).length}</span>
+            </button>
+            {agentTypes.map((a) => (
+              <button key={a} type="button" class={`agent-pill ${a} ${activeAgentFilter === a ? 'on' : ''}`} onClick={() => setAgentFilter(activeAgentFilter === a ? 'all' : a)}>
+                <span class={`ap-dot ${a}`} />
+                {AGENT_LABEL[a]} <span class="ap-n">{agentCount(a)}</span>
+              </button>
+            ))}
+          </div>
+            )}
+            {sessions === null && <p class="dim pad">加载中…</p>}
+            {sessions?.length === 0 && <p class="dim pad">还没有会话，点右下角 ＋ 新建，或导入已有的 tmux 会话。</p>}
+            {!!q && projectList()}
+            {sessionList()}
+            {none}
+          </div>
+        }
+      />
       <NewMenu fab onNewSession={props.onNew} onNewProject={props.onNewProject} />
     </section>
   );

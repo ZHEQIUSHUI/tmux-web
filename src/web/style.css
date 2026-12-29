@@ -6022,8 +6022,8 @@ button,
   position: relative;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  margin: 0 10px 9px;
-  padding: 3px;
+  margin: 0 10px 7px;
+  padding: 2px;
   touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
@@ -6034,7 +6034,7 @@ button,
 .side-switch::before {
   content: '';
   position: absolute;
-  inset: 3px 50% 3px 3px;
+  inset: 2px 50% 2px 2px;
   border-radius: inherit;
   background: var(--panel);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.16);
@@ -6044,22 +6044,31 @@ button,
 .side-switch:active::before {
   scale: 0.96 0.92;
 }
-/* the list comes in from the side it was switched to */
-.slid-proj > :is(.side-projs, .side-empty) {
-  --from: -14px;
-  animation: slid 0.22s ease-out;
+/* the two pages under it, side by side */
+.pager {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  overflow: clip;
 }
-.slid-sess > :is(.folder, .folder-body, .m-section) {
-  --from: 14px;
-  animation: slid 0.22s ease-out;
+.pager-track {
+  display: flex;
+  width: 200%;
+  height: 100%;
+  transform: translateX(calc(var(--at) * -50%));
+  transition: transform 0.32s cubic-bezier(0.25, 0.8, 0.25, 1);
 }
-@keyframes slid {
-  from {
-    opacity: 0;
-    transform: translateX(var(--from));
-  }
+.page {
+  flex: none;
+  width: 50%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
-.side-switch.dragging::before {
+.sliding .pager-track {
+  transition: none;
+}
+.sliding .side-switch::before {
   transition: none;
 }
 .side-switch button {
@@ -6067,21 +6076,24 @@ button,
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 5px 0;
+  gap: 5px;
+  height: 22px;
+  min-height: 0;
+  padding: 0;
   border: 0;
   touch-action: pan-y;
   border-radius: inherit;
   background: transparent;
   color: var(--dim);
-  font-size: 13.5px;
+  font-size: 12.5px;
+  line-height: 1;
 }
 .side-switch .on {
   color: var(--text);
   font-weight: 600;
 }
 .side-switch span {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 400;
   color: var(--dim);
 }
@@ -6107,9 +6119,8 @@ button,
   .side-switch::before {
     transition: none;
   }
-  .slid-proj > *,
-  .slid-sess > * {
-    animation: none !important;
+  .pager-track {
+    transition: none;
   }
 }
 .side-proj {
@@ -7088,14 +7099,17 @@ button.danger-link {
 
 @media (max-width: 720px) {
   .side-switch {
-    margin: 0;
+    margin: 2px 14px 8px;
+  }
+  .m-home > .host-banner {
+    margin: 0 14px 8px;
   }
   .side-switch button {
-    padding: 8px 0;
-    font-size: 15.5px;
+    height: 28px;
+    font-size: 14px;
   }
   .side-switch span {
-    font-size: 13px;
+    font-size: 12.5px;
   }
   .side-proj {
     border: 1px solid var(--line);

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ProjectDetail, ProjectMemberInfo, ProjectSummary, ProjectTask, ProjectTaskPriority, ProjectTaskStatus, ProjectTimelineEntry, SessionInfo, Status } from './api';
 import { AGENT_LABEL, ago, STATUS_LABEL } from './lib';
 import { store } from './storage';
@@ -98,25 +98,31 @@ export function useSide(): [Side, (s: Side) => void] {
 
 /** 项目 or 会话: one at a time, each with its own groups. */
 export function SideSwitch({ side, onPick, projects, sessions, waiting }: { side: Side; onPick: (s: Side) => void; projects: number; sessions: number; waiting: Record<Side, boolean> }) {
-  // the thumb can be dragged too: it follows the finger and settles on the nearer side
-  const [at, setAt] = useState<number | null>(null);
+  // The thumb can be dragged too: it and the two pages below (.pager) follow the finger and settle on the nearer
+  // side. Where they are is --at on the element around them, set directly: no redraw of the lists while it moves.
+  const el = useRef<HTMLDivElement>(null);
+  const setAt = (at: number, dragging = false) => {
+    const around = el.current?.parentElement;
+    around?.style.setProperty('--at', String(at));
+    around?.classList.toggle('sliding', dragging);
+  };
   const from = useRef<{ x: number; w: number; id: number; moved: boolean } | null>(null);
   const base = side === 'sess' ? 1 : 0;
+  useLayoutEffect(() => setAt(base), [side]);
   const where = (x: number) => Math.min(1, Math.max(0, base + (x - from.current!.x) / from.current!.w));
   const end = (e: PointerEvent, settle: boolean) => {
     const f = from.current;
     if (!f || f.id !== e.pointerId) return;
-    if (f.moved && settle) {
-      const next: Side = where(e.clientX) >= 0.5 ? 'sess' : 'proj';
-      if (next !== side) onPick(next);
-    }
+    const next: Side = f.moved && settle ? (where(e.clientX) >= 0.5 ? 'sess' : 'proj') : side;
     from.current = null;
-    setAt(null);
+    if (!f.moved) return;
+    setAt(next === 'sess' ? 1 : 0);
+    if (next !== side) onPick(next);
   };
   return (
     <div
-      class={`side-switch${at !== null ? ' dragging' : ''}`}
-      style={{ '--at': at ?? base } as any}
+      ref={el}
+      class="side-switch"
       role="group"
       aria-label="看项目还是会话"
       // not a swipe of the page around it
@@ -134,7 +140,7 @@ export function SideSwitch({ side, onPick, projects, sessions, waiting }: { side
           // from here on it is a drag: the button under the finger gets no click
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
         }
-        setAt(where(e.clientX));
+        setAt(where(e.clientX), true);
       }}
       onPointerUp={(e) => end(e, true)}
       onPointerCancel={(e) => end(e, false)}
@@ -151,6 +157,22 @@ export function SideSwitch({ side, onPick, projects, sessions, waiting }: { side
           {side !== k && waiting[k] && <i class="dot waiting" title="有人在等你" />}
         </button>
       ))}
+    </div>
+  );
+}
+
+/** The two pages side by side, both kept as they are (scrolled, folded): switching slides them past. */
+export function Pager({ side, proj, sess }: { side: Side; proj: any; sess: any }) {
+  return (
+    <div class="pager">
+      <div class="pager-track">
+        <div class="page" inert={side !== 'proj'}>
+          {proj}
+        </div>
+        <div class="page" inert={side !== 'sess'}>
+          {sess}
+        </div>
+      </div>
     </div>
   );
 }
