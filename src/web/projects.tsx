@@ -102,6 +102,14 @@ const FALLBACK_ROLES: ProjectRolePreset[] = [
     duty: '负责沉淀和维护团队共享信息库（IP、端口、密钥、账号密码、环境路径与接口约定），协助成员随时检索并防止敏感信息误提交。',
   },
   {
+    key: 'release',
+    title: '发布管理员',
+    badge: '发布',
+    defaultAgent: 'codex',
+    defaultWorktree: false,
+    duty: '负责发布和部署：测试通过后打包、写版本号和更新说明、上传或上线，发完确认真的能用，并记下退回上一版的办法。不改业务代码，发现问题退回给开发。',
+  },
+  {
     key: 'custom',
     title: '自定义角色',
     badge: '自定义',
@@ -315,7 +323,7 @@ function buildMemberArgs(agent: ProjectAgent, skipConfirm: boolean, extraArgs: s
 const devLimitOptions = (now: string) => [...new Set(['1', '2', '3', '5', '8', '12', now])].sort((a, b) => Number(a) - Number(b));
 
 /** Those who build may start subagents; who only manages or keeps records has no need to (the server has the same rule). */
-const roleSpawns = (keys: ProjectRoleKey[]) => keys.some((k) => k !== 'pm' && k !== 'info');
+const roleSpawns = (keys: ProjectRoleKey[]) => keys.some((k) => k !== 'pm' && k !== 'info' && k !== 'release');
 
 const DUTIES: { key: ProjectRoleKey; label: string }[] = [
   { key: 'pm', label: '项目管理' },
@@ -325,6 +333,7 @@ const DUTIES: { key: ProjectRoleKey; label: string }[] = [
   { key: 'ui', label: '界面' },
   { key: 'ops', label: '运维' },
   { key: 'research', label: '调研' },
+  { key: 'release', label: '发布' },
   { key: 'info', label: '信息管理' },
 ];
 

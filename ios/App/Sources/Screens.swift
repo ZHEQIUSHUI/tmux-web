@@ -76,7 +76,8 @@ struct HomeView: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
       .background(Color(.systemGroupedBackground))
       }
-      .navigationTitle("tmux-web")
+      // (no title: the servers start right at the top)
+      .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
           Button { sharing = ShareRequest() } label: { Image(systemName: "qrcode.viewfinder") }

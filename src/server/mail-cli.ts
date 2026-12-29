@@ -15,7 +15,7 @@ tw：和 tmux-web 里的其他 agent 会话互相发消息与团队协作
   tw team                                               查看项目成员、状态与待办数
   tw broadcast [--now] "内容"                           向全员广播（要有这项权限）
   tw report [--title "标题"] "内容"                     向用户发送重要进展汇报（弹窗提醒）
-  tw hire [名字] --why 原因 [--role 开发,测试,界面,运维,调研,信息管理,架构] [--duty 职责] [--agent claude|codex|agy]
+  tw hire [名字] --why 原因 [--role 开发,测试,界面,运维,调研,信息管理,架构,发布] [--duty 职责] [--agent claude|codex|agy]
                                                         增加一名成员，--role 不写就是开发（要有这项权限）
   tw dismiss <名称>                                     裁掉自己增加的成员，会话和代码保留
   tw board                                              查看项目看板：概况、每个成员在做什么、任务数

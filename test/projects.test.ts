@@ -108,11 +108,11 @@ async function makeScreen(lines = [SEP, '❯ ', SEP]) {
   return s;
 }
 
-test('presets & templates include 9 roles (including info) and the team templates', () => {
+test('presets & templates include 10 roles (including info and release) and the team templates', () => {
   const { roles, templates } = getProjectPresets();
-  assert.equal(roles.length, 9);
+  assert.equal(roles.length, 10);
   const byKey = new Map(roles.map((r) => [r.key, r]));
-  for (const k of ['pm', 'architect', 'dev', 'qa', 'ui', 'ops', 'research', 'info', 'custom'] as const) {
+  for (const k of ['pm', 'architect', 'dev', 'qa', 'ui', 'ops', 'research', 'info', 'release', 'custom'] as const) {
     assert.ok(byKey.has(k), `missing role ${k}`);
   }
   assert.equal(byKey.get('dev')!.defaultWorktree, true);
@@ -870,6 +870,15 @@ test('a team of one lead: it takes on whom it needs, as asked or on its own, no 
     assert.match(told(info.sessionId), /信息看板由你维护/);
     await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [dev.id] });
     assert.match(told(dev.sessionId), /信息看板由「信息管理」维护/);
+
+    // releases are the lead's until somebody has that duty
+    await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [d.members[0].id] });
+    assert.match(told(lead.id), /发布由你负责/);
+    const rel = await hire({ role: '发布', agent: 'codex' });
+    assert.deepEqual([rel.roleKeys, rel.roleTitle, rel.worktreeBranch], [['release'], '发布', '']);
+    assert.match(told(rel.sessionId), /发布由你负责/);
+    await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [d.members[0].id] });
+    assert.match(told(lead.id), /发布由「发布」负责/);
 
     // the board: the lead keeps it, everybody may look
     const at = (id: number) => q.sessionById.get(id)!;

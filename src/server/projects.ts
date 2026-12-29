@@ -262,6 +262,14 @@ export const ROLE_PRESETS: ProjectRolePreset[] = [
     duty: '负责维护项目的关键持久化信息（IP、端口、主机名、API Key/Token、账号密码、环境路径、接口约定与踩坑记录），通过 tw info set/get/list/del 及时沉淀到项目信息库；当其他成员经历 /compact 或重启丢失上下文时，快速准确地回复他们的查询，并提醒团队不要把密钥提交到 Git。',
   },
   {
+    key: 'release',
+    title: '发布管理员',
+    badge: '发布',
+    defaultAgent: 'codex',
+    defaultWorktree: false,
+    duty: '负责发布和部署：测试通过后打包、写版本号和更新说明、上传或上线，发完确认真的能用，并记下退回上一版的办法。不改业务代码，发现问题退回给开发。',
+  },
+  {
     key: 'custom',
     title: '自定义角色',
     badge: '自定义',
@@ -454,7 +462,7 @@ export function argsWithSubagents(agent: string, args: string, allowed: boolean)
 }
 
 /** The duties by name; the key 'custom' stands for none of them. */
-const DUTY_ZH: Record<ProjectRoleKey, string> = { pm: '项目管理', architect: '架构', dev: '开发', qa: '测试', ui: '界面', ops: '运维', research: '调研', info: '信息管理', custom: '自定义' };
+const DUTY_ZH: Record<ProjectRoleKey, string> = { pm: '项目管理', architect: '架构', dev: '开发', qa: '测试', ui: '界面', ops: '运维', research: '调研', info: '信息管理', release: '发布', custom: '自定义' };
 const rolesOf = (m: ProjectMemberRow): ProjectRoleKey[] => (m.role_keys ? (m.role_keys.split(',') as ProjectRoleKey[]) : [m.role_key]);
 const dutiesOf = (m: ProjectMemberRow) => rolesOf(m).map((k) => DUTY_ZH[k] ?? k).join('、');
 function cleanRoles(keys: unknown, key: unknown): ProjectRoleKey[] {
@@ -477,8 +485,8 @@ function ensureLead(projectId: number) {
 }
 
 /** What a member may take on; not another manager. */
-const HIREABLE: ProjectRoleKey[] = ['dev', 'ui', 'qa', 'ops', 'research', 'info', 'architect'];
-const ROLE_WORDS: Record<string, ProjectRoleKey> = { 前端: 'ui', 信息: 'info', 信息管理员: 'info', 架构师: 'architect', 开发员: 'dev', 开发人员: 'dev', 监控: 'ops', 设计: 'ui', 后端: 'dev', 算法: 'dev', 验证: 'qa' };
+const HIREABLE: ProjectRoleKey[] = ['dev', 'ui', 'qa', 'ops', 'research', 'info', 'architect', 'release'];
+const ROLE_WORDS: Record<string, ProjectRoleKey> = { 前端: 'ui', 信息: 'info', 信息管理员: 'info', 架构师: 'architect', 开发员: 'dev', 开发人员: 'dev', 监控: 'ops', 发布管理员: 'release', 发布管理: 'release', 设计: 'ui', 后端: 'dev', 算法: 'dev', 验证: 'qa' };
 /** How many the members may have taken on at a time, in the whole team. */
 const devLimitOf = (proj: ProjectRow) => proj.dev_limit || 5;
 const minutes = (v: unknown, was: number) => (v !== undefined && Number.isFinite(Number(v)) ? Math.min(1440, Math.max(0, Math.round(Number(v)))) : was);
@@ -493,7 +501,7 @@ function maySpawn(m: ProjectMemberRow, sess: SessionRow | undefined): boolean {
 
 // ---------- validation & formatting helpers ----------
 
-const VALID_ROLES = new Set<ProjectRoleKey>(['pm', 'architect', 'dev', 'qa', 'ui', 'ops', 'research', 'info', 'custom']);
+const VALID_ROLES = new Set<ProjectRoleKey>(['pm', 'architect', 'dev', 'qa', 'ui', 'ops', 'research', 'info', 'release', 'custom']);
 const VALID_AGENTS = new Set<'agy' | 'claude' | 'codex'>(['agy', 'claude', 'codex']);
 const VALID_STATUSES = new Set<ProjectStatus>(['active', 'paused', 'archived']);
 const VALID_TASK_STATUSES = new Set<ProjectTaskStatus>(['todo', 'doing', 'review', 'blocked', 'done']);
@@ -1043,6 +1051,8 @@ async function writeProjectDocs(projId: number): Promise<void> {
 function permsText(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]): string[] {
   const lead = leadOf(members);
   const keeper = keeperOf(members);
+  // releases: whoever has the duty, else the lead
+  const releaser = members.find((x) => x.session_id !== null && rolesOf(x).includes('release')) ?? lead;
   return [
     lead && lead.id !== m.id
       ? `- 主联系人（PM）是「${lead.role_title}」：进展和问题告诉它，由它统一向用户汇报`
@@ -1055,6 +1065,11 @@ function permsText(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMember
         : !lead || lead.id === m.id
           ? ['- 现在没有信息管理员：重要的地址、账号、约定由你用 tw info set 记进信息看板']
           : []),
+    ...(releaser?.id === m.id || rolesOf(m).includes('release')
+      ? ['- 发布由你负责：测试通过才能发；写清版本号和更新说明；发完确认真的能用，并记下怎么退回上一版。对外公开发布、更新正在使用的服务之前，先用 tw report 征得用户同意']
+      : releaser && lead?.id === m.id
+        ? [`- 发布由「${releaser.role_title}」负责：要发布时把已验证的提交号和改动告诉它，不用自己发`]
+        : []),
     ...(m.patrol_min > 0 ? [`- 定时巡检：有未完成的任务时，每 ${m.patrol_min} 分钟提醒你检查一次`] : []),
     ...(m.can_staff ? [`- 可以增减人员：${staffingRule(devLimitOf(proj))}`] : []),
     ...(m.can_broadcast ? ['- 可以全员广播：`~/.local/bin/tw broadcast "内容"`，每人都要花一份额度，少用'] : []),

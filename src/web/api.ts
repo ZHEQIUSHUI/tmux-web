@@ -105,7 +105,7 @@ export interface Notice {
 }
 
 export type ProjectStatus = 'active' | 'paused' | 'archived';
-export type ProjectRoleKey = 'pm' | 'architect' | 'dev' | 'qa' | 'ui' | 'ops' | 'research' | 'info' | 'custom';
+export type ProjectRoleKey = 'pm' | 'architect' | 'dev' | 'qa' | 'ui' | 'ops' | 'research' | 'info' | 'release' | 'custom';
 export type ProjectTaskStatus = 'todo' | 'doing' | 'review' | 'blocked' | 'done';
 export type ProjectTaskPriority = 'high' | 'medium' | 'low';
 export type ProjectEventKind = 'meeting' | 'broadcast' | 'report' | 'decision' | 'system';
