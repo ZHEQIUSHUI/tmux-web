@@ -59,6 +59,7 @@ import {
   agentHire,
   agentRole,
   broadcastProject,
+  sayToMember,
   createProject,
   createTask,
   deleteProject,
@@ -806,16 +807,7 @@ route('POST', '/_tw/api/sessions/:id/input', async (req, res, [id]) => {
     if (!live.alive) throw new HttpError(409, 'session 已停止');
     if (text) await live.clearPromptInput();
     if (text && submit) {
-      // Claude Code's Ctrl+X Ctrl+S: into the conversation right away, not queued behind the current turn.
-      // AGY: Enter queues the prompt, then Alt+M ("alt+m to send immediately") dispatches it immediately.
-      const keys = now && live.row.agent === 'claude' ? ['C-x', 'C-s'] : ['Enter'];
-      await backend.submit(live.target, text, keys);
-      markSent();
-      await live.confirmSubmitted(keys);
-      if (now && live.row.agent === 'agy') {
-        await new Promise((r) => setTimeout(r, 140));
-        await backend.keys(live.target, ['M-m']);
-      }
+      await live.submitText(text, now, markSent);
     } else if (text) {
       await backend.paste(live.target, text);
       markSent();
@@ -1069,6 +1061,10 @@ route('DELETE', '/_tw/api/projects/:id/members/:memberId', async (req, res, [id,
 
 route('POST', '/_tw/api/projects/:id/broadcast', async (req, res, [id]) => {
   sendJson(req, res, 200, await broadcastProject(requireUser(req), Number(id), await readJson(req)));
+});
+
+route('POST', '/_tw/api/projects/:id/say', async (req, res, [id]) => {
+  sendJson(req, res, 200, await sayToMember(requireUser(req), Number(id), await readJson(req)));
 });
 
 route('POST', '/_tw/api/projects/:id/status', async (req, res, [id]) => {

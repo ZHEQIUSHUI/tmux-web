@@ -7161,6 +7161,9 @@ button.danger-link {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.say-last.sent {
+  color: var(--accent);
+}
 .say-last time {
   flex: none;
 }

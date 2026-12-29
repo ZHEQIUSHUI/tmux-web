@@ -821,6 +821,20 @@ export class LiveSession extends EventEmitter {
     await new Promise((r) => setTimeout(r, 150));
   }
 
+  /** Type a message in and send it (inside serializeInput). `now`: into the turn that is running, not behind it. */
+  async submitText(text: string, now: boolean, markSent: () => void): Promise<void> {
+    // Claude Code's Ctrl+X Ctrl+S: into the conversation right away, not queued behind the current turn.
+    // AGY: Enter queues the prompt, then Alt+M ("alt+m to send immediately") dispatches it immediately.
+    const keys = now && this.row.agent === 'claude' ? ['C-x', 'C-s'] : ['Enter'];
+    await backend.submit(this.target, text, keys);
+    markSent();
+    await this.confirmSubmitted(keys);
+    if (now && this.row.agent === 'agy') {
+      await new Promise((r) => setTimeout(r, 140));
+      await backend.keys(this.target, ['M-m']);
+    }
+  }
+
   /**
    * After a message and Enter went into Claude Code / AGY: if the text still sits in its input box
    * (the Enter came before the TUI had taken the paste in, and became a new line), press Enter again,

@@ -456,7 +456,29 @@ async function lookAround(host: Host, cwd: string): Promise<{ git: boolean; agen
   return { git: has.has('HAS:git'), agents: PROGRAMS.filter((a) => has.has(`HAS:${a}`)) };
 }
 
+/** The person's own words into a member's session, as if typed there. Refuses where Enter would do something else. */
+async function typeInto(sess: SessionRow, text: string, urgent: boolean, clientMsgId?: string): Promise<{ dedup: boolean }> {
+  const live = getLive(sess.id);
+  const ready = async () => {
+    if (!live?.alive || !live.screen) throw new HttpError(409, `会话「${sess.name}」没有连上，没有发出去`);
+    if (live.status === 'waiting') throw new HttpError(409, '它正在等你确认，没有发出去。先打开它的对话处理一下');
+    await live.screen.flush();
+    if (live.screen?.promptBox() === 'none') throw new HttpError(409, '没有看到它的输入框，没有发出去。先打开它的对话看看');
+    return live;
+  };
+  const l = await ready();
+  const res = await l.serializeInput(clientMsgId, async (markSent) => {
+    await ready();
+    l.onUserInput();
+    await l.clearPromptInput();
+    // AGY reads what is typed while it works only when told to; the others do at their next step
+    await l.submitText(text, l.status === 'busy' && (urgent || sess.agent === 'agy'), markSent);
+  });
+  return res;
+}
+
 const defaultSessionOps = {
+  typeInto,
   lookAround,
   createSession,
   deleteSession,
@@ -2043,6 +2065,40 @@ export async function agentDismiss(senderRow: SessionRow, ref: string) {
 }
 
 // ---------- broadcast / meeting / status / sync-pm ----------
+
+/** The person talks to one member: their words as they are, not wrapped as a notice and not queued. */
+export async function sayToMember(
+  user: UserRow,
+  projectId: number,
+  input: { memberId?: number; title?: string; text?: string; urgent?: boolean; clientMsgId?: string },
+): Promise<{ ok: true; detail: ProjectDetail }> {
+  const proj = projectFor(user, projectId);
+  const text = String(input.text || '').trim().slice(0, 10_000);
+  if (!text) throw new HttpError(400, '内容不能为空');
+  const member = q.projectMembers.all(proj.id).find((m) => m.id === Number(input.memberId));
+  const sess = member?.session_id ? q.sessionById.get(member.session_id) : undefined;
+  if (!member || !sess) throw new HttpError(400, '没有可发送的成员会话');
+  const clientMsgId = typeof input.clientMsgId === 'string' ? input.clientMsgId.slice(0, 128) : undefined;
+  const { dedup } = await sessionOps.typeInto(sess, text, !!input.urgent, clientMsgId);
+  if (!dedup) {
+    const now = Date.now();
+    if (proj.status === 'paused') {
+      q.setProjectStatus.run('active', now, proj.id);
+      budgetNotified.delete(proj.id);
+    } else q.touchProject.run(now, proj.id);
+    q.insertProjectEvent.run({
+      project_id: proj.id,
+      kind: 'broadcast',
+      title: String(input.title || '').trim().slice(0, 100) || `发给「${member.role_title}」`,
+      content: text,
+      from_name: '用户',
+      targets: JSON.stringify([sess.name]),
+      created_at: now,
+    });
+    hub.emit('list');
+  }
+  return { ok: true, detail: getProjectDetail(user, proj.id) };
+}
 
 export async function broadcastProject(
   user: UserRow,

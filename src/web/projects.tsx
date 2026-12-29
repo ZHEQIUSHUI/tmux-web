@@ -8,7 +8,6 @@ import {
   type AutoContinueConfig,
   type Me,
   type ProjectDetail, type ProjectSummary,
-  type ProjectEvent,
   type ProjectKvEntry,
   type ProjectMemberInfo,
   type ProjectRoleKey,
@@ -22,6 +21,7 @@ import {
   type Status,
 } from './api';
 import { useHosts } from './dialogs';
+import { newClientMsgId } from './send-queue';
 import { Quota } from './quota';
 import { AGENT_LABEL, STATUS_LABEL, ago, relTime, shortPath } from './lib';
 import { CopyBtn, Icon, Modal } from './ui';
@@ -1632,7 +1632,9 @@ export function ProjectView({
   const [meeting, setMeeting] = useState(false);
   const [composeText, setComposeText] = useState('');
   const [picked, setPicked] = useState<number[]>([]);
-  const [sentTo, setSentTo] = useState('');
+  const [sentTo, setSentTo] = useState<{ text: string; sessionId?: number } | null>(null);
+  /** the same words sent again after an error count as one message */
+  const sayId = useRef({ text: '', id: '' });
   const [urgent, setUrgent] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendErr, setSendErr] = useState('');
@@ -1854,10 +1856,9 @@ export function ProjectView({
     if (asked.includes(what)) return;
     setAsked((a) => [...a, what]);
     try {
-      await api('POST', `/_tw/api/projects/${projectId}/broadcast`, {
-        mode: 'broadcast',
+      await api('POST', `/_tw/api/projects/${projectId}/say`, {
         title: what === 'board' ? '更新看板' : '整理信息看板',
-        memberIds: [who.id],
+        memberId: who.id,
         text:
           what === 'board'
             ? '请按现在的实际情况更新看板：核对任务的状态和执行人，更新概况；再看看放的内容适不适合这个项目，用 tw board set --show 和 tw board add/del 增减。更新完不用汇报。'
@@ -1878,21 +1879,23 @@ export function ProjectView({
     setSending(true);
     setSendErr('');
     try {
-      const res = await api<{ ok: true; sent: number; event: ProjectEvent; detail: ProjectDetail }>(
-        'POST',
-        `/_tw/api/projects/${projectId}/broadcast`,
-        {
-          mode: meeting ? 'meeting' : 'broadcast',
-          text,
-          memberIds: recipients,
-          urgent: urgent || undefined,
-        },
-      );
+      const key = `${lead?.sessionId}:${text}`;
+      if (sayId.current.text !== key) sayId.current = { text: key, id: newClientMsgId() };
+      const res = meeting
+        ? await api<{ detail: ProjectDetail }>('POST', `/_tw/api/projects/${projectId}/broadcast`, { mode: 'meeting', text, memberIds: recipients })
+        : await api<{ detail: ProjectDetail }>('POST', `/_tw/api/projects/${projectId}/say`, {
+            memberId: lead!.id,
+            text,
+            urgent: urgent || undefined,
+            clientMsgId: sayId.current.id,
+          });
+      sayId.current = { text: '', id: '' };
       if (res.detail) setDetail(res.detail);
       else await load(true);
       setComposeText('');
-      setSentTo(meeting ? `${recipients.length} 人开会，结论由负责人汇报` : `已发给「${lead?.roleTitle}」`);
-      setTimeout(() => setSentTo(''), 8000);
+      const done = meeting ? { text: `${recipients.length} 人开会，结论会出现在消息记录里` } : { text: `已发给「${lead!.roleTitle}」，点这里看它的回复`, sessionId: lead!.sessionId! };
+      setSentTo(done);
+      setTimeout(() => setSentTo((s) => (s === done ? null : s)), 20_000);
       setMeeting(false);
       setUrgent(false);
       setPicked([]);
@@ -2598,10 +2601,10 @@ const missed = tell.length - res.sent - res.same;
 
       {tab !== 'settings' && (
         <form class={`say${meeting ? ' meeting' : ''}`} onSubmit={sendBroadcast}>
-          {tab === 'over' && !meeting && (sentTo || lastReport) && (
-            <button type="button" class="say-last" onClick={() => setTab('collab')}>
+          {!meeting && (sentTo || (tab === 'over' && lastReport)) && (
+            <button type="button" class={`say-last${sentTo ? ' sent' : ''}`} onClick={() => (sentTo?.sessionId ? onOpenSession(sentTo.sessionId) : setTab('collab'))}>
               {sentTo ? (
-                <span>{sentTo}，回复会出现在消息记录里</span>
+                <span>{sentTo.text}</span>
               ) : (
                 <>
                   <span>最近汇报：{lastReport!.title || lastReport!.text.split('\n')[0]}</span>
@@ -2648,7 +2651,7 @@ const missed = tell.length - res.sent - res.same;
               {sending ? '发送中' : meeting ? `开会（${recipients.length} 人）` : '发送'}
             </button>
           </div>
-          {!meeting && lead && stateOf(lead).status === 'busy' && composeText.trim() && (
+          {!meeting && lead?.agent === 'claude' && stateOf(lead).status === 'busy' && composeText.trim() && (
             <label class="proj-check">
               <input type="checkbox" checked={urgent} onChange={(e) => setUrgent((e.target as HTMLInputElement).checked)} />
               <span>它正在忙，不等它忙完，现在就告诉它</span>

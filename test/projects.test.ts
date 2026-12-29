@@ -22,6 +22,7 @@ import {
   agentTasks,
   agentTeam,
   broadcastProject,
+  sayToMember,
   createProject,
   createTask,
   deleteProject,
@@ -682,6 +683,24 @@ test('messages to the team: one member can be asked to report, and in a group on
     assert.match(last(pm), /项目目标：新目标/);
     assert.ok(!/tw board|你的职责/.test(last(pm)));
     assert.match(fs.readFileSync(path.join(workDir, '.tw-project', 'PROJECT.md'), 'utf8'), /只测手机端/);
+
+    // to one member: the person's own words, typed in, no notice around them and nothing queued
+    const typed: [number, string, boolean][] = [];
+    setProjectSessionOpsForTest({ typeInto: async (s, t, u) => (typed.push([s.id, t, u]), { dedup: typed.length > 1 }) });
+    const mails = () => (db.prepare('select count(*) n from agent_mail').get() as { n: number }).n;
+    const mailsBefore = mails();
+    const said = await sayToMember(user, d.id, { memberId: pm.id, text: ' 先做登录 ' });
+    assert.deepEqual(typed, [[pm.sessionId, '先做登录', false]]);
+    assert.equal(mails(), mailsBefore);
+    const mine = (x: typeof said) => x.detail.timeline.filter((e) => e.text === '先做登录').length;
+    assert.equal(mine(said), 1);
+    assert.equal(mine(await sayToMember(user, d.id, { memberId: pm.id, text: '先做登录' })), 1, 'a repeat of the same send is noted once');
+    await assert.rejects(() => sayToMember(user, d.id, { memberId: pm.id, text: ' ' }), /不能为空/);
+    await assert.rejects(() => sayToMember(user, d.id, { memberId: 999999, text: 'x' }), /没有可发送/);
+    setProjectSessionOpsForTest({ typeInto: async () => { throw new Error('没有发出去'); } });
+    await assert.rejects(() => sayToMember(user, d.id, { memberId: pm.id, text: '没到' }), /没有发出去/);
+    assert.ok(!getProjectDetail(user, d.id).timeline.some((e) => e.text === '没到'), 'what did not get there is not noted');
+    installMockSessions();
 
     await broadcastProject(user, d.id, { mode: 'meeting', text: '选哪个方案' });
     assert.match(last(pm), /由你汇总：其他 2 人/);
