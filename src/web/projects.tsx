@@ -656,7 +656,7 @@ export function NewProjectModal({
           </div>
 
           <div class="proj-tpl-strip" role="group" aria-label="团队模板">
-            {templates.map((t) => (
+            {templates.filter((t) => t.id !== 'custom').map((t) => (
               <button
                 type="button"
                 key={t.id}
@@ -672,6 +672,12 @@ export function NewProjectModal({
               <span class="proj-tpl-name">自定义</span>
             </button>
           </div>
+          {selectedTpl !== 'custom' && (
+            <p class="dim small proj-tpl-desc">
+              {templates.find((t) => t.id === selectedTpl)?.desc}
+              {members.some((m) => m.useWorktree) && '。开发成员各用独立分支，工作目录要是 Git 仓库'}
+            </p>
+          )}
 
           <div class="proj-roster-list">
             {members.map((m) => (

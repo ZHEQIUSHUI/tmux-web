@@ -93,7 +93,7 @@ async function makeScreen(lines = [SEP, '❯ ', SEP]) {
   return s;
 }
 
-test('presets & templates include 9 roles (including info) and 4 templates', () => {
+test('presets & templates include 9 roles (including info) and the team templates', () => {
   const { roles, templates } = getProjectPresets();
   assert.equal(roles.length, 9);
   const byKey = new Map(roles.map((r) => [r.key, r]));
@@ -110,8 +110,14 @@ test('presets & templates include 9 roles (including info) and 4 templates', () 
 
   assert.deepEqual(
     templates.map((t) => t.id),
-    ['lean3', 'fullstack5', 'ml-lab', 'custom'],
+    ['infer-backend', 'model-port', 'multi-app', 'vision-lab', 'parity', 'article', 'lean3', 'fullstack5', 'ml-lab', 'custom'],
   );
+  for (const t of templates.filter((x) => x.id !== 'custom')) {
+    assert.equal(t.members.filter((m) => m.roleKey === 'pm').length, 1, `${t.id}: one lead`);
+    assert.equal(new Set(t.members.map((m) => m.roleTitle)).size, t.members.length, `${t.id}: titles differ`);
+    for (const m of t.members) assert.ok(m.duty.length > 20 && m.duty.length <= 2000 && m.roleTitle.length <= 40, `${t.id}/${m.roleTitle}`);
+  }
+  assert.ok(!templates.find((t) => t.id === 'article')!.members.some((m) => m.useWorktree), 'works outside a git repository');
   assert.equal(templates.find((t) => t.id === 'lean3')!.members.length, 3);
   assert.ok(templates.find((t) => t.id === 'fullstack5')!.members.some((m) => m.roleKey === 'info'));
   assert.ok(templates.find((t) => t.id === 'ml-lab')!.members.some((m) => m.roleKey === 'info'));

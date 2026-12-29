@@ -5537,6 +5537,9 @@ button,
   font-size: 11px;
   opacity: 0.72;
 }
+.proj-tpl-desc {
+  margin: 0;
+}
 
 .proj-roster-list {
   display: flex;
