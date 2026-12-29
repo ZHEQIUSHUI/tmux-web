@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, type Folder, type Notice, type Me, type ProjectSummary, type SessionInfo, type Status } from './api';
 import { AGENT_LABEL, LAYOUT_LABEL, STATUS_LABEL, ago, coarsePointer, layoutPref, setLayout, shortPath, store, type LayoutPref } from './lib';
 import { prefetchAll, prefetchChat } from './chat';
@@ -458,6 +458,99 @@ function ProjectSection({
   );
 }
 
+function NewMenu({
+  onNewSession,
+  onNewProject,
+  fab = false,
+}: {
+  onNewSession: () => void;
+  onNewProject?: () => void;
+  fab?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: Event) => {
+      if (wrap.current && !wrap.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  if (!onNewProject) {
+    return fab ? (
+      <button class="fab" onClick={onNewSession} aria-label="新建会话">
+        <Icon.plus />
+      </button>
+    ) : (
+      <button class="primary small-btn" onClick={onNewSession}>
+        ＋ 新建
+      </button>
+    );
+  }
+
+  return (
+    <div class={`new-menu${fab ? ' fab-menu' : ''}`} ref={wrap}>
+      {fab ? (
+        <button
+          type="button"
+          class={`fab${open ? ' open' : ''}`}
+          onClick={() => setOpen((v) => !v)}
+          aria-label="新建"
+          aria-expanded={open}
+        >
+          <Icon.plus />
+        </button>
+      ) : (
+        <button
+          type="button"
+          class={`primary small-btn new-menu-btn${open ? ' open' : ''}`}
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+        >
+          ＋ 新建 <span class="new-menu-caret">▾</span>
+        </button>
+      )}
+      {open && (
+        <div class={`new-menu-pop${fab ? ' up' : ''}`} role="menu">
+          <button
+            type="button"
+            class="new-menu-item"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onNewSession();
+            }}
+          >
+            <b>会话</b>
+            <span class="dim small">单个 AGY / Claude / Codex / Shell</span>
+          </button>
+          <button
+            type="button"
+            class="new-menu-item"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onNewProject();
+            }}
+          >
+            <b>项目</b>
+            <span class="dim small">多 Agent 角色团队协作</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Sidebar(props: {
   me: Me;
   hostBanner: boolean;
@@ -614,14 +707,7 @@ export function Sidebar(props: {
         <button class="icon-btn" onClick={() => props.onEditFolder(null)} aria-label="新建文件夹" title="新建文件夹">
           <Icon.folderPlus />
         </button>
-        {props.onNewProject && (
-          <button class="small-btn proj-new-btn" onClick={props.onNewProject} title="新建团队协作项目">
-            + 项目
-          </button>
-        )}
-        <button class="primary small-btn" onClick={props.onNew}>
-          ＋ 新建
-        </button>
+        <NewMenu onNewSession={props.onNew} onNewProject={props.onNewProject} />
       </div>
       {props.hostBanner && (
         <button class="host-banner" onClick={props.onAdmin}>
@@ -845,11 +931,6 @@ export function MobileHome(props: {
         <button class="icon-btn" onClick={() => props.onEditFolder(null)} aria-label="新建文件夹">
           <Icon.folderPlus />
         </button>
-        {props.onNewProject && (
-          <button class="small-btn proj-new-btn" onClick={props.onNewProject} title="新建团队协作项目">
-            + 项目
-          </button>
-        )}
         <button class="icon-btn" onClick={props.onMenu} aria-label="我的">
           <Icon.user />
         </button>
@@ -928,9 +1009,7 @@ export function MobileHome(props: {
           );
         })}
       </div>
-      <button class="fab" onClick={props.onNew} aria-label="新建会话">
-        <Icon.plus />
-      </button>
+      <NewMenu fab onNewSession={props.onNew} onNewProject={props.onNewProject} />
     </section>
   );
 }
