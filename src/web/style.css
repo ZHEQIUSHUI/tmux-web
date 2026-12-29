@@ -1979,6 +1979,7 @@ a.btn {
 /* phone home (session list) */
 .m-home {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -2012,6 +2013,7 @@ a.btn {
   -webkit-overflow-scrolling: touch;
   padding: 6px 14px calc(96px + env(safe-area-inset-bottom));
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   align-content: start;
 }
@@ -2035,6 +2037,7 @@ a.btn {
 }
 .m-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 .m-group {
@@ -6047,6 +6050,7 @@ button,
 /* the two pages under it, side by side */
 .pager {
   flex: 1;
+  min-width: 0; /* clipped, not scrolled: its content would set the width of all around it */
   min-height: 0;
   overflow: hidden;
   overflow: clip;
@@ -6061,6 +6065,7 @@ button,
 .page {
   flex: none;
   width: 50%;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
