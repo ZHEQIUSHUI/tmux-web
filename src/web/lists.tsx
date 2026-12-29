@@ -400,7 +400,7 @@ const projectDotClass = (p: ProjectSummary) =>
 
 const projectBadgeText = (p: ProjectSummary) =>
   p.status === 'paused'
-    ? '⏸ 暂停'
+    ? '已暂停'
     : `${p.busyCount}/${p.memberCount}${p.openTasks > 0 ? ` · ${p.openTasks}待办` : ''}`;
 
 function ProjectSection({

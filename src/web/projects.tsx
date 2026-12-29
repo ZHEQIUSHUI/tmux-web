@@ -29,6 +29,12 @@ const PROJECT_AGENTS: { value: ProjectAgent; label: string }[] = [
   { value: 'codex', label: 'Codex' },
 ];
 
+const AGENT_SHORT: Record<string, string> = {
+  agy: 'AGY',
+  claude: 'Claude',
+  codex: 'Codex',
+};
+
 const FALLBACK_ROLES: ProjectRolePreset[] = [
   {
     key: 'pm',
@@ -41,7 +47,7 @@ const FALLBACK_ROLES: ProjectRolePreset[] = [
   {
     key: 'architect',
     title: '架构师',
-    badge: 'ARCH',
+    badge: '架构',
     defaultAgent: 'claude',
     defaultWorktree: false,
     duty: '负责技术选型、接口契约与架构设计评审，避免实现分叉。',
@@ -49,7 +55,7 @@ const FALLBACK_ROLES: ProjectRolePreset[] = [
   {
     key: 'dev',
     title: '开发工程师',
-    badge: 'DEV',
+    badge: '开发',
     defaultAgent: 'codex',
     defaultWorktree: true,
     duty: '在独立分支实现功能与单元测试，完成后提交并通知测试验收。',
@@ -57,7 +63,7 @@ const FALLBACK_ROLES: ProjectRolePreset[] = [
   {
     key: 'qa',
     title: '测试工程师',
-    badge: 'QA',
+    badge: '测试',
     defaultAgent: 'claude',
     defaultWorktree: false,
     duty: '负责集成验证、边界用例测试与缺陷回归，追踪问题直至闭环。',
@@ -65,7 +71,7 @@ const FALLBACK_ROLES: ProjectRolePreset[] = [
   {
     key: 'ui',
     title: 'UI/前端设计',
-    badge: 'UI',
+    badge: '设计',
     defaultAgent: 'agy',
     defaultWorktree: true,
     duty: '负责界面布局、交互细节、移动端适配与视觉一致性打磨。',
@@ -73,7 +79,7 @@ const FALLBACK_ROLES: ProjectRolePreset[] = [
   {
     key: 'ops',
     title: '运维监控',
-    badge: 'OPS',
+    badge: '运维',
     defaultAgent: 'claude',
     defaultWorktree: false,
     duty: '负责构建部署、日志观测、性能与运行环境健康检查。',
@@ -81,7 +87,7 @@ const FALLBACK_ROLES: ProjectRolePreset[] = [
   {
     key: 'research',
     title: '调研分析',
-    badge: 'RES',
+    badge: '调研',
     defaultAgent: 'agy',
     defaultWorktree: false,
     duty: '负责资料调研、方案对比、实验指标分析与结论沉淀。',
@@ -89,7 +95,7 @@ const FALLBACK_ROLES: ProjectRolePreset[] = [
   {
     key: 'info',
     title: '信息管理员',
-    badge: 'INFO',
+    badge: '信息库',
     defaultAgent: 'claude',
     defaultWorktree: false,
     duty: '负责沉淀和维护团队共享信息库（IP、端口、密钥、账号密码、环境路径与接口约定），协助成员随时检索并防止敏感信息误提交。',
@@ -97,7 +103,7 @@ const FALLBACK_ROLES: ProjectRolePreset[] = [
   {
     key: 'custom',
     title: '自定义角色',
-    badge: 'CUSTOM',
+    badge: '自定义',
     defaultAgent: 'claude',
     defaultWorktree: false,
     duty: '根据项目需要承担专项任务并及时同步进展。',
@@ -106,7 +112,7 @@ const FALLBACK_ROLES: ProjectRolePreset[] = [
 
 const FALLBACK_TEMPLATES: ProjectTemplate[] = [
   {
-    id: 'lean-3',
+    id: 'lean3',
     name: '精简 3 人组',
     desc: 'PM + 开发 + 测试，适合中小型功能快速闭环',
     members: [
@@ -116,7 +122,7 @@ const FALLBACK_TEMPLATES: ProjectTemplate[] = [
     ],
   },
   {
-    id: 'fullstack-5',
+    id: 'fullstack5',
     name: '全栈研发 5 人组',
     desc: 'PM + 架构师 + 前后端开发 + 测试，适合复杂功能并行推进',
     members: [
@@ -128,27 +134,17 @@ const FALLBACK_TEMPLATES: ProjectTemplate[] = [
     ],
   },
   {
-    id: 'research-3',
+    id: 'ml-lab',
     name: '模型/实验研发组',
-    desc: 'PM + 调研分析 + 实验开发，适合算法探索与评测迭代',
+    desc: 'PM + 算法开发 + 实验监控 + 调研分析 + 信息管理员',
     members: [
       { roleKey: 'pm', roleTitle: '项目经理', agent: 'agy', useWorktree: false, duty: '统筹实验目标、阶段里程碑与结果汇报。' },
-      { roleKey: 'research', roleTitle: '调研分析', agent: 'agy', useWorktree: false, duty: '负责方案调研、评测指标设计与实验结果分析。' },
-      { roleKey: 'dev', roleTitle: '实验开发', agent: 'codex', useWorktree: true, worktreeBranch: 'exp/main', duty: '负责代码实现、实验脚本运行与数据记录。' },
+      { roleKey: 'dev', roleTitle: '算法开发', agent: 'codex', useWorktree: true, worktreeBranch: 'exp/main', duty: '负责代码实现、实验脚本运行与数据记录。' },
+      { roleKey: 'ops', roleTitle: '实验监控', agent: 'claude', useWorktree: false, duty: FALLBACK_ROLES[5].duty },
+      { roleKey: 'research', roleTitle: '调研分析', agent: 'agy', useWorktree: false, duty: FALLBACK_ROLES[6].duty },
+      { roleKey: 'info', roleTitle: '信息管理员', agent: 'agy', useWorktree: false, duty: FALLBACK_ROLES[7].duty },
     ],
   },
-];
-
-const QUICK_ADD_ROLES: { key: ProjectRoleKey; label: string }[] = [
-  { key: 'dev', label: '+ 开发' },
-  { key: 'qa', label: '+ 测试' },
-  { key: 'architect', label: '+ 架构师' },
-  { key: 'ui', label: '+ UI' },
-  { key: 'ops', label: '+ 运维监控' },
-  { key: 'research', label: '+ 调研' },
-  { key: 'info', label: '+ 信息管理员' },
-  { key: 'pm', label: '+ PM' },
-  { key: 'custom', label: '+ 自定义' },
 ];
 
 const KV_CATEGORIES = ['服务器/IP', '密钥/Token', '账号密码', '环境与路径', '接口与约定', '通用'];
@@ -168,16 +164,129 @@ const PRIORITY_LABEL: Record<ProjectTaskPriority, string> = {
 };
 
 const HEARTBEAT_OPTIONS = [
-  { value: 0, label: '关闭 (0)' },
-  { value: 15, label: '15 分钟' },
-  { value: 30, label: '30 分钟' },
-  { value: 60, label: '60 分钟' },
+  { value: 0, label: '关闭' },
+  { value: 15, label: '每 15 分钟' },
+  { value: 30, label: '每 30 分钟' },
+  { value: 60, label: '每 60 分钟' },
 ];
 
-function roleBadge(key: ProjectRoleKey, roles?: ProjectRolePreset[]): string {
-  const found = roles?.find((r) => r.key === key) ?? FALLBACK_ROLES.find((r) => r.key === key);
-  return found?.badge ?? key.toUpperCase();
-}
+// Uniform stroke vector icons (no emojis as structural chrome)
+const Svg = {
+  branch: () => (
+    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="4.5" cy="3.5" r="1.7" />
+      <circle cx="4.5" cy="12.5" r="1.7" />
+      <circle cx="11.5" cy="6.5" r="1.7" />
+      <path d="M4.5 5.2v5.6M11.5 8.2c0 2.1-1.6 3-7 3.2" />
+    </svg>
+  ),
+  pause: () => (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+      <rect x="3.5" y="3" width="3" height="10" rx="0.8" />
+      <rect x="9.5" y="3" width="3" height="10" rx="0.8" />
+    </svg>
+  ),
+  play: () => (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+      <path d="M4.5 3.1a.6.6 0 0 1 .9-.52l7.4 4.9a.6.6 0 0 1 0 1.04l-7.4 4.9a.6.6 0 0 1-.9-.52V3.1Z" />
+    </svg>
+  ),
+  refresh: () => (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M13.5 8a5.5 5.5 0 1 1-1.5-3.8M13.5 2.8v2.7h-2.7" />
+    </svg>
+  ),
+  plus: () => (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+      <path d="M8 3.2v9.6M3.2 8h9.6" />
+    </svg>
+  ),
+  close: () => (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+      <path d="M4 4l8 8M12 4l-8 8" />
+    </svg>
+  ),
+  report: () => (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="3" y="2.2" width="10" height="11.6" rx="1.6" />
+      <path d="M5.5 6h5M5.5 8.8h5M5.5 11.4h3" />
+    </svg>
+  ),
+  meeting: () => (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="5.5" cy="5.5" r="2.1" />
+      <circle cx="10.8" cy="6" r="1.7" />
+      <path d="M2.2 13c.4-2.1 1.7-3.2 3.3-3.2s2.9 1.1 3.3 3.2M9.8 10c1.4.2 2.5 1.1 2.9 3" />
+    </svg>
+  ),
+  broadcast: () => (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M2.5 9.5V6.5h2.6l5.4-3v9l-5.4-3H2.5Z" />
+      <path d="M12.6 5.6a3.4 3.4 0 0 1 0 4.8" />
+    </svg>
+  ),
+  mail: () => (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M2.5 4.2h11v7.2H7l-3 2v-2H2.5z" />
+    </svg>
+  ),
+  pin: () => (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M5.2 2.8h5.6l-.8 4.2 1.8 1.8H4.2L6 7zM8 8.8v4.7" />
+    </svg>
+  ),
+  eye: () => (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M1.8 8s2.3-4 6.2-4 6.2 4 6.2 4-2.3 4-6.2 4-6.2-4-6.2-4Z" />
+      <circle cx="8" cy="8" r="1.7" />
+    </svg>
+  ),
+  eyeOff: () => (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M2 2l12 12M6.7 6.7a1.8 1.8 0 0 0 2.6 2.6M4.2 4.6C2.7 5.7 1.8 8 1.8 8s2.3 4 6.2 4c1.3 0 2.5-.4 3.5-1M6.4 4.2c.5-.1 1-.2 1.6-.2 3.9 0 6.2 4 6.2 4s-.7 1.3-2 2.4" />
+    </svg>
+  ),
+  lock: () => (
+    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="3.2" y="7" width="9.6" height="6.8" rx="1.4" />
+      <path d="M5.4 7V5.2a2.6 2.6 0 0 1 5.2 0V7" />
+    </svg>
+  ),
+  edit: () => (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M11.2 2.4l2.4 2.4-7.6 7.6H3.6V10z" />
+    </svg>
+  ),
+  trash: () => (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M3 4.2h10M6.2 4.2V2.8h3.6v1.4M4.6 4.2l.6 9h5.6l.6-9" />
+    </svg>
+  ),
+  sliders: () => (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+      <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
+      <circle cx="5.5" cy="4.5" r="1.4" fill="var(--panel)" />
+      <circle cx="10.5" cy="8" r="1.4" fill="var(--panel)" />
+      <circle cx="7" cy="11.5" r="1.4" fill="var(--panel)" />
+    </svg>
+  ),
+  chevron: ({ open }: { open: boolean }) => (
+    <svg
+      viewBox="0 0 16 16"
+      width="12"
+      height="12"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      style={{ transform: open ? 'rotate(180deg)' : undefined, transition: 'transform 0.15s ease' }}
+      aria-hidden="true"
+    >
+      <path d="M4 6l4 4 4-4" />
+    </svg>
+  ),
+};
 
 function skipConfirmFlag(agent: ProjectAgent): string {
   return agent === 'codex' ? '--yolo' : '--dangerously-skip-permissions';
@@ -278,6 +387,8 @@ export function NewProjectModal({
   const [maxRounds, setMaxRounds] = useState('30');
   const [pmHeartbeatMin, setPmHeartbeatMin] = useState('0');
   const [showGuards, setShowGuards] = useState(false);
+  const [roleMenuOpen, setRoleMenuOpen] = useState(false);
+  const roleMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -302,6 +413,15 @@ export function NewProjectModal({
       off = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!roleMenuOpen) return;
+    const onDown = (e: Event) => {
+      if (roleMenuRef.current && !roleMenuRef.current.contains(e.target as Node)) setRoleMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [roleMenuOpen]);
 
   useEffect(() => {
     if (hosts?.length && hostId === null) {
@@ -341,14 +461,13 @@ export function NewProjectModal({
       return;
     }
     const tpl = templates.find((t) => t.id === tplId);
-    if (tpl) {
-      setMembers(tpl.members.map((m) => makeDraft(m)));
-    }
+    if (tpl) setMembers(tpl.members.map((m) => makeDraft(m)));
   };
 
   const addMember = (key: ProjectRoleKey) => {
     touchedMembersRef.current = true;
     setSelectedTpl('custom');
+    setRoleMenuOpen(false);
     const preset = roles.find((r) => r.key === key) ?? FALLBACK_ROLES.find((r) => r.key === key) ?? FALLBACK_ROLES[FALLBACK_ROLES.length - 1];
     const title = nextUniqueTitle(
       preset.title,
@@ -374,27 +493,6 @@ export function NewProjectModal({
     setMembers((prev) => prev.map((m) => (m.uid === uid ? { ...m, ...patch } : m)));
   };
 
-  const changeMemberRole = (uid: string, key: ProjectRoleKey) => {
-    touchedMembersRef.current = true;
-    const preset = roles.find((r) => r.key === key) ?? FALLBACK_ROLES.find((r) => r.key === key);
-    if (!preset) return;
-    setMembers((prev) => {
-      const others = prev.filter((x) => x.uid !== uid).map((x) => x.roleTitle);
-      return prev.map((m) =>
-        m.uid === uid
-          ? {
-              ...m,
-              roleKey: key,
-              roleTitle: nextUniqueTitle(preset.title, others),
-              agent: preset.defaultAgent,
-              useWorktree: preset.defaultWorktree,
-              duty: preset.duty,
-            }
-          : m,
-      );
-    });
-  };
-
   const removeMember = (uid: string) => {
     touchedMembersRef.current = true;
     setSelectedTpl('custom');
@@ -408,32 +506,13 @@ export function NewProjectModal({
 
     const trimmedName = name.trim();
     const trimmedCwd = cwd.trim();
-    if (!trimmedName) {
-      setErr('请填写项目名称');
-      return;
-    }
-    if (hostId === null) {
-      setErr('请选择运行主机');
-      return;
-    }
-    if (!trimmedCwd) {
-      setErr('请填写工作目录');
-      return;
-    }
-    if (members.length === 0) {
-      setErr('请至少添加一名团队成员');
-      return;
-    }
-    const emptyRole = members.find((m) => !m.roleTitle.trim());
-    if (emptyRole) {
-      setErr('请为每位团队成员填写角色名');
-      return;
-    }
+    if (!trimmedName) return setErr('请填写项目名称');
+    if (hostId === null) return setErr('请选择运行主机');
+    if (!trimmedCwd) return setErr('请填写工作目录');
+    if (members.length === 0) return setErr('请至少添加一名团队成员');
+    if (members.some((m) => !m.roleTitle.trim())) return setErr('请为每位成员填写角色名称');
     const roundsNum = maxRounds.trim() === '' ? 30 : Number(maxRounds.trim());
-    if (!Number.isFinite(roundsNum) || roundsNum < 0 || roundsNum > 999) {
-      setErr('连续协作熔断上限请填写 0 到 999 之间的整数');
-      return;
-    }
+    if (!Number.isFinite(roundsNum) || roundsNum < 0 || roundsNum > 999) return setErr('熔断上限请填写 0 到 999 之间的整数');
 
     setBusy(true);
     try {
@@ -467,51 +546,52 @@ export function NewProjectModal({
   return (
     <Modal title="新建团队项目" onClose={onClose} class="proj-modal">
       <form onSubmit={submit} class="form proj-form">
-        {/* Section 1: 基本信息 */}
-        <div class="proj-section">
-          <div class="proj-section-head">
-            <span class="proj-section-title">1. 基本信息</span>
-            <span class="dim small">创建者：{me.username}</span>
-          </div>
-          <label>
-            项目名称
-            <input
-              value={name}
-              onInput={(e) => setName((e.target as HTMLInputElement).value)}
-              placeholder="例如：多 Agent 协作系统 v2"
-              maxLength={80}
-              required
-              autoFocus
-            />
-          </label>
-          <label>
-            项目目标与验收标准（可选）
-            <textarea
-              rows={2}
-              value={goal}
-              onInput={(e) => setGoal((e.target as HTMLTextAreaElement).value)}
-              placeholder="说明项目核心目标、约束条件与验收标准，启动时将自动同步给全员"
-            />
-          </label>
-          {hosts && hosts.length > 1 && (
-            <label>
-              运行主机
-              <select value={String(hostId ?? '')} onChange={(e) => setHostId(Number((e.target as HTMLSelectElement).value))}>
-                {hosts.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.name}
-                    {h.ok === false ? '（离线）' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {host && host.ok === false && <p class="error small">当前主机离线：{host.error || '无法连接'}</p>}
+        <div class="proj-modal-group">
           <div class="row2">
+            <label>
+              项目名称
+              <input
+                value={name}
+                onInput={(e) => setName((e.target as HTMLInputElement).value)}
+                placeholder="例如：推理加速重构"
+                maxLength={80}
+                required
+                autoFocus
+              />
+            </label>
+            {hosts && hosts.length > 1 ? (
+              <label>
+                运行主机
+                <select value={String(hostId ?? '')} onChange={(e) => setHostId(Number((e.target as HTMLSelectElement).value))}>
+                  {hosts.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.name}
+                      {h.ok === false ? '（离线）' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label>
+                基础分支
+                <input
+                  class="mono"
+                  value={baseBranch}
+                  onInput={(e) => setBaseBranch((e.target as HTMLInputElement).value)}
+                  placeholder="默认当前分支"
+                  autocapitalize="off"
+                  spellcheck={false}
+                />
+              </label>
+            )}
+          </div>
+          {host && host.ok === false && <p class="error small">当前主机离线：{host.error || '无法连接'}</p>}
+          <div class={hosts && hosts.length > 1 ? 'row2' : ''}>
             <label>
               工作目录
               <input
                 list="proj-dirs"
+                class="mono"
                 value={cwd}
                 onInput={(e) => setCwd((e.target as HTMLInputElement).value)}
                 placeholder="~/workspace/my-project"
@@ -525,69 +605,81 @@ export function NewProjectModal({
                 ))}
               </datalist>
             </label>
-            <label>
-              基础分支（可选）
-              <input
-                value={baseBranch}
-                onInput={(e) => setBaseBranch((e.target as HTMLInputElement).value)}
-                placeholder="默认当前分支"
-                autocapitalize="off"
-                spellcheck={false}
-              />
-            </label>
+            {hosts && hosts.length > 1 && (
+              <label>
+                基础分支
+                <input
+                  class="mono"
+                  value={baseBranch}
+                  onInput={(e) => setBaseBranch((e.target as HTMLInputElement).value)}
+                  placeholder="默认当前分支"
+                  autocapitalize="off"
+                  spellcheck={false}
+                />
+              </label>
+            )}
           </div>
+          <label>
+            项目目标与验收标准（可选）
+            <textarea
+              rows={2}
+              value={goal}
+              onInput={(e) => setGoal((e.target as HTMLTextAreaElement).value)}
+              placeholder="简述目标、范围和验收标准，创建后自动同步给全员"
+            />
+          </label>
         </div>
 
-        {/* Section 2: 团队模板 & 成员角色配置 */}
-        <div class="proj-section">
-          <div class="proj-section-head">
-            <span class="proj-section-title">2. 团队模板与成员角色</span>
-            <span class="dim small">已选 {members.length} 名成员</span>
+        <div class="proj-modal-group">
+          <div class="proj-group-bar">
+            <span class="proj-group-title">团队角色（{members.length} 人）</span>
+            <div class="proj-role-add-wrap" ref={roleMenuRef}>
+              <button
+                type="button"
+                class="small-btn proj-add-role-btn"
+                onClick={() => setRoleMenuOpen((v) => !v)}
+                aria-expanded={roleMenuOpen}
+              >
+                <Svg.plus /> 添加角色
+              </button>
+              {roleMenuOpen && (
+                <div class="proj-role-menu" role="menu">
+                  {roles.map((r) => (
+                    <button type="button" key={r.key} class="proj-role-menu-item" role="menuitem" onClick={() => addMember(r.key)}>
+                      <b>{r.title}</b>
+                      <span class="dim small">{AGENT_SHORT[r.defaultAgent]}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-          <div class="proj-tpl-row">
+
+          <div class="proj-tpl-strip" role="group" aria-label="团队模板">
             {templates.map((t) => (
               <button
                 type="button"
                 key={t.id}
-                class={`proj-tpl-chip ${selectedTpl === t.id ? 'on' : ''}`}
+                class={`proj-tpl-item ${selectedTpl === t.id ? 'on' : ''}`}
                 title={t.desc}
                 onClick={() => applyTemplate(t.id)}
               >
-                <b>{t.name}</b>
-                <span class="dim">{t.members.length} 人</span>
+                <span class="proj-tpl-name">{t.name}</span>
+                <span class="proj-tpl-count">{t.members.length}</span>
               </button>
             ))}
-            <button
-              type="button"
-              class={`proj-tpl-chip ${selectedTpl === 'custom' ? 'on' : ''}`}
-              onClick={() => applyTemplate('custom')}
-            >
-              <b>自定义</b>
+            <button type="button" class={`proj-tpl-item ${selectedTpl === 'custom' ? 'on' : ''}`} onClick={() => applyTemplate('custom')}>
+              <span class="proj-tpl-name">自定义</span>
             </button>
           </div>
-          {selectedTpl !== 'custom' && (
-            <p class="dim small proj-tpl-desc">{templates.find((t) => t.id === selectedTpl)?.desc}</p>
-          )}
 
-          <div class="proj-draft-list">
+          <div class="proj-roster-list">
             {members.map((m) => (
-              <div class="proj-draft-card" key={m.uid}>
-                <div class="proj-draft-head">
-                  <span class={`proj-role-badge role-${m.roleKey}`}>{roleBadge(m.roleKey, roles)}</span>
-                  <select
-                    class="proj-draft-role"
-                    aria-label="角色预设"
-                    value={m.roleKey}
-                    onChange={(e) => changeMemberRole(m.uid, (e.target as HTMLSelectElement).value as ProjectRoleKey)}
-                  >
-                    {roles.map((r) => (
-                      <option key={r.key} value={r.key}>
-                        {r.title}
-                      </option>
-                    ))}
-                  </select>
+              <div class={`proj-roster-row${m.expanded ? ' expanded' : ''}`} key={m.uid}>
+                <div class="proj-roster-main">
+                  <span class={`proj-role-dot role-${m.roleKey}`} aria-hidden="true" />
                   <input
-                    class="proj-draft-title"
+                    class="proj-roster-title"
                     value={m.roleTitle}
                     onInput={(e) => updateMember(m.uid, { roleTitle: (e.target as HTMLInputElement).value })}
                     placeholder="角色名称"
@@ -595,8 +687,8 @@ export function NewProjectModal({
                     required
                   />
                   <select
-                    class="proj-draft-agent"
-                    aria-label="Agent 类型"
+                    class="proj-roster-agent"
+                    aria-label="Agent CLI"
                     value={m.agent}
                     onChange={(e) => updateMember(m.uid, { agent: (e.target as HTMLSelectElement).value as ProjectAgent })}
                   >
@@ -608,68 +700,68 @@ export function NewProjectModal({
                   </select>
                   <button
                     type="button"
-                    class="ghost small-btn proj-draft-del"
+                    class={`proj-mini-toggle${m.useWorktree ? ' on' : ''}`}
+                    onClick={() => updateMember(m.uid, { useWorktree: !m.useWorktree })}
+                    title={m.useWorktree ? '已启用独立 Git Worktree 分支' : '点击启用独立 Git Worktree 分支'}
+                    aria-pressed={m.useWorktree}
+                  >
+                    <Svg.branch />
+                    <span>分支</span>
+                  </button>
+                  <button
+                    type="button"
+                    class={`proj-icon-act${m.expanded ? ' on' : ''}`}
+                    onClick={() => updateMember(m.uid, { expanded: !m.expanded })}
+                    title="配置职责与启动参数"
+                    aria-label="配置职责与启动参数"
+                    aria-expanded={m.expanded}
+                  >
+                    <Svg.sliders />
+                  </button>
+                  <button
+                    type="button"
+                    class="proj-icon-act danger"
                     onClick={() => removeMember(m.uid)}
                     title="移除该成员"
                     aria-label="移除该成员"
                   >
-                    ✕
+                    <Svg.close />
                   </button>
                 </div>
-
-                <div class="proj-draft-toggles">
-                  <label class="proj-check" title={`自动附加 ${skipConfirmFlag(m.agent)}`}>
-                    <input
-                      type="checkbox"
-                      checked={m.skipConfirm}
-                      onChange={(e) => updateMember(m.uid, { skipConfirm: (e.target as HTMLInputElement).checked })}
-                    />
-                    <span>跳过确认</span>
-                  </label>
-                  <label class="proj-check">
-                    <input
-                      type="checkbox"
-                      checked={m.useWorktree}
-                      onChange={(e) => updateMember(m.uid, { useWorktree: (e.target as HTMLInputElement).checked })}
-                    />
-                    <span>独立 Worktree 分支</span>
-                  </label>
-                  <label class="proj-check">
-                    <input
-                      type="checkbox"
-                      checked={m.autoContinue}
-                      onChange={(e) => updateMember(m.uid, { autoContinue: (e.target as HTMLInputElement).checked })}
-                    />
-                    <span>API 报错自动继续 (30m)</span>
-                  </label>
-                  <button
-                    type="button"
-                    class="link proj-draft-expand"
-                    onClick={() => updateMember(m.uid, { expanded: !m.expanded })}
-                  >
-                    {m.expanded ? '收起职责 ▲' : '职责/参数 ▼'}
-                  </button>
-                </div>
-
-                {m.useWorktree && (
-                  <input
-                    class="proj-draft-branch mono"
-                    value={m.worktreeBranch}
-                    onInput={(e) => updateMember(m.uid, { worktreeBranch: (e.target as HTMLInputElement).value })}
-                    placeholder="Worktree 分支名（可选，留空自动按角色生成）"
-                    autocapitalize="off"
-                    spellcheck={false}
-                  />
-                )}
-
-                {!m.expanded && m.duty && (
-                  <div class="proj-draft-duty-preview" onClick={() => updateMember(m.uid, { expanded: true })}>
-                    {m.duty}
-                  </div>
-                )}
 
                 {m.expanded && (
-                  <div class="proj-draft-more">
+                  <div class="proj-roster-detail">
+                    <div class="proj-draft-toggles">
+                      <label class="proj-check" title={`自动附加 ${skipConfirmFlag(m.agent)}`}>
+                        <input
+                          type="checkbox"
+                          checked={m.skipConfirm}
+                          onChange={(e) => updateMember(m.uid, { skipConfirm: (e.target as HTMLInputElement).checked })}
+                        />
+                        <span>跳过确认</span>
+                      </label>
+                      <label class="proj-check">
+                        <input
+                          type="checkbox"
+                          checked={m.autoContinue}
+                          onChange={(e) => updateMember(m.uid, { autoContinue: (e.target as HTMLInputElement).checked })}
+                        />
+                        <span>API 报错自动继续（30m）</span>
+                      </label>
+                    </div>
+                    {m.useWorktree && (
+                      <label>
+                        Worktree 分支名（留空自动生成）
+                        <input
+                          class="mono"
+                          value={m.worktreeBranch}
+                          onInput={(e) => updateMember(m.uid, { worktreeBranch: (e.target as HTMLInputElement).value })}
+                          placeholder="如 feat/backend"
+                          autocapitalize="off"
+                          spellcheck={false}
+                        />
+                      </label>
+                    )}
                     <label>
                       职责描述
                       <textarea
@@ -701,30 +793,21 @@ export function NewProjectModal({
               </div>
             ))}
           </div>
-
-          <div class="proj-add-bar">
-            <span class="dim small">添加角色：</span>
-            {QUICK_ADD_ROLES.map((r) => (
-              <button type="button" key={r.key} class="chip" onClick={() => addMember(r.key)}>
-                {r.label}
-              </button>
-            ))}
-          </div>
         </div>
 
-        {/* Section 3: 协作防跑偏设置 */}
         <div class="proj-guard-box">
-          <button type="button" class="proj-guard-toggle" onClick={() => setShowGuards((v) => !v)}>
-            <span>3. 协作防跑偏设置</span>
-            <span class="dim small">
+          <button type="button" class="proj-guard-toggle" onClick={() => setShowGuards((v) => !v)} aria-expanded={showGuards}>
+            <span>协作护栏</span>
+            <span class="proj-guard-summary">
               熔断 {Number(maxRounds) === 0 ? '不限' : `${maxRounds || 30} 轮`} · PM 巡检{' '}
-              {Number(pmHeartbeatMin) > 0 ? `每 ${pmHeartbeatMin} 分钟` : '关闭'} {showGuards ? '▲' : '▼'}
+              {Number(pmHeartbeatMin) > 0 ? `每 ${pmHeartbeatMin} 分` : '关闭'}
+              <Svg.chevron open={showGuards} />
             </span>
           </button>
           {showGuards && (
             <div class="row2 proj-guard-fields">
               <label>
-                连续协作熔断上限（0 = 不限）
+                连续协作熔断上限（0 为不限）
                 <input
                   type="number"
                   min={0}
@@ -734,7 +817,7 @@ export function NewProjectModal({
                 />
               </label>
               <label>
-                PM 定时巡检心跳
+                PM 定时巡检
                 <select value={pmHeartbeatMin} onChange={(e) => setPmHeartbeatMin((e.target as HTMLSelectElement).value)}>
                   {HEARTBEAT_OPTIONS.map((o) => (
                     <option key={o.value} value={o.value}>
@@ -754,7 +837,7 @@ export function NewProjectModal({
             取消
           </button>
           <button type="submit" class="primary" disabled={busy || hostId === null || members.length === 0}>
-            {busy ? '正在组建团队并启动会话…' : `创建团队项目（${members.length} 人）`}
+            {busy ? '正在组建团队…' : `创建项目（${members.length} 人）`}
           </button>
         </div>
       </form>
@@ -762,7 +845,7 @@ export function NewProjectModal({
   );
 }
 
-// ---------------- AddMemberModal (inline helper for ProjectView) ----------------
+// ---------------- AddMemberModal ----------------
 
 function AddMemberModal({
   projectId,
@@ -832,14 +915,8 @@ function AddMemberModal({
     e.preventDefault();
     if (busy) return;
     setErr('');
-    if (!roleTitle.trim()) {
-      setErr('请填写角色名称');
-      return;
-    }
-    if (mode === 'existing' && !sessionId) {
-      setErr('请选择要绑定的已有会话');
-      return;
-    }
+    if (!roleTitle.trim()) return setErr('请填写角色名称');
+    if (mode === 'existing' && !sessionId) return setErr('请选择要绑定的已有会话');
     setBusy(true);
     try {
       let body: Record<string, unknown>;
@@ -888,7 +965,7 @@ function AddMemberModal({
           <label>
             选择已有会话
             {availableSessions.length === 0 ? (
-              <p class="dim small">暂无可绑定的空闲 Agent 会话（已在项目中的会话及 Shell 会话已隐藏）。</p>
+              <p class="dim small">暂无可绑定的空闲 Agent 会话。</p>
             ) : (
               <select value={sessionId} onChange={(e) => setSessionId((e.target as HTMLSelectElement).value)} required>
                 {availableSessions.map((s) => (
@@ -927,7 +1004,7 @@ function AddMemberModal({
         {mode === 'new' && (
           <>
             <label>
-              Agent 类型
+              Agent CLI
               <select value={agent} onChange={(e) => setAgent((e.target as HTMLSelectElement).value as ProjectAgent)}>
                 {PROJECT_AGENTS.map((a) => (
                   <option key={a.value} value={a.value}>
@@ -947,7 +1024,7 @@ function AddMemberModal({
               </label>
               <label class="proj-check">
                 <input type="checkbox" checked={autoContinue} onChange={(e) => setAutoContinue((e.target as HTMLInputElement).checked)} />
-                <span>API 报错自动继续 (30m)</span>
+                <span>API 报错自动继续</span>
               </label>
             </div>
             {useWorktree && (
@@ -993,7 +1070,7 @@ function AddMemberModal({
             取消
           </button>
           <button type="submit" class="primary" disabled={busy || (mode === 'existing' && availableSessions.length === 0)}>
-            {busy ? '正在加入团队…' : mode === 'existing' ? '绑定并同步上下文' : '创建并加入团队'}
+            {busy ? '正在加入团队…' : mode === 'existing' ? '绑定成员' : '创建并加入'}
           </button>
         </div>
       </form>
@@ -1001,7 +1078,7 @@ function AddMemberModal({
   );
 }
 
-// ---------------- MemberEditRow (inline helper for Settings tab) ----------------
+// ---------------- MemberEditRow ----------------
 
 function MemberEditRow({
   member,
@@ -1040,10 +1117,7 @@ function MemberEditRow({
     branch.trim() !== member.worktreeBranch;
 
   const save = async () => {
-    if (!roleTitle.trim()) {
-      setErr('角色名不能为空');
-      return;
-    }
+    if (!roleTitle.trim()) return setErr('角色名称不能为空');
     setSaving(true);
     setErr('');
     try {
@@ -1066,11 +1140,12 @@ function MemberEditRow({
     <div class="proj-member-edit">
       <div class="proj-member-edit-head">
         <span class={`proj-dot ${liveStatus}`} title={STATUS_LABEL[liveStatus]} />
-        <span class={`proj-role-badge role-${roleKey}`}>{roleBadge(roleKey, roles)}</span>
-        <span class="tag">{AGENT_LABEL[member.agent] ?? member.agent}</span>
+        <span class={`proj-role-dot role-${roleKey}`} aria-hidden="true" />
+        <b>{member.roleTitle}</b>
+        <span class="proj-subtle-tag">{AGENT_SHORT[member.agent] ?? member.agent}</span>
         {member.sessionId !== null ? (
-          <button type="button" class="link" onClick={() => onOpenSession(member.sessionId!)}>
-            会话：{member.sessionName || `#${member.sessionId}`} →
+          <button type="button" class="link small" onClick={() => onOpenSession(member.sessionId!)}>
+            打开对话
           </button>
         ) : (
           <span class="dim small">未关联会话</span>
@@ -1096,7 +1171,7 @@ function MemberEditRow({
         </label>
       </div>
       <label>
-        Worktree 分支（仅标注）
+        Worktree 分支标注
         <input
           class="mono"
           value={branch}
@@ -1113,9 +1188,9 @@ function MemberEditRow({
       {err && <p class="error small">{err}</p>}
       <div class="proj-member-edit-ops">
         <button type="button" class="primary small-btn" disabled={!dirty || saving} onClick={save}>
-          {saving ? '保存中…' : saved ? '已保存 ✓' : '保存成员修改'}
+          {saving ? '保存中…' : saved ? '已保存' : '保存更改'}
         </button>
-        <button type="button" class="danger small-btn" onClick={() => onRemove(member)}>
+        <button type="button" class="ghost danger small-btn" onClick={() => onRemove(member)}>
           移除成员
         </button>
       </div>
@@ -1159,7 +1234,6 @@ export function ProjectView({
   const [removeSessionToo, setRemoveSessionToo] = useState(false);
   const [removing, setRemoving] = useState(false);
 
-  // Header status toggle busy
   const [statusBusy, setStatusBusy] = useState(false);
 
   // Timeline & composer
@@ -1175,18 +1249,19 @@ export function ProjectView({
   const tlWrapRef = useRef<HTMLDivElement | null>(null);
   const prevTlLenRef = useRef(0);
 
-  // Task creation
+  // Tasks
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskDesc, setNewTaskDesc] = useState('');
-  const [showTaskDesc, setShowTaskDesc] = useState(false);
+  const [showTaskMore, setShowTaskMore] = useState(false);
   const [newTaskPrio, setNewTaskPrio] = useState<ProjectTaskPriority>('medium');
   const [newTaskAssignee, setNewTaskAssignee] = useState<string>('');
   const [newTaskBranch, setNewTaskBranch] = useState('');
   const [taskBusy, setTaskBusy] = useState(false);
   const [taskErr, setTaskErr] = useState('');
-  const [doneCollapsed, setDoneCollapsed] = useState(false);
+  const [doneCollapsed, setDoneCollapsed] = useState(true);
 
-  // KV info store
+  // Info Vault (read-first, form toggled on demand)
+  const [kvFormOpen, setKvFormOpen] = useState(false);
   const [kvKey, setKvKey] = useState('');
   const [kvCategory, setKvCategory] = useState(KV_CATEGORIES[0]);
   const [kvValue, setKvValue] = useState('');
@@ -1200,7 +1275,7 @@ export function ProjectView({
   const [revealedKvIds, setRevealedKvIds] = useState<number[]>([]);
   const kvKeyInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Settings form
+  // Settings
   const [cfgName, setCfgName] = useState('');
   const [cfgGoal, setCfgGoal] = useState('');
   const [cfgBaseBranch, setCfgBaseBranch] = useState('');
@@ -1246,7 +1321,6 @@ export function ProjectView({
     [projectId, syncSettingsFromDetail],
   );
 
-  // Initial load & projectId change
   useEffect(() => {
     settingsInitIdRef.current = null;
     prevTlLenRef.current = 0;
@@ -1254,12 +1328,12 @@ export function ProjectView({
     setSelectedMemberIds([]);
     setRevealedKvIds([]);
     setKvEditingKey('');
+    setKvFormOpen(false);
     setKvFilterCat('');
     setKvSearch('');
     load(false);
   }, [projectId, load]);
 
-  // Load role presets for labels/badges
   useEffect(() => {
     let off = false;
     api<{ roles: ProjectRolePreset[] }>('GET', '/_tw/api/projects/presets').then(
@@ -1271,7 +1345,6 @@ export function ProjectView({
     };
   }, []);
 
-  // Poll every 5s while visible
   useEffect(() => {
     const tick = () => {
       if (!document.hidden) load(true);
@@ -1284,7 +1357,6 @@ export function ProjectView({
     };
   }, [load]);
 
-  // Live session map for instant status dots & debounced refresh on member session changes
   const sessionMap = useMemo(() => {
     const map = new Map<number, SessionInfo>();
     for (const s of sessions) map.set(s.id, s);
@@ -1311,7 +1383,6 @@ export function ProjectView({
     return () => clearTimeout(t);
   }, [memberStatusSig, load]);
 
-  // Timeline ordering & gentle auto-scroll when new entries arrive near bottom
   const timeline = useMemo(() => {
     if (!detail?.timeline) return [];
     const sorted = [...detail.timeline].sort((a, b) => a.at - b.at);
@@ -1333,7 +1404,6 @@ export function ProjectView({
     }
   }, [detail?.timeline?.length, tab]);
 
-  // Prune selectedMemberIds if a member was removed
   useEffect(() => {
     if (!detail) return;
     const valid = new Set(detail.members.map((m) => m.id));
@@ -1414,7 +1484,7 @@ export function ProjectView({
       setNewTaskTitle('');
       setNewTaskDesc('');
       setNewTaskBranch('');
-      setShowTaskDesc(false);
+      setShowTaskMore(false);
       await load(true);
       onChanged?.();
     } catch (e: any) {
@@ -1460,13 +1530,20 @@ export function ProjectView({
     }
   };
 
-  const resetKvForm = () => {
+  const resetKvForm = (close = false) => {
     setKvKey('');
     setKvValue('');
     setKvNote('');
     setKvSensitive(false);
     setKvEditingKey('');
     setKvErr('');
+    if (close) setKvFormOpen(false);
+  };
+
+  const openNewKvForm = () => {
+    resetKvForm(false);
+    setKvFormOpen(true);
+    requestAnimationFrame(() => kvKeyInputRef.current?.focus());
   };
 
   const editKvEntry = (entry: ProjectKvEntry) => {
@@ -1477,6 +1554,7 @@ export function ProjectView({
     setKvSensitive(entry.sensitive);
     setKvEditingKey(entry.key);
     setKvErr('');
+    setKvFormOpen(true);
     requestAnimationFrame(() => kvKeyInputRef.current?.focus());
   };
 
@@ -1485,14 +1563,8 @@ export function ProjectView({
     if (kvBusy) return;
     const key = kvKey.trim();
     const value = kvValue.trim();
-    if (!key) {
-      setKvErr('请填写条目名称 / Key');
-      return;
-    }
-    if (!value) {
-      setKvErr('请填写条目内容 / Value');
-      return;
-    }
+    if (!key) return setKvErr('请填写名称 / Key');
+    if (!value) return setKvErr('请填写内容 / Value');
     setKvBusy(true);
     setKvErr('');
     try {
@@ -1510,7 +1582,7 @@ export function ProjectView({
         const nextKv = idx >= 0 ? list.map((x, i) => (i === idx ? saved : x)) : [saved, ...list];
         return { ...prev, kv: nextKv };
       });
-      resetKvForm();
+      resetKvForm(true);
       await load(true);
       onChanged?.();
     } catch (e: any) {
@@ -1539,15 +1611,9 @@ export function ProjectView({
   const saveSettings = async (e: Event) => {
     e.preventDefault();
     if (!detail || cfgSaving) return;
-    if (!cfgName.trim()) {
-      setCfgErr('项目名称不能为空');
-      return;
-    }
+    if (!cfgName.trim()) return setCfgErr('项目名称不能为空');
     const roundsNum = cfgMaxRounds.trim() === '' ? 30 : Number(cfgMaxRounds.trim());
-    if (!Number.isFinite(roundsNum) || roundsNum < 0 || roundsNum > 999) {
-      setCfgErr('熔断上限请填写 0 到 999 之间的整数');
-      return;
-    }
+    if (!Number.isFinite(roundsNum) || roundsNum < 0 || roundsNum > 999) return setCfgErr('熔断上限请填写 0 到 999 之间的整数');
     setCfgSaving(true);
     setCfgErr('');
     try {
@@ -1616,17 +1682,17 @@ export function ProjectView({
   if (loading && !detail) {
     return (
       <div class="proj-view">
-        <div class="proj-head">
+        <header class="proj-head">
           {narrow && (
             <button type="button" class="icon-btn" onClick={onBack} aria-label="返回">
               <Icon.back />
             </button>
           )}
           <div class="proj-head-main">
-            <h2 class="proj-title-text">加载团队项目中…</h2>
+            <h2 class="proj-title-text">加载项目中…</h2>
           </div>
-        </div>
-        <div class="proj-empty-state dim">正在拉取项目成员、任务看板与协作时间线…</div>
+        </header>
+        <div class="proj-empty-state dim">正在获取成员状态、任务看板与协作记录…</div>
       </div>
     );
   }
@@ -1634,7 +1700,7 @@ export function ProjectView({
   if (!detail) {
     return (
       <div class="proj-view">
-        <div class="proj-head">
+        <header class="proj-head">
           {narrow && (
             <button type="button" class="icon-btn" onClick={onBack} aria-label="返回">
               <Icon.back />
@@ -1648,7 +1714,7 @@ export function ProjectView({
               重试
             </button>
           </div>
-        </div>
+        </header>
         <div class="proj-empty-state">
           <p class="error">{err || '项目不存在或已被删除'}</p>
         </div>
@@ -1657,13 +1723,13 @@ export function ProjectView({
   }
 
   const isPaused = detail.status === 'paused' || detail.budgetPaused;
-  const statusPillClass = detail.budgetPaused ? 'warn' : detail.status === 'paused' ? 'paused' : detail.status === 'archived' ? 'archived' : 'active';
-  const statusPillText = detail.budgetPaused ? '触发熔断' : detail.status === 'paused' ? '已暂停' : detail.status === 'archived' ? '已归档' : '协作中';
+  const statusKind = detail.budgetPaused ? 'warn' : detail.status === 'paused' ? 'paused' : detail.status === 'archived' ? 'archived' : 'active';
+  const statusText = detail.budgetPaused ? '已熔断' : detail.status === 'paused' ? '已暂停' : detail.status === 'archived' ? '已归档' : '协作中';
 
   const groupedTasks = TASK_GROUPS.map((g) => ({
     ...g,
     items: detail.tasks.filter((t) => t.status === g.status),
-  }));
+  })).filter((g) => g.items.length > 0);
 
   const kvList = detail.kv ?? [];
   const kvCategories = Array.from(new Set([...KV_CATEGORIES, ...kvList.map((e) => e.category || '通用')]));
@@ -1674,12 +1740,13 @@ export function ProjectView({
     return `${entry.key} ${entry.category} ${entry.note} ${entry.sensitive ? '' : entry.value}`.toLowerCase().includes(kvQuery);
   });
 
+  const reportCount = detail.timeline.filter((e) => e.kind === 'report').length;
   const targetCount = selectedMemberIds.length > 0 ? selectedMemberIds.length : detail.members.length;
 
   return (
     <div class="proj-view">
-      {/* Header */}
-      <div class="proj-head">
+      {/* Slim Header */}
+      <header class="proj-head">
         {narrow && (
           <button type="button" class="icon-btn" onClick={onBack} aria-label="返回">
             <Icon.back />
@@ -1688,24 +1755,26 @@ export function ProjectView({
         <div class="proj-head-main">
           <div class="proj-head-title">
             <h2 class="proj-title-text">{detail.name}</h2>
-            <span class={`proj-status-pill ${statusPillClass}`}>{statusPillText}</span>
-            {detail.maxRounds > 0 && (
-              <span class="proj-rounds-pill" title="成员间连续协作轮次 / 熔断上限">
-                {detail.roundsUsed}/{detail.maxRounds} 轮
+            <span class={`proj-status-tag ${statusKind}`}>
+              <span class="proj-status-dot" aria-hidden="true" />
+              {statusText}
+            </span>
+            {detail.maxRounds > 0 && detail.roundsUsed > 0 && (
+              <span class="proj-rounds-text" title="成员间连续协作轮次 / 熔断上限">
+                {detail.roundsUsed}/{detail.maxRounds}
               </span>
             )}
           </div>
           <div class="proj-head-sub">
             <span>{detail.hostName}</span>
-            <span>·</span>
+            <span class="proj-sep" aria-hidden="true">/</span>
             <span class="mono" title={detail.cwd}>
               {narrow ? shortPath(detail.cwd) : detail.cwd}
             </span>
             {detail.baseBranch && (
-              <>
-                <span>·</span>
-                <span class="mono">🌿 {detail.baseBranch}</span>
-              </>
+              <span class="proj-branch-inline mono">
+                <Svg.branch /> {detail.baseBranch}
+              </span>
             )}
           </div>
         </div>
@@ -1713,179 +1782,155 @@ export function ProjectView({
         <div class="proj-head-ops">
           <button
             type="button"
-            class={`small-btn ${isPaused ? 'primary' : ''}`}
+            class={`small-btn proj-pause-btn ${isPaused ? 'primary' : ''}`}
             disabled={statusBusy}
             onClick={togglePause}
             title={isPaused ? '恢复成员间协作与定时巡检' : '暂停成员间自动消息派发与定时巡检'}
           >
-            {statusBusy ? '处理中…' : isPaused ? '▶ 恢复协作' : '⏸ 一键全员暂停'}
+            {isPaused ? <Svg.play /> : <Svg.pause />}
+            <span>{statusBusy ? '处理中' : isPaused ? '恢复' : '暂停'}</span>
           </button>
-          <button type="button" class="small-btn" onClick={() => setAddMemberOpen(true)}>
-            + 加成员
-          </button>
-          <button type="button" class="ghost small-btn" onClick={() => load(false)} title="刷新项目状态" aria-label="刷新">
-            ↻
-          </button>
-          <button type="button" class="danger small-btn" onClick={() => setDeleteOpen(true)}>
-            删除
+          <button type="button" class="icon-btn" onClick={() => load(false)} title="刷新" aria-label="刷新项目状态">
+            <Svg.refresh />
           </button>
         </div>
-      </div>
+      </header>
 
       {err && (
-        <div class="proj-err-bar">
+        <div class="proj-err-bar" role="alert">
           <span>{err}</span>
-          <button type="button" class="ghost small-btn" onClick={() => setErr('')}>
-            ✕
+          <button type="button" class="proj-icon-act" onClick={() => setErr('')} aria-label="关闭错误提示">
+            <Svg.close />
           </button>
         </div>
       )}
 
-      {/* Budget / Pause Banner */}
       {isPaused && (
         <div class={`proj-banner ${detail.budgetPaused ? 'warn' : 'paused'}`}>
           <div class="proj-banner-text">
             {detail.budgetPaused ? (
               <>
-                <b>已触发协作熔断（{detail.roundsUsed}/{detail.maxRounds} 轮）</b>：为防止团队跑偏或持续空转，系统已暂停成员间的自动派发。你可以先检查最新进展或单独指导成员，再恢复协作。
+                <b>协作轮次已达上限（{detail.roundsUsed}/{detail.maxRounds}）</b>：已暂停成员间自动派发。确认进展或指导成员后可恢复。
               </>
             ) : (
               <>
-                <b>项目协作已暂停</b>：成员间消息派发与 PM 定时巡检已暂停，你仍可点击下方成员卡片进入 1v1 对话。
+                <b>项目协作已暂停</b>：已停止成员间自动派发与定时巡检，点击下方成员仍可进入 1v1 对话。
               </>
             )}
           </div>
           <button type="button" class="primary small-btn" disabled={statusBusy} onClick={togglePause}>
-            ▶ 恢复协作
+            恢复协作
           </button>
         </div>
       )}
 
-      {/* Member Strip */}
-      <div class="proj-members" aria-label="项目团队成员">
-        {detail.members.length === 0 ? (
-          <div class="dim small">暂无团队成员，点击右上角「+ 加成员」组建团队。</div>
-        ) : (
-          detail.members.map((m) => {
-            const live = m.sessionId !== null ? sessionMap.get(m.sessionId) : undefined;
-            const liveStatus: Status = live?.status ?? m.status;
-            const liveAt = live?.activityAt ?? m.activityAt;
-            const clickable = m.sessionId !== null;
-            return (
-              <button
-                type="button"
-                key={m.id}
-                class={`proj-member-card ${liveStatus} ${clickable ? '' : 'unbound'}`}
-                onClick={() => clickable && onOpenSession(m.sessionId!)}
-                disabled={!clickable}
-                title={clickable ? `点击进入 ${m.roleTitle} 的 1v1 对话` : '该成员尚未关联会话'}
-              >
-                <div class="proj-member-top">
-                  <span class={`proj-dot ${liveStatus}`} />
-                  <span class={`proj-role-badge role-${m.roleKey}`}>{roleBadge(m.roleKey, roles)}</span>
-                  <span class="proj-member-name">{m.roleTitle}</span>
-                  <span class="proj-agent-tag">{AGENT_LABEL[m.agent] ?? m.agent}</span>
-                </div>
-                <div class="proj-member-meta">
-                  <span class={`proj-member-state ${liveStatus}`}>{STATUS_LABEL[liveStatus]}</span>
-                  {liveAt > 0 && <span class="dim">{ago(liveAt)}</span>}
-                  {m.worktreeBranch && (
-                    <span class="proj-branch-chip mono" title={`Worktree 分支：${m.worktreeBranch}`}>
-                      🌿 {m.worktreeBranch}
-                    </span>
-                  )}
-                  <span class="proj-member-go">{clickable ? '1v1 对话 →' : '未绑定'}</span>
-                </div>
-              </button>
-            );
-          })
-        )}
+      {/* Compact Single-Line Member Presence Dock */}
+      <div class="proj-dock" aria-label="项目团队成员">
+        {detail.members.map((m) => {
+          const live = m.sessionId !== null ? sessionMap.get(m.sessionId) : undefined;
+          const liveStatus: Status = live?.status ?? m.status;
+          const clickable = m.sessionId !== null;
+          return (
+            <button
+              type="button"
+              key={m.id}
+              class={`proj-dock-chip ${liveStatus}${clickable ? '' : ' unbound'}`}
+              onClick={() => clickable && onOpenSession(m.sessionId!)}
+              disabled={!clickable}
+              title={
+                clickable
+                  ? `${m.roleTitle}（${AGENT_LABEL[m.agent] ?? m.agent} · ${STATUS_LABEL[liveStatus]}${m.worktreeBranch ? ` · ${m.worktreeBranch}` : ''}）— 点击进入 1v1 对话`
+                  : `${m.roleTitle}（未关联会话）`
+              }
+            >
+              <span class={`proj-dot ${liveStatus}`} />
+              <span class="proj-dock-name">{m.roleTitle}</span>
+              <span class="proj-dock-cli">{AGENT_SHORT[m.agent] ?? m.agent}</span>
+              {m.worktreeBranch && (
+                <span class="proj-dock-br mono" aria-hidden="true">
+                  <Svg.branch />
+                </span>
+              )}
+            </button>
+          );
+        })}
+        <button type="button" class="proj-dock-add" onClick={() => setAddMemberOpen(true)} title="添加或绑定成员">
+          <Svg.plus />
+          <span>成员</span>
+        </button>
       </div>
 
-      {/* Tabs */}
+      {/* Underline Navigation Tabs */}
       <div class="proj-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'collab'} class={`proj-tab ${tab === 'collab' ? 'on' : ''}`} onClick={() => setTab('collab')}>
           会议与协作
         </button>
         <button type="button" role="tab" aria-selected={tab === 'tasks'} class={`proj-tab ${tab === 'tasks' ? 'on' : ''}`} onClick={() => setTab('tasks')}>
           任务看板
-          {detail.openTasks > 0 && <span class="proj-tab-badge">{detail.openTasks}</span>}
+          {detail.openTasks > 0 && <span class="proj-tab-count">{detail.openTasks}</span>}
         </button>
         <button type="button" role="tab" aria-selected={tab === 'kv'} class={`proj-tab ${tab === 'kv' ? 'on' : ''}`} onClick={() => setTab('kv')}>
           信息库
-          {kvList.length > 0 && <span class="proj-tab-badge">{kvList.length}</span>}
+          {kvList.length > 0 && <span class="proj-tab-count">{kvList.length}</span>}
         </button>
         <button type="button" role="tab" aria-selected={tab === 'settings'} class={`proj-tab ${tab === 'settings' ? 'on' : ''}`} onClick={() => setTab('settings')}>
-          团队与设置
+          设置
         </button>
       </div>
 
       {/* Tab 1: 会议与协作 */}
       {tab === 'collab' && (
         <div class="proj-collab">
-          <div class="proj-tl-filters">
-            <button type="button" class={`chip ${tlFilter === 'all' ? 'on' : ''}`} onClick={() => setTlFilter('all')}>
-              全部（{detail.timeline.length}）
-            </button>
-            <button type="button" class={`chip ${tlFilter === 'report' ? 'on' : ''}`} onClick={() => setTlFilter('report')}>
-              📋 汇报（{detail.timeline.filter((e) => e.kind === 'report').length}）
-            </button>
-            <button type="button" class={`chip ${tlFilter === 'event' ? 'on' : ''}`} onClick={() => setTlFilter('event')}>
-              🤝 会议与通知
-            </button>
-            <button type="button" class={`chip ${tlFilter === 'mail' ? 'on' : ''}`} onClick={() => setTlFilter('mail')}>
-              💬 成员协作
-            </button>
+          <div class="proj-subbar">
+            <div class="proj-seg" role="group" aria-label="动态筛选">
+              <button type="button" class={tlFilter === 'all' ? 'on' : ''} onClick={() => setTlFilter('all')}>
+                全部
+              </button>
+              <button type="button" class={tlFilter === 'report' ? 'on' : ''} onClick={() => setTlFilter('report')}>
+                汇报{reportCount > 0 ? ` ${reportCount}` : ''}
+              </button>
+              <button type="button" class={tlFilter === 'event' ? 'on' : ''} onClick={() => setTlFilter('event')}>
+                会议通知
+              </button>
+              <button type="button" class={tlFilter === 'mail' ? 'on' : ''} onClick={() => setTlFilter('mail')}>
+                成员协作
+              </button>
+            </div>
           </div>
 
           <div class="proj-timeline" ref={tlWrapRef}>
-            {timeline.length === 0 ? (
-              <div class="proj-empty-state dim">
-                {detail.timeline.length === 0
-                  ? '暂无协作动态。在下方发起群发通知或圆桌会议，团队汇报与成员间的 tw send / tw ask 协作记录都会汇总在这里。'
-                  : '当前筛选条件下暂无记录。'}
-              </div>
-            ) : (
-              timeline.map((entry) => <TimelineCard key={entry.key} entry={entry} onOpenSession={onOpenSession} />)
-            )}
-            <div ref={tlEndRef} />
+            <div class="proj-timeline-inner">
+              {timeline.length === 0 ? (
+                <div class="proj-empty-state dim">
+                  {detail.timeline.length === 0
+                    ? '还没有协作记录。在下方群发指令或发起圆桌会议，成员间的沟通和 PM 汇报都会自动汇总到这里。'
+                    : '当前筛选下没有记录。'}
+                </div>
+              ) : (
+                timeline.map((entry) => <TimelineCard key={entry.key} entry={entry} onOpenSession={onOpenSession} />)
+              )}
+              <div ref={tlEndRef} />
+            </div>
           </div>
 
           <form class="proj-composer" onSubmit={sendBroadcast}>
-            <div class="proj-composer-top">
-              <div class="proj-mode-switch">
-                <button
-                  type="button"
-                  class={`proj-mode-btn ${composeMode === 'broadcast' ? 'on' : ''}`}
-                  onClick={() => setComposeMode('broadcast')}
-                >
-                  📢 群发通知
+            <div class="proj-composer-bar">
+              <div class="proj-seg compact" role="group" aria-label="发送模式">
+                <button type="button" class={composeMode === 'broadcast' ? 'on' : ''} onClick={() => setComposeMode('broadcast')}>
+                  通知
                 </button>
-                <button
-                  type="button"
-                  class={`proj-mode-btn ${composeMode === 'meeting' ? 'on' : ''}`}
-                  onClick={() => setComposeMode('meeting')}
-                >
-                  🤝 发起圆桌会议
+                <button type="button" class={composeMode === 'meeting' ? 'on' : ''} onClick={() => setComposeMode('meeting')}>
+                  圆桌会议
                 </button>
               </div>
-              <div class="proj-rcpt-row">
-                <button
-                  type="button"
-                  class={`chip ${selectedMemberIds.length === 0 ? 'on' : ''}`}
-                  onClick={() => setSelectedMemberIds([])}
-                >
-                  全体成员
+              <div class="proj-rcpt-rail" aria-label="接收成员">
+                <button type="button" class={`proj-rcpt ${selectedMemberIds.length === 0 ? 'on' : ''}`} onClick={() => setSelectedMemberIds([])}>
+                  全体
                 </button>
                 {detail.members.map((m) => {
                   const on = selectedMemberIds.includes(m.id);
                   return (
-                    <button
-                      type="button"
-                      key={m.id}
-                      class={`chip ${on ? 'on' : ''}`}
-                      onClick={() => toggleRecipient(m.id)}
-                    >
+                    <button type="button" key={m.id} class={`proj-rcpt ${on ? 'on' : ''}`} onClick={() => toggleRecipient(m.id)}>
                       @{m.roleTitle}
                     </button>
                   );
@@ -1893,51 +1938,51 @@ export function ProjectView({
               </div>
             </div>
 
-            {composeMode === 'meeting' && (
-              <input
-                class="proj-meeting-title"
-                value={meetingTitle}
-                onInput={(e) => setMeetingTitle((e.target as HTMLInputElement).value)}
-                placeholder="会议议题（可选，例如：接口契约与并行开发分工）"
-                maxLength={100}
-              />
-            )}
-
-            <textarea
-              class="proj-composer-input"
-              rows={narrow ? 2 : 3}
-              value={composeText}
-              onInput={(e) => setComposeText((e.target as HTMLTextAreaElement).value)}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                  e.preventDefault();
-                  sendBroadcast();
+            <div class="proj-composer-box">
+              {composeMode === 'meeting' && (
+                <input
+                  class="proj-meeting-title"
+                  value={meetingTitle}
+                  onInput={(e) => setMeetingTitle((e.target as HTMLInputElement).value)}
+                  placeholder="会议议题（可选）"
+                  maxLength={100}
+                />
+              )}
+              <textarea
+                class="proj-composer-input"
+                rows={narrow ? 2 : 3}
+                value={composeText}
+                onInput={(e) => setComposeText((e.target as HTMLTextAreaElement).value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    sendBroadcast();
+                  }
+                }}
+                placeholder={
+                  composeMode === 'meeting'
+                    ? '描述会议背景、要讨论的问题和期望结论（⌘/Ctrl + Enter 发起）'
+                    : '输入要同步给团队的消息或指令（⌘/Ctrl + Enter 发送）'
                 }
-              }}
-              placeholder={
-                composeMode === 'meeting'
-                  ? '输入需要团队共同讨论的议题、上下文和期望输出…（Ctrl/⌘ + Enter 发起）'
-                  : '输入要发送给团队的指令或最新同步…（Ctrl/⌘ + Enter 发送）'
-              }
-            />
-
-            {sendErr && <p class="error small">{sendErr}</p>}
-
-            <div class="proj-composer-foot">
-              <label class="proj-check" title="不等成员进入空闲状态，立即插入当前会话">
-                <input type="checkbox" checked={urgent} onChange={(e) => setUrgent((e.target as HTMLInputElement).checked)} />
-                <span>加急 (--now)</span>
-              </label>
-              <span class="dim small">
-                发送给 {selectedMemberIds.length === 0 ? `全体 ${targetCount} 人` : `已选 ${targetCount} 人`}
-              </span>
-              <button
-                type="submit"
-                class="primary small-btn"
-                disabled={sending || !composeText.trim() || detail.members.length === 0}
-              >
-                {sending ? '发送中…' : composeMode === 'meeting' ? '发起会议' : '发送通知'}
-              </button>
+              />
+              {sendErr && <p class="error small proj-composer-err">{sendErr}</p>}
+              <div class="proj-composer-foot">
+                <label class="proj-check" title="不等成员空闲，立即插入当前对话">
+                  <input type="checkbox" checked={urgent} onChange={(e) => setUrgent((e.target as HTMLInputElement).checked)} />
+                  <span>加急插入</span>
+                </label>
+                <button
+                  type="submit"
+                  class="primary small-btn"
+                  disabled={sending || !composeText.trim() || detail.members.length === 0}
+                >
+                  {sending
+                    ? '发送中…'
+                    : composeMode === 'meeting'
+                      ? `发起会议（${targetCount}人）`
+                      : `发送给 ${selectedMemberIds.length === 0 ? `全体 ${targetCount} 人` : `${targetCount} 人`}`}
+                </button>
+              </div>
             </div>
           </form>
         </div>
@@ -1945,109 +1990,116 @@ export function ProjectView({
 
       {/* Tab 2: 任务看板 */}
       {tab === 'tasks' && (
-        <div class="proj-tasks">
-          <form class="proj-task-create" onSubmit={createTask}>
-            <div class="proj-task-create-main">
-              <input
-                class="proj-task-title-in"
-                value={newTaskTitle}
-                onInput={(e) => setNewTaskTitle((e.target as HTMLInputElement).value)}
-                placeholder="+ 新建任务标题…"
-                maxLength={140}
-                required
-              />
-              <select
-                aria-label="优先级"
-                value={newTaskPrio}
-                onChange={(e) => setNewTaskPrio((e.target as HTMLSelectElement).value as ProjectTaskPriority)}
-              >
-                <option value="high">高优先级</option>
-                <option value="medium">中优先级</option>
-                <option value="low">低优先级</option>
-              </select>
-              <select
-                aria-label="负责人"
-                value={newTaskAssignee}
-                onChange={(e) => setNewTaskAssignee((e.target as HTMLSelectElement).value)}
-              >
-                <option value="">未指派</option>
-                {detail.members.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.roleTitle}
-                  </option>
-                ))}
-              </select>
-              <input
-                class="proj-task-branch-in mono"
-                value={newTaskBranch}
-                onInput={(e) => setNewTaskBranch((e.target as HTMLInputElement).value)}
-                placeholder="分支（可选）"
-                autocapitalize="off"
-                spellcheck={false}
-              />
-              <button type="button" class="ghost small-btn" onClick={() => setShowTaskDesc((v) => !v)}>
-                {showTaskDesc ? '收起描述' : '+ 描述'}
-              </button>
-              <button type="submit" class="primary small-btn" disabled={taskBusy || !newTaskTitle.trim()}>
-                {taskBusy ? '添加中…' : '+ 新建任务'}
-              </button>
-            </div>
-            {showTaskDesc && (
-              <textarea
-                rows={2}
-                value={newTaskDesc}
-                onInput={(e) => setNewTaskDesc((e.target as HTMLTextAreaElement).value)}
-                placeholder="补充验收标准、依赖说明或上下文（可选）"
-              />
-            )}
-            {taskErr && <p class="error small">{taskErr}</p>}
-          </form>
+        <div class="proj-body-scroll">
+          <div class="proj-content-wrap">
+            <form class="proj-task-create" onSubmit={createTask}>
+              <div class="proj-task-create-row">
+                <input
+                  class="proj-task-title-in"
+                  value={newTaskTitle}
+                  onInput={(e) => setNewTaskTitle((e.target as HTMLInputElement).value)}
+                  placeholder="输入任务标题，回车创建…"
+                  maxLength={140}
+                  required
+                />
+                <button
+                  type="button"
+                  class={`proj-icon-act${showTaskMore ? ' on' : ''}`}
+                  onClick={() => setShowTaskMore((v) => !v)}
+                  title="指派成员、优先级与分支"
+                  aria-label="展开任务选项"
+                  aria-expanded={showTaskMore}
+                >
+                  <Svg.sliders />
+                </button>
+                <button type="submit" class="primary small-btn" disabled={taskBusy || !newTaskTitle.trim()}>
+                  {taskBusy ? '添加中…' : '创建'}
+                </button>
+              </div>
+              {showTaskMore && (
+                <div class="proj-task-create-more">
+                  <div class="proj-task-create-opts">
+                    <select aria-label="优先级" value={newTaskPrio} onChange={(e) => setNewTaskPrio((e.target as HTMLSelectElement).value as ProjectTaskPriority)}>
+                      <option value="high">高优先级</option>
+                      <option value="medium">中优先级</option>
+                      <option value="low">低优先级</option>
+                    </select>
+                    <select aria-label="负责人" value={newTaskAssignee} onChange={(e) => setNewTaskAssignee((e.target as HTMLSelectElement).value)}>
+                      <option value="">未指派</option>
+                      {detail.members.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.roleTitle}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      class="mono"
+                      value={newTaskBranch}
+                      onInput={(e) => setNewTaskBranch((e.target as HTMLInputElement).value)}
+                      placeholder="关联分支（可选）"
+                      autocapitalize="off"
+                      spellcheck={false}
+                    />
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={newTaskDesc}
+                    onInput={(e) => setNewTaskDesc((e.target as HTMLTextAreaElement).value)}
+                    placeholder="补充验收标准或依赖说明（可选）"
+                  />
+                </div>
+              )}
+              {taskErr && <p class="error small">{taskErr}</p>}
+            </form>
 
-          <div class="proj-task-board">
             {detail.tasks.length === 0 ? (
               <div class="proj-empty-state dim">
-                还没有任务。在上方快速新建任务，或者让 PM 拆解目标并自动维护看板。
+                还没有任务。在上方输入标题即可创建，或让 PM 拆解目标并通过 <code>tw task</code> 维护看板。
               </div>
             ) : (
-              groupedTasks.map((g) => {
-                const isDoneGroup = g.status === 'done';
-                const collapsed = isDoneGroup && doneCollapsed;
-                return (
-                  <section class={`proj-task-group status-${g.status}`} key={g.status}>
-                    <div class="proj-task-group-head">
-                      <span class={`proj-task-status-dot status-${g.status}`} />
-                      <b>{g.label}</b>
-                      <span class="proj-task-count">{g.items.length}</span>
-                      {isDoneGroup && g.items.length > 0 && (
-                        <button type="button" class="link" style="margin-left:auto" onClick={() => setDoneCollapsed((v) => !v)}>
-                          {collapsed ? '展开' : '收起'}
-                        </button>
-                      )}
-                    </div>
-                    {!collapsed && (
-                      <div class="proj-task-list">
-                        {g.items.length === 0 ? (
-                          <div class="proj-task-empty dim small">暂无</div>
-                        ) : (
-                          g.items.map((t) => (
-                            <div class={`proj-task-card prio-${t.priority}`} key={t.id}>
-                              <div class="proj-task-card-top">
-                                <span class={`proj-prio ${t.priority}`}>{PRIORITY_LABEL[t.priority]}</span>
-                                <span class="proj-task-card-title">{t.title}</span>
-                                <span class="dim small proj-task-time">{ago(t.updatedAt)}</span>
-                              </div>
-                              {t.description && <div class="proj-task-card-desc">{t.description}</div>}
-                              <div class="proj-task-meta">
-                                {t.branch && <span class="proj-branch-chip mono">🌿 {t.branch}</span>}
-                                {t.createdBy && <span class="dim small">由 {t.createdBy} 创建</span>}
+              <div class="proj-task-board">
+                {groupedTasks.map((g) => {
+                  const isDoneGroup = g.status === 'done';
+                  const collapsed = isDoneGroup && doneCollapsed;
+                  return (
+                    <section class={`proj-task-group status-${g.status}`} key={g.status}>
+                      <div class="proj-task-group-head">
+                        <span class={`proj-task-status-dot status-${g.status}`} />
+                        <span class="proj-task-group-name">{g.label}</span>
+                        <span class="proj-task-count">{g.items.length}</span>
+                        {isDoneGroup && (
+                          <button type="button" class="link small" style="margin-left:auto" onClick={() => setDoneCollapsed((v) => !v)}>
+                            {collapsed ? '展开已完成' : '收起'}
+                          </button>
+                        )}
+                      </div>
+                      {!collapsed && (
+                        <div class="proj-task-list">
+                          {g.items.map((t) => (
+                            <div class={`proj-task-row prio-${t.priority}`} key={t.id}>
+                              <div class="proj-task-main">
+                                <div class="proj-task-line">
+                                  <span class={`proj-prio ${t.priority}`}>{PRIORITY_LABEL[t.priority]}</span>
+                                  <span class="proj-task-title">{t.title}</span>
+                                  <span class="dim small proj-task-time">{ago(t.updatedAt)}</span>
+                                </div>
+                                {t.description && <div class="proj-task-desc">{t.description}</div>}
+                                {(t.branch || t.createdBy) && (
+                                  <div class="proj-task-meta">
+                                    {t.branch && (
+                                      <span class="proj-branch-inline mono">
+                                        <Svg.branch /> {t.branch}
+                                      </span>
+                                    )}
+                                    {t.createdBy && <span class="dim small">{t.createdBy}</span>}
+                                  </div>
+                                )}
                               </div>
                               <div class="proj-task-ops">
                                 <select
                                   aria-label="任务状态"
                                   value={t.status}
-                                  onChange={(e) =>
-                                    updateTask(t.id, { status: (e.target as HTMLSelectElement).value as ProjectTaskStatus })
-                                  }
+                                  onChange={(e) => updateTask(t.id, { status: (e.target as HTMLSelectElement).value as ProjectTaskStatus })}
                                 >
                                   {TASK_GROUPS.map((opt) => (
                                     <option key={opt.status} value={opt.status}>
@@ -2056,7 +2108,7 @@ export function ProjectView({
                                   ))}
                                 </select>
                                 <select
-                                  aria-label="任务负责人"
+                                  aria-label="负责人"
                                   value={t.assigneeMemberId === null ? '' : String(t.assigneeMemberId)}
                                   onChange={(e) => {
                                     const val = (e.target as HTMLSelectElement).value;
@@ -2070,294 +2122,292 @@ export function ProjectView({
                                     </option>
                                   ))}
                                 </select>
-                                <select
-                                  aria-label="任务优先级"
-                                  value={t.priority}
-                                  onChange={(e) =>
-                                    updateTask(t.id, { priority: (e.target as HTMLSelectElement).value as ProjectTaskPriority })
-                                  }
-                                >
-                                  <option value="high">高</option>
-                                  <option value="medium">中</option>
-                                  <option value="low">低</option>
-                                </select>
                                 <button
                                   type="button"
-                                  class="ghost danger small-btn proj-task-del"
+                                  class="proj-icon-act danger"
                                   onClick={() => deleteTask(t.id)}
                                   title="删除任务"
                                   aria-label="删除任务"
                                 >
-                                  ✕
+                                  <Svg.trash />
                                 </button>
                               </div>
                             </div>
-                          ))
-                        )}
-                      </div>
-                    )}
-                  </section>
-                );
-              })
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
             )}
           </div>
         </div>
       )}
 
-      {/* Tab 3: 信息库 */}
+      {/* Tab 3: 信息库 (Read-first) */}
       {tab === 'kv' && (
-        <div class="proj-kv">
-          <div class="proj-kv-hint">
-            持久化保存 IP、端口、API Key、账号密码、环境约定等关键信息（自动防 Git 提交）；任意成员 <code>/compact</code> 后可直接通过 <code>tw info</code> 或问信息管理员获取。
-          </div>
-
-          <form class="proj-kv-form" onSubmit={saveKvEntry}>
-            <div class="proj-section-head">
-              <span class="proj-section-title">{kvEditingKey ? `更新条目：${kvEditingKey}` : '+ 添加 / 更新信息条目'}</span>
-              {kvEditingKey && (
-                <button type="button" class="link" onClick={resetKvForm}>
-                  取消编辑
-                </button>
-              )}
-            </div>
-            <div class="proj-kv-form-row">
-              <label>
-                名称 / Key
-                <input
-                  ref={kvKeyInputRef}
-                  class="mono"
-                  value={kvKey}
-                  onInput={(e) => setKvKey((e.target as HTMLInputElement).value)}
-                  placeholder="例如：测试机 IP / OPENAI_API_KEY"
-                  maxLength={100}
-                  required
-                />
-              </label>
-              <label>
-                分类
-                <select value={kvCategory} onChange={(e) => setKvCategory((e.target as HTMLSelectElement).value)}>
-                  {kvCategories.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <label>
-              内容 / Value
-              <textarea
-                rows={2}
-                class="mono"
-                value={kvValue}
-                onInput={(e) => setKvValue((e.target as HTMLTextAreaElement).value)}
-                placeholder="输入 IP、端口、Token、账号密码、路径或配置片段"
-                required
-              />
-            </label>
-            <div class="proj-kv-form-foot">
-              <input
-                class="proj-kv-note-in"
-                value={kvNote}
-                onInput={(e) => setKvNote((e.target as HTMLInputElement).value)}
-                placeholder="备注说明（可选，如用途、过期时间、使用方式）"
-                maxLength={200}
-              />
-              <label class="proj-check">
-                <input
-                  type="checkbox"
-                  checked={kvSensitive}
-                  onChange={(e) => setKvSensitive((e.target as HTMLInputElement).checked)}
-                />
-                <span>敏感信息（默认隐藏）</span>
-              </label>
-              <button type="submit" class="primary small-btn" disabled={kvBusy || !kvKey.trim() || !kvValue.trim()}>
-                {kvBusy ? '保存中…' : kvEditingKey ? '更新条目' : '保存条目'}
-              </button>
-            </div>
-            {kvErr && <p class="error small">{kvErr}</p>}
-          </form>
-
-          {kvList.length > 0 && (
-            <div class="proj-kv-toolbar">
-              <div class="proj-kv-cats">
-                <button type="button" class={`chip ${kvFilterCat === '' ? 'on' : ''}`} onClick={() => setKvFilterCat('')}>
-                  全部（{kvList.length}）
-                </button>
-                {kvCategories
-                  .filter((c) => kvList.some((e) => (e.category || '通用') === c))
-                  .map((c) => (
-                    <button
-                      type="button"
-                      key={c}
-                      class={`chip ${kvFilterCat === c ? 'on' : ''}`}
-                      onClick={() => setKvFilterCat(c)}
-                    >
-                      {c}
-                    </button>
-                  ))}
-              </div>
+        <div class="proj-body-scroll">
+          <div class="proj-content-wrap">
+            <div class="proj-kv-top">
               <input
                 class="proj-kv-search"
                 value={kvSearch}
                 onInput={(e) => setKvSearch((e.target as HTMLInputElement).value)}
                 placeholder="搜索 Key、分类或备注…"
               />
+              <button
+                type="button"
+                class={`small-btn ${kvFormOpen ? '' : 'primary'}`}
+                onClick={() => (kvFormOpen ? resetKvForm(true) : openNewKvForm())}
+              >
+                {kvFormOpen ? '收起表单' : '+ 新增信息'}
+              </button>
             </div>
-          )}
 
-          <div class="proj-kv-list">
+            {kvList.length > 0 && (
+              <div class="proj-kv-cats">
+                <button type="button" class={`proj-rcpt ${kvFilterCat === '' ? 'on' : ''}`} onClick={() => setKvFilterCat('')}>
+                  全部 {kvList.length}
+                </button>
+                {kvCategories
+                  .filter((c) => kvList.some((e) => (e.category || '通用') === c))
+                  .map((c) => (
+                    <button type="button" key={c} class={`proj-rcpt ${kvFilterCat === c ? 'on' : ''}`} onClick={() => setKvFilterCat(c)}>
+                      {c}
+                    </button>
+                  ))}
+              </div>
+            )}
+
+            {kvFormOpen && (
+              <form class="proj-kv-form" onSubmit={saveKvEntry}>
+                <div class="proj-group-bar">
+                  <span class="proj-group-title">{kvEditingKey ? `编辑：${kvEditingKey}` : '新增持久化信息'}</span>
+                  <span class="dim small">自动写入 .tw-project/VAULT.md 并防 Git 提交</span>
+                </div>
+                <div class="row2">
+                  <label>
+                    名称 / Key
+                    <input
+                      ref={kvKeyInputRef}
+                      class="mono"
+                      value={kvKey}
+                      onInput={(e) => setKvKey((e.target as HTMLInputElement).value)}
+                      placeholder="如 TEST_HOST_IP / API_KEY"
+                      maxLength={100}
+                      required
+                    />
+                  </label>
+                  <label>
+                    分类
+                    <select value={kvCategory} onChange={(e) => setKvCategory((e.target as HTMLSelectElement).value)}>
+                      {kvCategories.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <label>
+                  内容 / Value
+                  <textarea
+                    rows={2}
+                    class="mono"
+                    value={kvValue}
+                    onInput={(e) => setKvValue((e.target as HTMLTextAreaElement).value)}
+                    placeholder="输入 IP、端口、Token、账号密码、路径或约定"
+                    required
+                  />
+                </label>
+                <div class="proj-kv-form-foot">
+                  <input
+                    class="proj-kv-note-in"
+                    value={kvNote}
+                    onInput={(e) => setKvNote((e.target as HTMLInputElement).value)}
+                    placeholder="备注（可选）"
+                    maxLength={200}
+                  />
+                  <label class="proj-check">
+                    <input type="checkbox" checked={kvSensitive} onChange={(e) => setKvSensitive((e.target as HTMLInputElement).checked)} />
+                    <span>敏感信息</span>
+                  </label>
+                  <button type="submit" class="primary small-btn" disabled={kvBusy || !kvKey.trim() || !kvValue.trim()}>
+                    {kvBusy ? '保存中…' : kvEditingKey ? '更新' : '保存'}
+                  </button>
+                </div>
+                {kvErr && <p class="error small">{kvErr}</p>}
+              </form>
+            )}
+
             {kvList.length === 0 ? (
               <div class="proj-empty-state dim">
-                信息库为空。添加服务器 IP、API Key、账号密码或环境约定，团队成员即可随时通过 <code>tw info</code> 安全读取。
+                信息库为空。保存 IP、API Key、账号密码或环境约定后，成员在 <code>/compact</code> 后可直接运行 <code>tw info</code> 或向信息管理员查询。
               </div>
             ) : filteredKv.length === 0 ? (
               <div class="proj-empty-state dim">没有匹配当前筛选条件的信息条目。</div>
             ) : (
-              filteredKv.map((entry) => {
-                const revealed = !entry.sensitive || revealedKvIds.includes(entry.id);
-                return (
-                  <div class={`proj-kv-item ${entry.sensitive ? 'sensitive' : ''}`} key={entry.id}>
-                    <div class="proj-kv-item-head">
-                      <span class="proj-kv-cat">{entry.category || '通用'}</span>
-                      <b class="proj-kv-key mono">{entry.key}</b>
-                      {entry.sensitive && <span class="tag warn">敏感</span>}
-                      <div class="proj-kv-item-ops">
+              <div class="proj-kv-list">
+                {filteredKv.map((entry) => {
+                  const revealed = !entry.sensitive || revealedKvIds.includes(entry.id);
+                  return (
+                    <div class={`proj-kv-row${entry.sensitive ? ' sensitive' : ''}`} key={entry.id}>
+                      <div class="proj-kv-head">
+                        <span class="proj-subtle-tag">{entry.category || '通用'}</span>
+                        <code class="proj-kv-key">{entry.key}</code>
                         {entry.sensitive && (
-                          <button
-                            type="button"
-                            class="ghost small-btn"
-                            onClick={() => toggleRevealKv(entry.id)}
-                          >
-                            {revealed ? '隐藏' : '显示'}
-                          </button>
+                          <span class="proj-kv-lock" title="敏感信息">
+                            <Svg.lock />
+                          </span>
                         )}
-                        <CopyBtn text={entry.value} title="复制内容" />
-                        <button type="button" class="ghost small-btn" onClick={() => editKvEntry(entry)}>
-                          编辑
-                        </button>
-                        <button
-                          type="button"
-                          class="ghost danger small-btn"
-                          onClick={() => deleteKvEntry(entry.id)}
-                          title="删除条目"
-                          aria-label="删除条目"
-                        >
-                          删除
-                        </button>
+                        <div class="proj-kv-ops">
+                          {entry.sensitive && (
+                            <button
+                              type="button"
+                              class="proj-icon-act"
+                              onClick={() => toggleRevealKv(entry.id)}
+                              title={revealed ? '隐藏内容' : '显示内容'}
+                              aria-label={revealed ? '隐藏内容' : '显示内容'}
+                            >
+                              {revealed ? <Svg.eyeOff /> : <Svg.eye />}
+                            </button>
+                          )}
+                          <CopyBtn text={entry.value} title="复制内容" />
+                          <button type="button" class="proj-icon-act" onClick={() => editKvEntry(entry)} title="编辑" aria-label="编辑条目">
+                            <Svg.edit />
+                          </button>
+                          <button type="button" class="proj-icon-act danger" onClick={() => deleteKvEntry(entry.id)} title="删除" aria-label="删除条目">
+                            <Svg.trash />
+                          </button>
+                        </div>
                       </div>
+                      <div class={`proj-kv-val mono${revealed ? '' : ' masked'}`}>{revealed ? entry.value : '••••••••••••'}</div>
+                      {(entry.note || entry.updatedBy) && (
+                        <div class="proj-kv-foot">
+                          {entry.note && <span class="proj-kv-note">{entry.note}</span>}
+                          <span class="dim small" style="margin-left:auto">
+                            {entry.updatedBy ? `${entry.updatedBy} · ` : ''}
+                            {relTime(entry.updatedAt)}
+                          </span>
+                        </div>
+                      )}
                     </div>
-                    <div class={`proj-kv-val mono ${revealed ? '' : 'masked'}`}>
-                      {revealed ? entry.value : '••••••••••••'}
-                    </div>
-                    <div class="proj-kv-meta">
-                      {entry.note && <span class="proj-kv-note">{entry.note}</span>}
-                      <span class="dim small" style="margin-left:auto">
-                        {entry.updatedBy ? `${entry.updatedBy} · ` : ''}
-                        {relTime(entry.updatedAt)}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })
+                  );
+                })}
+              </div>
             )}
           </div>
         </div>
       )}
 
-      {/* Tab 4: 团队与设置 */}
+      {/* Tab 4: 设置 */}
       {tab === 'settings' && (
-        <div class="proj-settings">
-          <form class="proj-settings-card" onSubmit={saveSettings}>
-            <div class="proj-section-head">
-              <h3>项目基本信息与协作护栏</h3>
-            </div>
-            <div class="form">
-              <label>
-                项目名称
-                <input value={cfgName} onInput={(e) => setCfgName((e.target as HTMLInputElement).value)} maxLength={80} required />
-              </label>
-              <label>
-                项目目标与验收标准
-                <textarea rows={3} value={cfgGoal} onInput={(e) => setCfgGoal((e.target as HTMLTextAreaElement).value)} />
-              </label>
-              <div class="row2">
+        <div class="proj-body-scroll">
+          <div class="proj-content-wrap proj-settings">
+            <form class="proj-settings-card" onSubmit={saveSettings}>
+              <h3 class="proj-card-h">项目信息与协作护栏</h3>
+              <div class="form">
                 <label>
-                  基础分支
-                  <input
-                    class="mono"
-                    value={cfgBaseBranch}
-                    onInput={(e) => setCfgBaseBranch((e.target as HTMLInputElement).value)}
-                    placeholder="默认当前分支"
-                    autocapitalize="off"
-                    spellcheck={false}
-                  />
+                  项目名称
+                  <input value={cfgName} onInput={(e) => setCfgName((e.target as HTMLInputElement).value)} maxLength={80} required />
                 </label>
                 <label>
-                  工作目录（只读）
-                  <input class="mono" value={`${detail.hostName} · ${detail.cwd}`} readOnly disabled />
+                  项目目标与验收标准
+                  <textarea rows={3} value={cfgGoal} onInput={(e) => setCfgGoal((e.target as HTMLTextAreaElement).value)} />
                 </label>
+                <div class="row2">
+                  <label>
+                    基础分支
+                    <input
+                      class="mono"
+                      value={cfgBaseBranch}
+                      onInput={(e) => setCfgBaseBranch((e.target as HTMLInputElement).value)}
+                      placeholder="默认当前分支"
+                      autocapitalize="off"
+                      spellcheck={false}
+                    />
+                  </label>
+                  <label>
+                    工作目录
+                    <input class="mono" value={`${detail.hostName} · ${detail.cwd}`} readOnly disabled />
+                  </label>
+                </div>
+                <div class="row2">
+                  <label>
+                    连续协作熔断上限（0 为不限）
+                    <input
+                      type="number"
+                      min={0}
+                      max={999}
+                      value={cfgMaxRounds}
+                      onInput={(e) => setCfgMaxRounds((e.target as HTMLInputElement).value)}
+                    />
+                  </label>
+                  <label>
+                    PM 定时巡检
+                    <select value={cfgHeartbeat} onChange={(e) => setCfgHeartbeat((e.target as HTMLSelectElement).value)}>
+                      {HEARTBEAT_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                {cfgErr && <p class="error small">{cfgErr}</p>}
+                <div class="row-actions">
+                  <button type="submit" class="primary" disabled={cfgSaving}>
+                    {cfgSaving ? '保存中…' : cfgSaved ? '已保存' : '保存更改'}
+                  </button>
+                </div>
               </div>
-              <div class="row2">
-                <label>
-                  连续协作熔断上限（0 = 不限）
-                  <input
-                    type="number"
-                    min={0}
-                    max={999}
-                    value={cfgMaxRounds}
-                    onInput={(e) => setCfgMaxRounds((e.target as HTMLInputElement).value)}
-                  />
-                </label>
-                <label>
-                  PM 定时巡检心跳
-                  <select value={cfgHeartbeat} onChange={(e) => setCfgHeartbeat((e.target as HTMLSelectElement).value)}>
-                    {HEARTBEAT_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              {cfgErr && <p class="error small">{cfgErr}</p>}
-              <div class="row-actions">
-                <button type="submit" class="primary" disabled={cfgSaving}>
-                  {cfgSaving ? '保存中…' : cfgSaved ? '已保存 ✓' : '保存项目设置'}
+            </form>
+
+            <div class="proj-settings-card">
+              <div class="proj-group-bar">
+                <h3 class="proj-card-h">团队成员（{detail.members.length}）</h3>
+                <button type="button" class="small-btn" onClick={() => setAddMemberOpen(true)}>
+                  + 添加成员
                 </button>
               </div>
+              <div class="proj-member-edit-list">
+                {detail.members.length === 0 ? (
+                  <p class="dim small">当前没有成员。</p>
+                ) : (
+                  detail.members.map((m) => {
+                    const live = m.sessionId !== null ? sessionMap.get(m.sessionId) : undefined;
+                    return (
+                      <MemberEditRow
+                        key={m.id}
+                        member={m}
+                        roles={roles}
+                        liveStatus={live?.status ?? m.status}
+                        onOpenSession={onOpenSession}
+                        onSave={saveMember}
+                        onRemove={(target) => {
+                          setRemoveTarget(target);
+                          setRemoveSessionToo(false);
+                        }}
+                      />
+                    );
+                  })
+                )}
+              </div>
             </div>
-          </form>
 
-          <div class="proj-settings-card">
-            <div class="proj-section-head">
-              <h3>团队成员（{detail.members.length}）</h3>
-              <button type="button" class="small-btn" onClick={() => setAddMemberOpen(true)}>
-                + 添加成员
-              </button>
-            </div>
-            <div class="proj-member-edit-list">
-              {detail.members.length === 0 ? (
-                <p class="dim small">当前没有成员。</p>
-              ) : (
-                detail.members.map((m) => {
-                  const live = m.sessionId !== null ? sessionMap.get(m.sessionId) : undefined;
-                  return (
-                    <MemberEditRow
-                      key={m.id}
-                      member={m}
-                      roles={roles}
-                      liveStatus={live?.status ?? m.status}
-                      onOpenSession={onOpenSession}
-                      onSave={saveMember}
-                      onRemove={(target) => {
-                        setRemoveTarget(target);
-                        setRemoveSessionToo(false);
-                      }}
-                    />
-                  );
-                })
-              )}
+            <div class="proj-settings-card danger-zone">
+              <div class="proj-danger-row">
+                <div>
+                  <h3 class="proj-card-h">删除项目</h3>
+                  <p class="dim small" style="margin:4px 0 0">
+                    清除项目看板、信息库与协作记录，可选择保留或一并删除成员会话。
+                  </p>
+                </div>
+                <button type="button" class="danger small-btn" onClick={() => setDeleteOpen(true)}>
+                  删除项目
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2415,7 +2465,7 @@ export function ProjectView({
         <Modal title="删除团队项目" onClose={() => !deleting && setDeleteOpen(false)}>
           <div class="form">
             <p>
-              确定删除团队项目「<b>{detail.name}</b>」吗？项目的任务看板与会议时间线将被清除。
+              确定删除团队项目「<b>{detail.name}</b>」吗？项目的任务看板、信息库与会议时间线将被清除。
             </p>
             <label class="proj-check">
               <input
@@ -2435,7 +2485,7 @@ export function ProjectView({
                 取消
               </button>
               <button type="button" class="danger" disabled={deleting} onClick={confirmDeleteProject}>
-                {deleting ? '删除中…' : '确认删除项目'}
+                {deleting ? '删除中…' : '确认删除'}
               </button>
             </div>
           </div>
@@ -2491,17 +2541,22 @@ function TimelineCard({
   if (entry.kind === 'system') {
     return (
       <div class="proj-tl-system">
-        <span>{entry.text || entry.title}</span>
-        <span class="dim">{relTime(entry.at)}</span>
+        <span class="proj-tl-sys-line" aria-hidden="true" />
+        <span class="proj-tl-sys-text">{entry.text || entry.title}</span>
+        <span class="proj-tl-sys-time">{relTime(entry.at)}</span>
+        <span class="proj-tl-sys-line" aria-hidden="true" />
       </div>
     );
   }
 
   if (entry.source === 'mail' || entry.kind === 'mail') {
     return (
-      <div class="proj-tl-card kind-mail">
+      <article class="proj-tl-item kind-mail">
         <div class="proj-tl-head">
-          <span class="proj-tl-badge mail">{entry.ask ? '❓ 提问 (ask)' : '💬 协作消息'}</span>
+          <span class="proj-tl-kind mail">
+            <Svg.mail />
+            <span>{entry.ask ? '提问' : '协作'}</span>
+          </span>
           <span class="proj-tl-route">
             {entry.fromId ? (
               <button type="button" class="proj-tl-link" onClick={() => onOpenSession(entry.fromId!)}>
@@ -2510,7 +2565,7 @@ function TimelineCard({
             ) : (
               <b>{entry.from}</b>
             )}
-            <span class="dim"> → </span>
+            <span class="dim" aria-hidden="true">→</span>
             {entry.toId ? (
               <button type="button" class="proj-tl-link" onClick={() => onOpenSession(entry.toId!)}>
                 {entry.to || '成员'}
@@ -2519,38 +2574,42 @@ function TimelineCard({
               <b>{entry.to || '成员'}</b>
             )}
           </span>
-          {entry.status && <span class={`tag ${entry.status === 'paused' ? 'warn' : ''}`}>{entry.status}</span>}
+          {entry.status && entry.status !== 'sent' && <span class={`proj-subtle-tag ${entry.status === 'paused' ? 'warn' : ''}`}>{entry.status}</span>}
           <span class="proj-tl-time">{relTime(entry.at)}</span>
         </div>
         <div class="proj-tl-body">{entry.text}</div>
-      </div>
+      </article>
     );
   }
 
-  const badgeMap: Record<string, string> = {
-    report: '📋 项目汇报',
-    meeting: '🤝 圆桌会议',
-    broadcast: '📢 群发通知',
-    decision: '📌 决策同步',
+  const meta: Record<string, { label: string; icon: () => any }> = {
+    report: { label: '项目汇报', icon: Svg.report },
+    meeting: { label: '圆桌会议', icon: Svg.meeting },
+    broadcast: { label: '全员通知', icon: Svg.broadcast },
+    decision: { label: '决策同步', icon: Svg.pin },
   };
+  const info = meta[entry.kind] ?? { label: entry.kind, icon: Svg.broadcast };
+  const KindIcon = info.icon;
 
   return (
-    <div class={`proj-tl-card kind-${entry.kind}`}>
+    <article class={`proj-tl-item kind-${entry.kind}`}>
       <div class="proj-tl-head">
-        <span class={`proj-tl-badge ${entry.kind}`}>{badgeMap[entry.kind] ?? entry.kind}</span>
-        {entry.from && (
-          entry.fromId ? (
+        <span class={`proj-tl-kind ${entry.kind}`}>
+          <KindIcon />
+          <span>{info.label}</span>
+        </span>
+        {entry.from &&
+          (entry.fromId ? (
             <button type="button" class="proj-tl-link" onClick={() => onOpenSession(entry.fromId!)}>
               {entry.from}
             </button>
           ) : (
             <b class="proj-tl-from">{entry.from}</b>
-          )
-        )}
+          ))}
         {entry.targets && entry.targets.length > 0 && (
           <span class="proj-tl-targets">
             {entry.targets.map((t, idx) => (
-              <span class="tag" key={`${t}-${idx}`}>
+              <span class="proj-subtle-tag" key={`${t}-${idx}`}>
                 @{t}
               </span>
             ))}
@@ -2560,6 +2619,6 @@ function TimelineCard({
       </div>
       {entry.title && <div class="proj-tl-title">{entry.title}</div>}
       <div class="proj-tl-body">{entry.text}</div>
-    </div>
+    </article>
   );
 }
