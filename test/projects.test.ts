@@ -40,6 +40,8 @@ import {
   setProjectSessionOpsForTest,
   setProjectStatus,
   successor,
+  runProjectHeartbeatTick,
+  teammate,
   syncProjectDocs,
   syncToPm,
   updateProject,
@@ -150,7 +152,6 @@ test('project lifecycle: create, list, detail, access control, update, member bi
       cwd: workDir,
       baseBranch: 'main',
       maxRounds: 20,
-      pmHeartbeatMin: 15,
       members: [
         { roleKey: 'pm', roleTitle: 'PM', agent: 'agy', useWorktree: false },
         { roleKey: 'dev', roleTitle: '后端开发', agent: 'claude', useWorktree: true, worktreeBranch: 'feat/backend' },
@@ -427,11 +428,11 @@ test('agent CLI handlers: team, broadcast permissions, report notice, tasks, and
     // 1. agentTeam
     const team = agentTeam(pmSess);
     assert.equal(team.members.length, 4);
-    assert.match(team.text, /项目经理（你自己）/);
+    assert.match(team.text, /项目经理（主联系人）（你自己）/);
     assert.match(team.text, /信息管理员/);
 
     // 2. agentBroadcast role permissions
-    assert.throws(() => agentBroadcast(devSess, '大家看下'), /只有项目经理/);
+    assert.throws(() => agentBroadcast(devSess, '大家看下'), /没有全员广播的权限/);
     const bcPm = agentBroadcast(pmSess, '今晚 8 点对齐接口');
     assert.equal(bcPm.sent, 3);
     const bcArch = agentBroadcast(archSess, '统一使用 zod 校验入参');
@@ -611,7 +612,7 @@ test('subagents: by role unless said otherwise, enforced by start options, chang
     assert.equal(restarted.length, 1);
     await assert.rejects(() => setMemberSubagents(makeUser(), d.id, dev.id, true), /无权|不存在/);
     await syncProjectDocs(d.id);
-    assert.match(fs.readFileSync(path.join(workDir, '.tw-project', 'PROJECT.md'), 'utf8'), /开发 \(dev\).*不许开子 Agent/);
+    assert.match(fs.readFileSync(path.join(workDir, '.tw-project', 'PROJECT.md'), 'utf8'), /开发（开发）.*不许开子 Agent/);
   } finally {
     setProjectSessionOpsForTest();
     await docsSettled();
@@ -692,20 +693,22 @@ test('the PM sizes the team only when allowed, up to the limit, and lets go only
     const row = (t: string) => q.sessionById.get(getProjectDetail(user, d.id).members.find((m) => m.roleTitle === t)!.sessionId!)!;
     const why = '接口和界面能分开做';
     await assert.rejects(() => agentHire(row('经理'), { why }), /没有允许/, 'off unless the person turns it on');
+    const pmId = d.members[0].id;
     updateProject(user, d.id, { devLimit: 3 });
+    updateProjectMember(user, d.id, pmId, { canStaff: true });
     assert.equal(updateProject(user, d.id, { name: '增减' }).devLimit, 3, 'other settings leave it alone');
-    await assert.rejects(() => agentHire(row('开发'), { why }), /只有项目经理/);
+    await assert.rejects(() => agentHire(row('开发'), { why }), /没有允许/);
     await assert.rejects(() => agentHire(row('经理'), {}), /--why/);
     await assert.rejects(() => agentHire(row('经理'), { why, agent: 'bash' }), /没有人用/);
 
     // like the developer already there: same program and options, a branch of its own; two at once stay in the limit
     const got = await Promise.allSettled([1, 2, 3].map(() => agentHire(row('经理'), { title: `界面`, why })));
     assert.deepEqual(got.map((g) => g.status), ['fulfilled', 'fulfilled', 'rejected']);
-    const hired = getProjectDetail(user, d.id).members.filter((m) => m.byPm);
+    const hired = getProjectDetail(user, d.id).members.filter((m) => m.hiredBy === '经理');
     assert.equal(hired.length, 2);
     assert.deepEqual([hired[0].roleKey, hired[0].agent, row(hired[0].roleTitle).args], ['dev', 'claude', '--model opus']);
     assert.ok(hired[0].worktreeBranch && hired[0].worktreeBranch !== 'feat/a');
-    assert.ok(getProjectDetail(user, d.id).timeline.some((e) => e.title === '负责人增员' && e.text.includes(why)));
+    assert.ok(getProjectDetail(user, d.id).timeline.some((e) => e.title === '成员增员' && e.text.includes(why)));
 
     await assert.rejects(() => agentDismiss(row('经理'), '测试'), /用户安排的/);
     const t = createTask(user, d.id, { title: '活', assigneeMemberId: hired[0].id });
@@ -716,7 +719,10 @@ test('the PM sizes the team only when allowed, up to the limit, and lets go only
     assert.ok(q.sessionById.get(hired[0].sessionId!), 'its session stays');
     assert.equal(deleted.length, 0);
 
-    updateProject(user, d.id, { devLimit: 0 });
+    // one that somebody else took on isn't for it to let go
+    updateProjectMember(user, d.id, d.members[2].id, { canStaff: true });
+    await assert.rejects(() => agentDismiss(row('测试'), String(hired[1].id)), /由它来裁/);
+    updateProjectMember(user, d.id, pmId, { canStaff: false });
     await assert.rejects(() => agentDismiss(row('经理'), String(hired[1].id)), /没有允许/);
   } finally {
     setProjectSessionOpsForTest();
@@ -767,6 +773,62 @@ test('an existing session takes the place of a member: tasks and duty stay, mess
     await replaceProjectMember(user, d.id, pm.id, pm.sessionId!);
     assert.equal(successor(dev0, pm.sessionName), null);
     assert.equal(successor(dev0, '新经理'), pm.sessionName);
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('duties, permissions and the lead are set per member; teammates are written to by name', async () => {
+  installMockSessions();
+  const user = makeUser();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-perm-'));
+  try {
+    const d = await createProject(user, {
+      name: '权限',
+      hostId: localHostId,
+      cwd: workDir,
+      members: [
+        { roleKeys: ['dev', 'qa'], roleTitle: '小王', agent: 'claude', useWorktree: false },
+        { roleKeys: ['pm', 'info'], roleTitle: '小李', agent: 'claude', patrolMin: 30 },
+        { roleKey: 'dev', roleTitle: '小王', agent: 'codex', useWorktree: false },
+      ],
+    });
+    const [wang, li, wang2] = d.members;
+    assert.deepEqual(d.members.map((m) => [m.roleTitle, m.roleKeys.join(), m.lead, m.patrolMin, m.canStaff, m.canBroadcast, m.subagents]), [
+      ['小王', 'dev,qa', false, 0, false, false, true],
+      ['小李', 'pm,info', true, 30, false, true, false],
+      ['小王 2', 'dev', false, 0, false, false, true],
+    ]);
+    assert.match(wang.duty, /\n/, 'without a text of its own: that of both duties');
+    const sess = (id: number) => q.sessionById.get(getProjectDetail(user, d.id).members.find((m) => m.id === id)!.sessionId!)!;
+    const last = (id: number) => (db.prepare('select text from agent_mail where to_id = ? order by rowid desc limit 1').get(sess(id).id) as { text: string }).text;
+    assert.match(last(wang.id), /主联系人（PM）是「小李」/);
+    assert.match(last(li.id), /你是主联系人[^]*每 30 分钟/);
+
+    // by name, but only inside the team
+    assert.equal(teammate(sess(wang.id), '小李'), li.sessionName);
+    assert.equal(teammate(sess(wang.id), '@小王 2'), wang2.sessionName);
+    assert.equal(teammate(sess(wang.id), li.sessionName), null);
+    assert.equal(teammate(makeDirectSession(user.id, '外人'), '小李'), null);
+    assert.throws(() => updateProjectMember(user, d.id, wang2.id, { roleTitle: '小王' }), /已经有/);
+
+    // exactly one lead, whoever it is
+    const leads = () => getProjectDetail(user, d.id).members.filter((m) => m.lead).map((m) => m.roleTitle);
+    updateProjectMember(user, d.id, wang.id, { lead: true, roleKeys: ['dev'], canBroadcast: true });
+    assert.deepEqual(leads(), ['小王']);
+    assert.deepEqual(getProjectDetail(user, d.id).members[0].roleKeys, ['dev']);
+    assert.equal((await syncToPm(user, d.id, { text: '定了' })).pmSessionId, wang.sessionId);
+    assert.equal(agentBroadcast(sess(wang.id), '通知').sent, 2);
+    await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [li.id] });
+    assert.match(last(li.id), /主联系人（PM）是「小王」/);
+    await removeProjectMember(user, d.id, wang.id);
+    assert.deepEqual(leads(), ['小李'], 'who manages the project is next');
+
+    assert.equal(updateProjectMember(user, d.id, li.id, { patrolMin: 15 }).members.find((m) => m.id === li.id)!.canBroadcast, true, 'the rest stays');
+    createTask(user, d.id, { title: '活' });
+    assert.equal(runProjectHeartbeatTick(Date.now() + 3_600_000), 0, 'not while its session is not idle');
   } finally {
     setProjectSessionOpsForTest();
     await docsSettled();

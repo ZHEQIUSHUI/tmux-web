@@ -70,13 +70,20 @@ export interface ProjectMemberInfo {
   sessionId: number | null;
   sessionName: string;
   roleKey: ProjectRoleKey;
+  /** all its duties, roleKey being the first */
+  roleKeys: ProjectRoleKey[];
   roleTitle: string;
   duty: string;
   agent: 'agy' | 'claude' | 'codex';
   args: string;
   worktreeBranch: string;
   subagents: boolean;
-  byPm: boolean;
+  /** the name of the member that took it on; '' if the person did */
+  hiredBy: string;
+  lead: boolean;
+  patrolMin: number;
+  canStaff: boolean;
+  canBroadcast: boolean;
   status: AgentStatus;
   activityAt: number;
   position: number;
@@ -147,7 +154,6 @@ export interface ProjectSummary {
   folderId: number | null;
   status: ProjectStatus;
   maxRounds: number;
-  pmHeartbeatMin: number;
   devLimit: number;
   createdAt: number;
   updatedAt: number;
@@ -156,7 +162,7 @@ export interface ProjectSummary {
   waitingCount: number;
   openTasks: number;
   doneTasks: number;
-  members: { id: number; sessionId: number | null; roleKey: ProjectRoleKey; roleTitle: string; status: AgentStatus }[];
+  members: { id: number; sessionId: number | null; roleKey: ProjectRoleKey; roleTitle: string; lead: boolean; status: AgentStatus }[];
 }
 
 export interface ProjectDetail extends ProjectSummary {
@@ -201,7 +207,7 @@ export const ROLE_PRESETS: ProjectRolePreset[] = [
     badge: '测试',
     defaultAgent: 'codex',
     defaultWorktree: false,
-    duty: '负责编写测试用例、执行回归验证、复现并定位 Bug。验收通过后通过 tw task done 结单并告知 PM；发现缺陷时附带复现步骤与关键日志通过 tw send 反馈给对应开发。',
+    duty: '负责编写测试用例、执行回归验证、复现并定位 Bug。验收通过后通过 tw task done 结单并告知主联系人；发现缺陷时附带复现步骤与关键日志通过 tw send 反馈给对应开发。',
   },
   {
     key: 'ui',
@@ -209,7 +215,7 @@ export const ROLE_PRESETS: ProjectRolePreset[] = [
     badge: 'UI',
     defaultAgent: 'agy',
     defaultWorktree: true,
-    duty: '负责前端页面结构、视觉层次、交互细节与响应式体验打磨，在独立分支完成实现并确保构建与样式无回归，完成后通知 QA 与 PM 验收。',
+    duty: '负责前端页面结构、视觉层次、交互细节与响应式体验打磨，在独立分支完成实现并确保构建与样式无回归，完成后通知 QA 与主联系人验收。',
   },
   {
     key: 'ops',
@@ -217,7 +223,7 @@ export const ROLE_PRESETS: ProjectRolePreset[] = [
     badge: '运维',
     defaultAgent: 'codex',
     defaultWorktree: false,
-    duty: '负责构建部署、环境配置、训练/实验任务监控、日志与资源排查。发现异常指标、OOM 或失败任务时第一时间定位原因并通过 tw send 通知相关成员与 PM。',
+    duty: '负责构建部署、环境配置、训练/实验任务监控、日志与资源排查。发现异常指标、OOM 或失败任务时第一时间定位原因并通过 tw send 通知相关成员与主联系人。',
   },
   {
     key: 'research',
@@ -225,7 +231,7 @@ export const ROLE_PRESETS: ProjectRolePreset[] = [
     badge: '调研',
     defaultAgent: 'agy',
     defaultWorktree: false,
-    duty: '负责资料检索、竞品/文献分析、技术选型对比与实验方案调研，将结构化结论沉淀到项目文档并通过 tw send 同步给 PM 与架构师。',
+    duty: '负责资料检索、竞品/文献分析、技术选型对比与实验方案调研，将结构化结论沉淀到项目文档并通过 tw send 同步给主联系人与架构师。',
   },
   {
     key: 'info',
@@ -241,7 +247,7 @@ export const ROLE_PRESETS: ProjectRolePreset[] = [
     badge: '自定义',
     defaultAgent: 'agy',
     defaultWorktree: false,
-    duty: '按项目目标与分配的任务协作推进工作，使用 tw team 查看队友、tw task 更新进度、tw info 查阅项目共享信息，遇到阻塞及时通过 tw send 同步 PM。',
+    duty: '按项目目标与分配的任务协作推进工作，使用 tw team 查看队友、tw task 更新进度、tw info 查阅项目共享信息，遇到阻塞及时通过 tw send 同步主联系人。',
   },
 ];
 
@@ -326,7 +332,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   {
     id: 'lean3',
     name: '精简 3 人组',
-    desc: 'PM + 开发 + 测试，适合日常中小型功能迭代与快速闭环',
+    desc: '项目经理 + 开发 + 测试，适合日常中小型功能迭代与快速闭环',
     members: [
       { roleKey: 'pm', roleTitle: '项目经理', agent: 'agy', useWorktree: false, duty: presetDuty('pm') },
       { roleKey: 'dev', roleTitle: '开发工程师', agent: 'claude', useWorktree: true, worktreeBranch: 'feat/dev', duty: presetDuty('dev') },
@@ -336,7 +342,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   {
     id: 'fullstack5',
     name: '全栈研发组',
-    desc: 'PM + 架构师 + 前端开发 + 后端开发 + QA + 信息管理员，适合完整产品研发',
+    desc: '项目经理 + 架构师 + 前端开发 + 后端开发 + QA + 信息管理员，适合完整产品研发',
     members: [
       { roleKey: 'pm', roleTitle: '项目经理', agent: 'agy', useWorktree: false, duty: presetDuty('pm') },
       { roleKey: 'architect', roleTitle: '架构师', agent: 'claude', useWorktree: false, duty: presetDuty('architect') },
@@ -349,9 +355,9 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   {
     id: 'ml-lab',
     name: '模型/实验研发组',
-    desc: 'PM + 算法开发 + 实验监控 + 调研员 + 信息管理员，适合训练调优与算法迭代',
+    desc: '项目经理 + 算法开发 + 实验监控 + 调研员 + 信息管理员，适合训练调优与算法迭代',
     members: [
-      { roleKey: 'pm', roleTitle: '实验统筹 PM', agent: 'agy', useWorktree: false, duty: presetDuty('pm') },
+      { roleKey: 'pm', roleTitle: '实验统筹', agent: 'agy', useWorktree: false, duty: presetDuty('pm') },
       { roleKey: 'dev', roleTitle: '算法开发', agent: 'claude', useWorktree: true, worktreeBranch: 'exp/algo', duty: presetDuty('dev') },
       { roleKey: 'ops', roleTitle: '实验监控', agent: 'codex', useWorktree: false, duty: presetDuty('ops') },
       { roleKey: 'research', roleTitle: '调研员', agent: 'agy', useWorktree: false, duty: presetDuty('research') },
@@ -404,6 +410,31 @@ export function argsWithSubagents(agent: string, args: string, allowed: boolean)
   // no options of its own means the server's defaults, which would no longer apply
   return `${rest || (agent === 'codex' ? config.codexArgs.trim() : '')} ${flag}`.trim();
 }
+
+/** The duties by name; the key 'custom' stands for none of them. */
+const DUTY_ZH: Record<ProjectRoleKey, string> = { pm: '项目管理', architect: '架构', dev: '开发', qa: '测试', ui: '界面', ops: '运维', research: '调研', info: '信息管理', custom: '自定义' };
+const rolesOf = (m: ProjectMemberRow): ProjectRoleKey[] => (m.role_keys ? (m.role_keys.split(',') as ProjectRoleKey[]) : [m.role_key]);
+const dutiesOf = (m: ProjectMemberRow) => rolesOf(m).map((k) => DUTY_ZH[k] ?? k).join('、');
+function cleanRoles(keys: unknown, key: unknown): ProjectRoleKey[] {
+  const list = [...new Set((Array.isArray(keys) && keys.length ? keys : [key]).map(String))].filter((k): k is ProjectRoleKey => VALID_ROLES.has(k as ProjectRoleKey));
+  const real = list.filter((k) => k !== 'custom');
+  return real.length ? real : ['custom'];
+}
+
+/** Whom the person's messages go to by default and who answers for the team: one that can be reached. */
+const leadOf = <T extends ProjectMemberRow>(members: T[]): T | undefined => {
+  const here = members.filter((m) => m.session_id !== null);
+  return here.find((m) => m.is_lead) ?? here.find((m) => rolesOf(m).includes('pm')) ?? here[0];
+};
+/** There is always one: after it left, the next in line. */
+function ensureLead(projectId: number) {
+  const members = q.projectMembers.all(projectId);
+  if (members.length && !members.some((m) => m.is_lead)) q.setProjectLead.run((leadOf(members) ?? members[0]).id, projectId);
+}
+
+/** Developers a member may bring the team to, for the whole team. */
+const devLimitOf = (proj: ProjectRow) => proj.dev_limit || 3;
+const minutes = (v: unknown, was: number) => (v !== undefined && Number.isFinite(Number(v)) ? Math.min(1440, Math.max(0, Math.round(Number(v)))) : was);
 
 /** These coordinate and keep records rather than build: no subagents unless the person allows it. */
 const COORDINATORS = new Set<ProjectRoleKey>(['pm', 'info']);
@@ -637,6 +668,7 @@ function buildSummary(proj: ProjectRow, hostNames: Map<number, string>): Project
       sessionId: m.session_id,
       roleKey: m.role_key,
       roleTitle: m.role_title,
+      lead: !!m.is_lead,
       status,
     };
   });
@@ -657,8 +689,7 @@ function buildSummary(proj: ProjectRow, hostNames: Map<number, string>): Project
     folderId: proj.folder_id,
     status: proj.status,
     maxRounds: proj.max_rounds,
-    devLimit: proj.dev_limit,
-    pmHeartbeatMin: proj.pm_heartbeat_min,
+    devLimit: devLimitOf(proj),
     createdAt: proj.created_at,
     updatedAt: proj.updated_at,
     memberCount: members.length,
@@ -692,13 +723,18 @@ export function getProjectDetail(user: UserRow, projectId: number): ProjectDetai
       sessionId: m.session_id,
       sessionName: sess?.name ?? '',
       roleKey: m.role_key,
+      roleKeys: rolesOf(m),
       roleTitle: m.role_title,
       duty: m.duty,
       agent: m.agent,
       args: m.args,
       worktreeBranch: m.worktree_branch,
       subagents: maySpawn(m, sess),
-      byPm: !!m.by_pm,
+      hiredBy: m.by_pm ? memberTitles.get(m.hired_by) || '已离队的成员' : '',
+      lead: !!m.is_lead,
+      patrolMin: m.patrol_min,
+      canStaff: !!m.can_staff,
+      canBroadcast: !!m.can_broadcast,
       status: live?.status ?? 'dead',
       activityAt: live?.activityAt || sess?.created_at || m.created_at,
       position: m.position,
@@ -781,24 +817,24 @@ export function renderProjectMd(proj: ProjectRow, members: (ProjectMemberRow & {
     '',
     '## 团队成员',
     '',
-    '| 角色 | 会话名 | Agent | 分支 | 职责 |',
+    '| 成员 | 会话名 | Agent | 分支 | 职责 |',
     '| --- | --- | --- | --- | --- |',
   ];
   for (const m of members) {
     const sessName = m.sessionName ?? (m.session_id ? q.sessionById.get(m.session_id)?.name ?? '' : '');
     const dutyOne = m.duty.replace(/[\r\n|]+/g, ' ').trim();
-    lines.push(`| ${m.role_title} (${m.role_key}) | \`${sessName || '-'}\` | ${m.agent}${m.subagents ? '' : '（不许开子 Agent）'} | ${m.worktree_branch ? `\`${m.worktree_branch}\`` : '-'} | ${dutyOne} |`);
+    lines.push(`| ${m.role_title}（${dutiesOf(m)}）${m.is_lead ? '，主联系人' : ''} | \`${sessName || '-'}\` | ${m.agent}${m.subagents ? '' : '（不许开子 Agent）'} | ${m.worktree_branch ? `\`${m.worktree_branch}\`` : '-'} | ${dutyOne} |`);
   }
   lines.push(
     '',
     '## 协作工具（`~/.local/bin/tw`）',
     '',
     '- `tw team` — 查看团队成员、在线状态与待办数',
-    '- `tw send <会话名> "内容"` — 给指定队友发消息',
-    '- `tw ask <会话名> "问题"` — 提问并等待回复',
+    '- `tw send <成员名> "内容"` — 给指定队友发消息',
+    '- `tw ask <成员名> "问题"` — 提问并等待回复',
     '- `tw task list | add | update | done` — 读写项目任务看板（自动同步 `.tw-project/BOARD.md`）',
     '- `tw info list | get <key> | set <key> <val> | del <key>` — 读写项目持久信息库（自动同步 `.tw-project/VAULT.md`）',
-    '- `tw broadcast "内容"` — 全员广播（仅 PM / 架构师）',
+    '- `tw broadcast "内容"` — 全员广播（要有这项权限）',
     '- `tw report --title "标题" "进展"` — 向用户发送重要进展汇报（直接弹窗提醒）',
     '',
   );
@@ -829,7 +865,7 @@ export function renderBoardMd(proj: ProjectRow, members: ProjectMemberRow[], tas
       const who = t.assignee_member_id ? titles.get(t.assignee_member_id) || `#${t.assignee_member_id}` : '未指派';
       const br = t.branch ? ` · 分支 \`${t.branch}\`` : '';
       const prio = TASK_PRIORITY_ZH[t.priority] ?? t.priority;
-      lines.push(`- **#${t.id}** [${prio}] ${t.title} — 负责人：${who}${br}`);
+      lines.push(`- **#${t.id}** [${prio}] ${t.title} — 执行人：${who}${br}`);
       if (t.description) lines.push(`  - ${t.description.replace(/\r?\n/g, '\n    ')}`);
     }
     lines.push('');
@@ -952,7 +988,20 @@ async function writeProjectDocs(projId: number): Promise<void> {
 
 // ---------- onboarding prompt builder ----------
 
-/** What a PM is told when it may size the team. */
+/** What a member may do and whom it answers to: in its instructions, and again when the documents changed. */
+function permsText(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]): string[] {
+  const lead = leadOf(members);
+  return [
+    lead && lead.id !== m.id
+      ? `- 主联系人（PM）是「${lead.role_title}」：进展和问题告诉它，由它统一向用户汇报`
+      : '- 你是主联系人（PM）：用户的消息默认发给你，日常进展由你汇总后用 tw report 向用户汇报',
+    ...(m.patrol_min > 0 ? [`- 定时巡检：有未完成的任务时，每 ${m.patrol_min} 分钟提醒你检查一次`] : []),
+    ...(m.can_staff ? [`- 可以增减开发人员：${staffingRule(devLimitOf(proj))}`] : []),
+    ...(m.can_broadcast ? ['- 可以全员广播：`~/.local/bin/tw broadcast "内容"`，每人都要花一份额度，少用'] : []),
+  ];
+}
+
+/** What a member is told when it may size the team. */
 const staffingRule = (limit: number) =>
   `开发总数最多 ${limit} 人（含现有的）。只有任务能拆成互不依赖的几块、现有的人忙不过来时才增员，简单任务不要加人，每个人都会多花额度：\`~/.local/bin/tw hire "名称" --duty "职责" --why "原因"\`；你加的人做完、改动已提交后及时裁掉：\`~/.local/bin/tw dismiss "名称"\`（只移出团队，会话和代码保留）。要超过上限，先用 tw report 征得用户同意。`;
 
@@ -962,25 +1011,24 @@ function buildOnboardingPrompt(
   roster: (ProjectMemberRow & { sessionName: string })[],
   handover: string[] = [],
 ): string {
+  const lead = leadOf(roster);
   const rosterLines = roster
     .map((r) => {
-      const selfTag = r.id === me.id ? '（你自己）' : '';
+      const selfTag = `${r.id === lead?.id ? '（主联系人）' : ''}${r.id === me.id ? '（你自己）' : ''}`;
       const br = r.worktree_branch ? ` | 分支: ${r.worktree_branch}` : '';
-      const cmd = r.id === me.id ? '' : ` | 联系: ~/.local/bin/tw send ${shq(r.sessionName)} '内容'`;
-      return `- ${r.role_title}${selfTag} [${r.role_key}] -> 会话「${r.sessionName}」(${r.agent}${br})${cmd}`;
+      const cmd = r.id === me.id ? '' : ` | 联系: ~/.local/bin/tw send ${shq(r.role_title)} '内容'`;
+      return `- ${r.role_title}${selfTag} [${dutiesOf(r)}] -> 会话「${r.sessionName}」(${r.agent}${br})${cmd}`;
     })
     .join('\n');
 
-  const hasInfoAdmin = roster.some((r) => r.role_key === 'info');
-  const canBroadcast = me.role_key === 'pm' || me.role_key === 'architect';
+  const hasInfoAdmin = roster.some((r) => rolesOf(r).includes('info'));
 
   const cmdLines = [
     '- `~/.local/bin/tw team` — 查看团队成员、在线状态与待办任务数',
-    '- `~/.local/bin/tw send <会话名> "内容"` — 给指定队友发消息（异步送达）',
-    '- `~/.local/bin/tw ask <会话名> "问题"` — 向队友提问并等待回复',
+    '- `~/.local/bin/tw send <成员名> "内容"` — 给指定队友发消息（异步送达）',
+    '- `~/.local/bin/tw ask <成员名> "问题"` — 向队友提问并等待回复',
     '- `~/.local/bin/tw task list` / `add <标题> [--to 角色] [--priority high|medium|low] [--desc 说明]` / `update <id> --status doing|review|blocked|done` / `done <id>` — 维护任务看板',
     '- `~/.local/bin/tw info list` / `get <key>` / `set <key> <value> [--category 类别] [--note 备注] [--secret]` / `del <key>` — 读写项目持久化信息库（IP、端口、密钥、路径等，/compact 或重启丢失上下文后随时查阅！）',
-    ...(canBroadcast ? ['- `~/.local/bin/tw broadcast "内容"` — 向全员广播（你的角色拥有广播权限）'] : []),
     '- `~/.local/bin/tw report --title "标题" "进展内容"` — 向用户发送重要阶段汇报或决策请求（会弹窗提醒用户）',
   ];
 
@@ -988,15 +1036,16 @@ function buildOnboardingPrompt(
     `你已加入多 Agent 协作项目「${proj.name}」。`,
     '',
     `【项目目标】`,
-    proj.goal || '（暂未填写具体目标，请先听取 PM 或用户的进一步指示）',
+    proj.goal || '（暂未填写具体目标，请先听取主联系人或用户的进一步指示）',
     '',
     `【共享项目文档】`,
     `- .tw-project/PROJECT.md（项目目标与团队分工）`,
     `- .tw-project/BOARD.md（实时任务看板）`,
     `- .tw-project/VAULT.md（项目持久信息库，已自动排除在 Git 外，严禁提交密钥到 Git）`,
     '',
-    `【你的角色与职责】`,
-    `- 角色：${me.role_title} (${me.role_key})`,
+    `【你的职责与权限】`,
+    `- 你的名字：${me.role_title}（${dutiesOf(me)}）`,
+    ...permsText(proj, me, roster),
     ...(me.worktree_branch ? [`- 你的专属 Git Worktree 分支：${me.worktree_branch}`] : []),
     `- 职责：${me.duty}`,
     ...(me.subagents ? [] : [`- 限制：${SUBAGENT_RULE}`]),
@@ -1005,7 +1054,6 @@ function buildOnboardingPrompt(
     `【团队花名册】`,
     rosterLines,
     '',
-    ...(me.role_key === 'pm' && proj.dev_limit > 0 ? ['【增减开发人员】', staffingRule(proj.dev_limit), ''] : []),
     `【可用协作命令】`,
     ...cmdLines,
     ...(hasInfoAdmin
@@ -1014,9 +1062,9 @@ function buildOnboardingPrompt(
     '',
     `【协作规范与边界】`,
     '1. 严格围绕自身职责与任务看板推进，避免无意义的来回寒暄（系统设有连续消息熔断保护）。',
-    '2. 涉及高风险/不可逆操作或关键产品决策时，不要擅自拍板，请汇总方案后通过 PM 或 `tw report` 请用户确认。',
-    '   日常进展只由负责人（PM）向用户汇报；其他成员更新看板、把结果发给负责人即可，用户点名要你汇报时除外。消息只发给需要的人，每条都会消耗对方的额度。',
-    '3. 请先确认你已理解项目目标与职责，并查看工作目录现状；如果是 PM，请准备拆解任务并在看板建立初始任务。',
+    '2. 涉及高风险/不可逆操作或关键产品决策时，不要擅自拍板，请汇总方案后通过主联系人或 `tw report` 请用户确认。',
+    '   日常进展只由主联系人向用户汇报；其他成员更新看板、把结果发给主联系人即可，用户点名要你汇报时除外。消息只发给需要的人，每条都会消耗对方的额度。',
+    '3. 请先确认你已理解项目目标与职责，并查看工作目录现状；如果你负责项目管理，请准备拆解任务并在看板建立初始任务。',
   ].join('\n');
 }
 
@@ -1024,13 +1072,21 @@ function buildOnboardingPrompt(
 
 export interface CreateProjectMemberInput {
   roleKey?: ProjectRoleKey;
+  /** several duties; roleKey is then left out */
+  roleKeys?: ProjectRoleKey[];
+  /** the one the person talks to by default; without any, whoever manages the project */
+  lead?: boolean;
+  patrolMin?: number;
+  canStaff?: boolean;
+  /** left out: as the role has it (a PM or architect may) */
+  canBroadcast?: boolean;
   roleTitle?: string;
   duty?: string;
   agent?: 'agy' | 'claude' | 'codex';
   args?: string;
   useWorktree?: boolean;
   worktreeBranch?: string;
-  /** may start subagents; left out: as the role has it (not a PM, not an info keeper) */
+  /** may start subagents; left out: yes, unless it only manages or keeps records */
   subagents?: boolean;
   autoContinue?: unknown;
 }
@@ -1042,24 +1098,38 @@ export interface CreateProjectInput {
   cwd?: string;
   baseBranch?: string;
   maxRounds?: number;
-  pmHeartbeatMin?: number;
   devLimit?: number;
   members: CreateProjectMemberInput[];
 }
 
-const devLimitOf = (v: unknown, was = 0) => (v !== undefined && Number.isFinite(Number(v)) ? Math.min(20, Math.max(0, Math.round(Number(v)))) : was);
+const cleanLimit = (v: unknown, was = 0) => (v !== undefined && Number.isFinite(Number(v)) ? Math.min(20, Math.max(0, Math.round(Number(v)))) : was);
+/** Teammates are written to by name, so no two have the same. */
+function freeTitle(title: string, members: { role_title: string }[]): string {
+  const taken = new Set(members.map((m) => m.role_title.toLowerCase()));
+  let t = title;
+  for (let i = 2; taken.has(t.toLowerCase()); i++) t = `${title.slice(0, 36)} ${i}`;
+  return t;
+}
 
 function normalizeMemberInput(m: CreateProjectMemberInput, idx: number, projId: number) {
-  const roleKey: ProjectRoleKey = VALID_ROLES.has(m.roleKey as ProjectRoleKey) ? (m.roleKey as ProjectRoleKey) : 'custom';
+  const roleKeys = cleanRoles(m.roleKeys, m.roleKey);
+  const roleKey = roleKeys[0];
   const preset = presetByKey.get(roleKey)!;
   const roleTitle = String(m.roleTitle || preset.title).trim().slice(0, 40) || preset.title;
-  const duty = String(m.duty !== undefined ? m.duty : preset.duty).trim().slice(0, 2000);
+  const duty = String(m.duty !== undefined ? m.duty : roleKeys.map((k) => presetDuty(k)).join('\n')).trim().slice(0, 2000);
   const agent: 'agy' | 'claude' | 'codex' = VALID_AGENTS.has(m.agent as any) ? (m.agent as 'agy' | 'claude' | 'codex') : preset.defaultAgent;
-  const subagents = typeof m.subagents === 'boolean' ? m.subagents : !COORDINATORS.has(roleKey);
+  const subagents = typeof m.subagents === 'boolean' ? m.subagents : roleKeys.some((k) => !COORDINATORS.has(k));
   const args = argsWithSubagents(agent, String(m.args || '').replace(/[\r\n]/g, ' ').trim().slice(0, 400), subagents);
   const useWorktree = typeof m.useWorktree === 'boolean' ? m.useWorktree : preset.defaultWorktree;
   const worktreeBranch = useWorktree ? String(m.worktreeBranch || '').trim().slice(0, 100) || `proj-${projId}-${branchSlug(roleKey, idx)}` : '';
-  return { roleKey, roleTitle, duty, agent, args, subagents, useWorktree, worktreeBranch, autoContinue: m.autoContinue };
+  const perms = {
+    role_keys: roleKeys.join(','),
+    patrol_min: minutes(m.patrolMin, 0),
+    patrol_at: Date.now(),
+    can_staff: Number(m.canStaff === true),
+    can_broadcast: Number(typeof m.canBroadcast === 'boolean' ? m.canBroadcast : roleKeys.includes('pm') || roleKeys.includes('architect')),
+  };
+  return { roleKey, roleTitle, duty, agent, args, subagents, useWorktree, worktreeBranch, autoContinue: m.autoContinue, perms };
 }
 
 export async function createProject(user: UserRow, input: CreateProjectInput): Promise<ProjectDetail> {
@@ -1076,7 +1146,6 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
   const cwd = hostObj ? await sessionOps.resolveSessionCwd(hostObj, rawCwd).catch(() => rawCwd) : rawCwd;
   const baseBranch = String(input.baseBranch || '').trim().slice(0, 100);
   const maxRounds = Number.isFinite(Number(input.maxRounds)) ? Math.min(1000, Math.max(0, Math.round(Number(input.maxRounds)))) : 30;
-  const pmHeartbeatMin = Number.isFinite(Number(input.pmHeartbeatMin)) ? Math.min(1440, Math.max(0, Math.round(Number(input.pmHeartbeatMin)))) : 0;
 
   const now = Date.now();
   const folderPos = Math.max(0, ...q.foldersOf.all(user.id).map((f) => f.position + 1));
@@ -1094,9 +1163,7 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
       folder_id: folderId,
       status: 'active',
       max_rounds: maxRounds,
-      pm_heartbeat_min: pmHeartbeatMin,
-      dev_limit: devLimitOf(input.devLimit),
-      pm_last_ping_at: now,
+      dev_limit: cleanLimit(input.devLimit),
       created_at: now,
       updated_at: now,
     }).lastInsertRowid,
@@ -1109,6 +1176,7 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
   try {
     for (let i = 0; i < input.members.length; i++) {
       const m = normalizeMemberInput(input.members[i], i, projId);
+      m.roleTitle = freeTitle(m.roleTitle, roster);
       const sessName = freeName(user.id, `${shortProj}-${m.roleTitle}`.slice(0, 56));
       const sess = await sessionOps.createSession(user, {
         name: sessName,
@@ -1148,6 +1216,8 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
           subagents: Number(m.subagents),
           position: i,
           created_at: now,
+          is_lead: 0,
+          ...m.perms,
         }).lastInsertRowid,
       );
       const memberRow = q.projectMemberById.get(memberId)!;
@@ -1162,6 +1232,11 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
     q.deleteFolder.run(folderId);
     throw new HttpError(500, `创建项目成员失败：${e?.message || e}`);
   }
+
+  const chosen = input.members.findIndex((m) => m.lead === true);
+  if (chosen >= 0) q.setProjectLead.run(roster[chosen].id, projId);
+  ensureLead(projId);
+  for (const r of roster) r.is_lead = q.projectMemberById.get(r.id)!.is_lead;
 
   const proj = q.projectById.get(projId)!;
   q.insertProjectEvent.run({
@@ -1199,7 +1274,6 @@ export function updateProject(
     baseBranch?: string;
     status?: ProjectStatus;
     maxRounds?: number;
-    pmHeartbeatMin?: number;
     devLimit?: number;
   },
 ): ProjectDetail {
@@ -1212,12 +1286,7 @@ export function updateProject(
     patch.maxRounds !== undefined && Number.isFinite(Number(patch.maxRounds))
       ? Math.min(1000, Math.max(0, Math.round(Number(patch.maxRounds))))
       : proj.max_rounds;
-  const pmHeartbeatMin =
-    patch.pmHeartbeatMin !== undefined && Number.isFinite(Number(patch.pmHeartbeatMin))
-      ? Math.min(1440, Math.max(0, Math.round(Number(patch.pmHeartbeatMin))))
-      : proj.pm_heartbeat_min;
-
-  const devLimit = devLimitOf(patch.devLimit, proj.dev_limit);
+  const devLimit = cleanLimit(patch.devLimit, proj.dev_limit);
 
   const now = Date.now();
   q.updateProject.run({
@@ -1227,17 +1296,9 @@ export function updateProject(
     base_branch: baseBranch,
     status,
     max_rounds: maxRounds,
-    pm_heartbeat_min: pmHeartbeatMin,
     dev_limit: devLimit,
     updated_at: now,
   });
-
-  if (devLimit !== proj.dev_limit) {
-    const pm = q.projectMembers.all(proj.id).find((m) => m.role_key === 'pm' && m.session_id !== null);
-    const sess = pm?.session_id ? q.sessionById.get(pm.session_id) : undefined;
-    const text = devLimit > 0 ? `用户允许你按任务难度增减开发人员。${staffingRule(devLimit)}` : '用户收回了你增减开发人员的权限，现有成员不变。';
-    if (sess?.agent_mail) void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${name}」` }, sess.name, `${text}不用回复。`));
-  }
 
   if (proj.folder_id && (name !== proj.name || goal !== proj.goal)) {
     const f = q.folderById.get(proj.folder_id);
@@ -1281,8 +1342,8 @@ export interface AddMemberInput extends CreateProjectMemberInput {
   sessionId?: number;
 }
 
-/** `why`: the PM takes it on, for this reason. */
-export async function addProjectMember(user: UserRow, projectId: number, input: AddMemberInput, why?: string): Promise<ProjectDetail> {
+/** `hired`: a member takes it on, for this reason. */
+export async function addProjectMember(user: UserRow, projectId: number, input: AddMemberInput, hired?: { by: ProjectMemberRow; why: string }): Promise<ProjectDetail> {
   const proj = projectFor(user, projectId);
   const existingMembers = q.projectMembers.all(proj.id);
   if (existingMembers.length >= 20) throw new HttpError(400, '团队成员已达上限（20 人）');
@@ -1297,6 +1358,7 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
   let args: string;
   let worktreeBranch: string;
   let subagents = true; // of a session that joins: as its options have it
+  let perms: ReturnType<typeof normalizeMemberInput>['perms'];
 
   if (input.sessionId) {
     const found = q.sessionById.get(Number(input.sessionId));
@@ -1307,8 +1369,10 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
       throw new HttpError(409, bound.project_id === proj.id ? '该会话已在当前项目团队中' : '该会话已属于其他项目');
     }
     const m = normalizeMemberInput({ ...input, agent: found.agent, useWorktree: false }, nextPos, proj.id);
+    m.roleTitle = freeTitle(m.roleTitle, existingMembers);
     sess = found;
     roleKey = m.roleKey;
+    perms = m.perms;
     roleTitle = m.roleTitle;
     duty = m.duty;
     agent = found.agent;
@@ -1321,6 +1385,7 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
     if (live) live.row.agent_mail = 1;
   } else {
     const m = normalizeMemberInput(input, nextPos, proj.id);
+    m.roleTitle = freeTitle(m.roleTitle, existingMembers);
     const shortProj = sanitizeShortProj(proj.name);
     const sessName = freeName(proj.owner_id, `${shortProj}-${m.roleTitle}`.slice(0, 56));
     const owner = q.userById.get(proj.owner_id) ?? user;
@@ -1351,6 +1416,7 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
       sessionOps.updateSessionAutoContinue(sess.id, m.autoContinue);
     }
     roleKey = m.roleKey;
+    perms = m.perms;
     roleTitle = m.roleTitle;
     duty = m.duty;
     agent = m.agent;
@@ -1372,15 +1438,19 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
       subagents: Number(subagents),
       position: nextPos,
       created_at: now,
+      is_lead: 0,
+      ...perms,
     }).lastInsertRowid,
   );
-  if (why !== undefined) q.setMemberByPm.run(memberId);
+  if (hired) q.setMemberHiredBy.run(hired.by.id, memberId);
+  if (input.lead === true) q.setProjectLead.run(memberId, proj.id);
+  ensureLead(proj.id);
   q.touchProject.run(now, proj.id);
   q.insertProjectEvent.run({
     project_id: proj.id,
     kind: 'system',
-    title: why === undefined ? '新增成员' : HIRED,
-    content: `新成员 ${roleTitle}（${sess.name}）已加入项目${why ? `。原因：${why}` : ''}`,
+    title: hired ? HIRED : '新增成员',
+    content: `新成员 ${roleTitle}（${sess.name}）已加入项目${hired ? `，由「${hired.by.role_title}」增加。原因：${hired.why}` : ''}`,
     from_name: '系统',
     targets: JSON.stringify([sess.name]),
     created_at: now,
@@ -1413,24 +1483,33 @@ export function updateProjectMember(
   user: UserRow,
   projectId: number,
   memberId: number,
-  patch: { roleKey?: ProjectRoleKey; roleTitle?: string; duty?: string; worktreeBranch?: string },
+  patch: { roleKey?: ProjectRoleKey; roleKeys?: ProjectRoleKey[]; roleTitle?: string; duty?: string; worktreeBranch?: string; lead?: boolean; patrolMin?: number; canStaff?: boolean; canBroadcast?: boolean },
 ): ProjectDetail {
   const proj = projectFor(user, projectId);
   const member = q.projectMemberById.get(memberId);
   if (!member || member.project_id !== proj.id) throw new HttpError(404, '成员不存在');
 
-  const roleKey: ProjectRoleKey = VALID_ROLES.has(patch.roleKey as ProjectRoleKey) ? (patch.roleKey as ProjectRoleKey) : member.role_key;
+  const roleKeys = patch.roleKeys !== undefined || patch.roleKey !== undefined ? cleanRoles(patch.roleKeys, patch.roleKey) : rolesOf(member);
   const roleTitle = typeof patch.roleTitle === 'string' && patch.roleTitle.trim() ? patch.roleTitle.trim().slice(0, 40) : member.role_title;
+  if (roleTitle !== member.role_title && q.projectMembers.all(proj.id).some((m) => m.id !== member.id && m.role_title.toLowerCase() === roleTitle.toLowerCase())) throw new HttpError(409, `团队里已经有「${roleTitle}」了，换个名字`);
   const duty = typeof patch.duty === 'string' ? patch.duty.trim().slice(0, 2000) : member.duty;
   const worktreeBranch = typeof patch.worktreeBranch === 'string' ? patch.worktreeBranch.trim().slice(0, 100) : member.worktree_branch;
 
+  const patrolMin = minutes(patch.patrolMin, member.patrol_min);
+
   q.updateProjectMember.run({
     id: member.id,
-    role_key: roleKey,
+    role_key: roleKeys[0],
+    role_keys: roleKeys.join(','),
     role_title: roleTitle,
     duty,
     worktree_branch: worktreeBranch,
+    patrol_min: patrolMin,
+    patrol_at: patrolMin !== member.patrol_min ? Date.now() : member.patrol_at, // from now, not at once
+    can_staff: typeof patch.canStaff === 'boolean' ? Number(patch.canStaff) : member.can_staff,
+    can_broadcast: typeof patch.canBroadcast === 'boolean' ? Number(patch.canBroadcast) : member.can_broadcast,
   });
+  if (patch.lead === true) q.setProjectLead.run(member.id, proj.id); // giving it up: by choosing another
 
   if (member.session_id && roleTitle !== member.role_title) {
     const note = `[${proj.name}] ${roleTitle}`.slice(0, 500);
@@ -1480,6 +1559,7 @@ export async function removeProjectMember(user: UserRow, projectId: number, memb
 
   const sess = member.session_id ? q.sessionById.get(member.session_id) : undefined;
   q.deleteProjectMember.run(member.id);
+  ensureLead(proj.id);
   let kept: string | undefined;
 
   if (deleteSess && member.session_id && sess && canManageSession(user, sess)) {
@@ -1567,6 +1647,17 @@ export async function replaceProjectMember(user: UserRow, projectId: number, mem
   return getProjectDetail(user, proj.id);
 }
 
+/** The session of the teammate with this name: inside a team, members are written to by name. */
+export function teammate(sender: SessionRow | null, to: string): string | null {
+  const me = sender && q.projectMemberBySession.get(sender.id);
+  if (!me) return null;
+  const name = to.trim().replace(/^@/, '').toLowerCase();
+  const mates = q.projectMembers.all(me.project_id).map((m) => ({ m, sess: m.session_id ? (q.sessionById.get(m.session_id)?.name ?? '') : '' }));
+  if (!name || mates.some((x) => x.sess === to.trim())) return null;
+  const hit = mates.filter((x) => x.sess && x.m.role_title.toLowerCase() === name);
+  return hit.length === 1 ? hit[0].sess : null; // two from before names had to differ: by session name
+}
+
 /** Who has the place now of the session a teammate writes to, if that one has been replaced. */
 export function successor(sender: SessionRow | null, to: string): string | null {
   const me = sender && q.projectMemberBySession.get(sender.id);
@@ -1580,17 +1671,16 @@ export function successor(sender: SessionRow | null, to: string): string | null 
   return m && m.id !== me.id ? names.get(m.id) || null : null;
 }
 
-// ---------- the PM sizing the team ----------
+// ---------- members sizing the team ----------
 
-const HIRED = '负责人增员';
+const HIRED = '成员增员';
 /** Those let go keep their sessions, so taking on again and again would pile them up. */
 const HIRES_A_DAY = 10;
 const hiring = new Map<number, number>();
 
 function requireStaffing(senderRow: SessionRow): { proj: ProjectRow; me: ProjectMemberRow; owner: UserRow } {
   const { proj, me } = requireSenderProject(senderRow);
-  if (me.role_key !== 'pm') throw new HttpError(403, '只有项目经理（PM）可以增减开发人员');
-  if (proj.dev_limit <= 0) throw new HttpError(403, '用户没有允许你增减开发人员；确实需要的话，用 tw report 说明原因，请用户来加');
+  if (!me.can_staff) throw new HttpError(403, '用户没有允许你增减开发人员；确实需要的话，用 tw report 说明原因，请用户来加');
   const owner = q.userById.get(proj.owner_id);
   if (!owner) throw new HttpError(404, '项目不存在');
   return { proj, me, owner };
@@ -1603,22 +1693,21 @@ export async function agentHire(senderRow: SessionRow, input: { title?: unknown;
   if (!why) throw new HttpError(400, '请用 --why 写明为什么要加人，用户会看到');
 
   const members = q.projectMembers.all(proj.id);
-  const devs = members.filter((m) => m.role_key === 'dev' && m.session_id !== null);
+  const devs = members.filter((m) => rolesOf(m).includes('dev') && m.session_id !== null);
   const coming = hiring.get(proj.id) ?? 0;
-  if (devs.length + coming >= proj.dev_limit) throw new HttpError(409, `开发已有 ${devs.length + coming} 人，到了上限 ${proj.dev_limit} 人。先裁掉做完的，或用 tw report 请用户调高上限`);
+  const limit = devLimitOf(proj);
+  if (devs.length + coming >= limit) throw new HttpError(409, `开发已有 ${devs.length + coming} 人，到了上限 ${limit} 人。先裁掉做完的，或用 tw report 请用户调高上限`);
   const today = db.prepare<[number, string, number], { n: number }>('select count(*) n from project_events where project_id = ? and title = ? and created_at > ?').get(proj.id, HIRED, Date.now() - 86_400_000)!.n;
   if (today + coming >= HIRES_A_DAY) throw new HttpError(429, `一天最多增员 ${HIRES_A_DAY} 次，今天已经用完，请用 tw report 告诉用户`);
 
   // It works the way a colleague already does: same program, same options, so nothing the person hasn't allowed
   const want = String(input.agent || '').trim().toLowerCase();
-  const like = [...devs, ...members.filter((m) => m.role_key !== 'dev' && m.id !== me.id), me].find((m) => !want || m.agent === want);
+  const like = [...devs, ...members.filter((m) => !devs.includes(m) && m.id !== me.id), me].find((m) => !want || m.agent === want);
   if (!like) throw new HttpError(400, `团队里没有人用 ${want}，只能选：${[...new Set(members.map((m) => m.agent))].join('、')}`);
   const likeSess = like.session_id ? q.sessionById.get(like.session_id) : undefined;
 
   const base = String(input.title || '').replace(/\s+/g, ' ').trim().slice(0, 36) || '开发';
-  const taken = new Set(members.map((m) => m.role_title));
-  let title = base;
-  for (let i = 2; taken.has(title); i++) title = `${base} ${i}`;
+  const title = freeTitle(base, members);
 
   hiring.set(proj.id, coming + 1);
   try {
@@ -1632,19 +1721,19 @@ export async function agentHire(senderRow: SessionRow, input: { title?: unknown;
         duty: String(input.duty || ''),
         agent: like.agent,
         args: likeSess?.args ?? like.args,
-        subagents: like.role_key === 'dev' ? maySpawn(like, likeSess) : true,
+        subagents: devs.includes(like) ? maySpawn(like, likeSess) : true,
         useWorktree,
         // its own name each time: the branch of one let go earlier is still there
         worktreeBranch: useWorktree ? `proj-${proj.id}-dev-${Date.now().toString(36)}` : undefined,
       },
-      why,
+      { by: me, why },
     );
-    const added = detail.members.find((m) => m.roleTitle === title)!;
-    push({ sessionId: senderRow.id, projectId: proj.id, kind: 'report', title: `「${proj.name}」增加了开发：${title}`, text: `原因：${why}` });
+    const added = detail.members.reduce((a, b) => (b.id > a.id ? b : a)); // two at once may want one name
+    push({ sessionId: senderRow.id, projectId: proj.id, kind: 'report', title: `「${proj.name}」增加了开发：${added.roleTitle}`, text: `原因：${why}` });
     return {
       ok: true,
       member: added,
-      text: `已增加「${title}」（会话 ${added.sessionName}，${added.agent}${added.worktreeBranch ? `，分支 ${added.worktreeBranch}` : ''}），开发现有 ${devs.length + 1}/${proj.dev_limit} 人。用 tw task add … --to "${title}" 派活，并用 tw send 告诉它`,
+      text: `已增加「${added.roleTitle}」（会话 ${added.sessionName}，${added.agent}${added.worktreeBranch ? `，分支 ${added.worktreeBranch}` : ''}），开发现有 ${devs.length + 1}/${limit} 人。用 tw task add … --to "${added.roleTitle}" 派活，并用 tw send 告诉它`,
     };
   } finally {
     const left = (hiring.get(proj.id) ?? 1) - 1;
@@ -1654,10 +1743,12 @@ export async function agentHire(senderRow: SessionRow, input: { title?: unknown;
 }
 
 export async function agentDismiss(senderRow: SessionRow, ref: string) {
-  const { proj, owner } = requireStaffing(senderRow);
+  const { proj, me, owner } = requireStaffing(senderRow);
   const m = resolveMemberRef(q.projectMembers.all(proj.id), String(ref || ''));
   if (!m) throw new HttpError(400, '请写明要裁掉谁');
   if (!m.by_pm) throw new HttpError(403, `「${m.role_title}」是用户安排的，你只能裁掉自己增加的人`);
+  const by = q.projectMemberById.get(m.hired_by);
+  if (by && by.id !== me.id && by.project_id === proj.id) throw new HttpError(403, `「${m.role_title}」是「${by.role_title}」增加的，由它来裁`);
   const open = q.projectTasks.all(proj.id).filter((t) => t.assignee_member_id === m.id && t.status !== 'done');
   if (open.length) throw new HttpError(409, `「${m.role_title}」还有 ${open.length} 项没完成的任务（${open.map((t) => `#${t.id}`).join('、')}），先完成或转给别人`);
   const status = memberStatus(m.session_id);
@@ -1710,7 +1801,8 @@ export async function broadcastProject(
 
   // Every message costs its reader a turn, so each says who answers whom: one collects, the others stay quiet.
   const reached = targets.filter((t) => t.sess.agent_mail);
-  const chair = reached.find((t) => t.member.role_key === 'pm') ?? reached[0];
+  const first = leadOf(reached.map((t) => t.member));
+  const chair = reached.find((t) => t.member === first);
   if (!chair) throw new HttpError(400, '选中的成员都关闭了接收消息');
   const chairName = `${chair.member.role_title}（会话「${chair.sess.name}」）`;
   const formatFor = (t: (typeof targets)[number]): string => {
@@ -1719,8 +1811,9 @@ export async function broadcastProject(
         '【项目文档有更新，以这份为准】',
         ...(text ? [`说明：${text}`] : []),
         `项目目标：${proj.goal || '（未填写）'}`,
-        `你的角色：${t.member.role_title} (${t.member.role_key})`,
+        `你的名字：${t.member.role_title}（${dutiesOf(t.member)}）`,
         `你的职责：${t.member.duty || '（未填写）'}`,
+        ...permsText(proj, t.member, members),
         `团队分工等完整内容在 ${proj.cwd.replace(/\/$/, '')}/.tw-project/PROJECT.md，需要时再看。`,
         '',
         '（按新的内容继续做，不用回复确认，也不用转告别人。）',
@@ -1866,8 +1959,9 @@ export async function syncToPm(
     .map((m) => ({ member: m, sess: q.sessionById.get(m.session_id!) }))
     .filter((x): x is { member: ProjectMemberRow; sess: SessionRow } => !!x.sess);
 
-  const pm = withSess.find((x) => x.member.role_key === 'pm') ?? withSess[0];
-  if (!pm) throw new HttpError(400, '项目中没有可用的 PM 或成员会话');
+  const lead = leadOf(withSess.map((x) => x.member));
+  const pm = withSess.find((x) => x.member === lead);
+  if (!pm) throw new HttpError(400, '项目中没有可用的成员会话');
 
   let fromLabel = '';
   if (input.fromSessionId) {
@@ -1884,7 +1978,7 @@ export async function syncToPm(
     ...(fromLabel ? [`来源：用户与「${fromLabel}」的 1v1 沟通`] : ['来源：用户直接同步']),
     `决议内容：\n${text}`,
     '',
-    '（请 PM 同步更新项目计划与任务看板，必要时通过 tw send / tw broadcast 通知相关成员）',
+    '（请同步更新项目计划与任务看板，必要时通过 tw send / tw broadcast 通知相关成员）',
   ].join('\n');
 
   const now = Date.now();
@@ -1895,7 +1989,7 @@ export async function syncToPm(
   q.insertProjectEvent.run({
     project_id: proj.id,
     kind: 'decision',
-    title: '1v1 决策同步给 PM',
+    title: '1v1 决策同步给主联系人',
     content: text,
     from_name: fromLabel ? `用户（来自 ${fromLabel}）` : '用户',
     targets: JSON.stringify([pm.sess.name]),
@@ -2101,6 +2195,8 @@ export function agentTeam(senderRow: SessionRow) {
     return {
       id: m.id,
       roleKey: m.role_key,
+      duties: dutiesOf(m),
+      lead: !!m.is_lead,
       roleTitle: m.role_title,
       sessionId: m.session_id,
       sessionName: sess?.name ?? '',
@@ -2115,10 +2211,10 @@ export function agentTeam(senderRow: SessionRow) {
   const lines = [
     `项目：${proj.name}（状态：${proj.status}）`,
     ...(proj.goal ? [`目标：${proj.goal.replace(/\s+/g, ' ').slice(0, 160)}`] : []),
-    '角色\t会话名\tAgent\t状态\t分支\t待办数',
+    '成员\t职责\t会话名\tAgent\t状态\t分支\t待办数',
     ...items.map(
       (i) =>
-        `${i.roleTitle}${i.self ? '（你自己）' : ''}\t${i.sessionName || '-'}\t${i.agent}\t${STATUS_ZH[i.status] ?? i.status}\t${i.branch || '-'}\t${i.openTasks}`,
+        `${i.roleTitle}${i.lead ? '（主联系人）' : ''}${i.self ? '（你自己）' : ''}\t${i.duties}\t${i.sessionName || '-'}\t${i.agent}\t${STATUS_ZH[i.status] ?? i.status}\t${i.branch || '-'}\t${i.openTasks}`,
     ),
   ];
 
@@ -2131,8 +2227,8 @@ export function agentTeam(senderRow: SessionRow) {
 
 export function agentBroadcast(senderRow: SessionRow, text: string, urgent = false) {
   const { proj, me } = requireSenderProject(senderRow);
-  if (me.role_key !== 'pm' && me.role_key !== 'architect') {
-    throw new HttpError(403, '只有项目经理（PM）或架构师可以发起全员广播；请使用 tw send 私聊队友或联系 PM 广播');
+  if (!me.can_broadcast) {
+    throw new HttpError(403, '你没有全员广播的权限；用 tw send 发给需要的队友，或请主联系人转告');
   }
   const body = String(text || '').trim().slice(0, 10_000);
   if (!body) throw new HttpError(400, '广播内容不能为空');
@@ -2229,7 +2325,8 @@ function resolveMemberRef(members: ProjectMemberRow[], ref: string): ProjectMemb
   const exact =
     withSess.find((x) => x.m.role_title.toLowerCase() === lower) ??
     withSess.find((x) => x.sessName.toLowerCase() === lower) ??
-    withSess.find((x) => x.m.role_key.toLowerCase() === lower);
+    withSess.find((x) => x.m.role_key.toLowerCase() === lower) ??
+    withSess.find((x) => rolesOf(x.m).some((k) => k === lower));
   if (exact) return exact.m;
 
   const partial = withSess.filter(
@@ -2249,7 +2346,7 @@ export function agentTasks(senderRow: SessionRow, action: string, payload: Recor
     const tasks = q.projectTasks.all(proj.id).map((t) => formatTask(t, titles));
     const lines = tasks.length
       ? [
-          `ID\t状态\t优先级\t负责人\t分支\t标题`,
+          `ID\t状态\t优先级\t执行人\t分支\t标题`,
           ...tasks.map(
             (t) => `#${t.id}\t${t.status}\t${t.priority}\t${t.assigneeTitle || '-'}\t${t.branch || '-'}\t${t.title}`,
           ),
@@ -2291,7 +2388,7 @@ export function agentTasks(senderRow: SessionRow, action: string, payload: Recor
     const task = formatTask(q.projectTaskById.get(id)!, titles);
     return {
       task,
-      text: `已创建任务 #${task.id} [${task.status}/${task.priority}] ${task.title}${task.assigneeTitle ? `（负责人：${task.assigneeTitle}）` : ''}`,
+      text: `已创建任务 #${task.id} [${task.status}/${task.priority}] ${task.title}${task.assigneeTitle ? `（执行人：${task.assigneeTitle}）` : ''}`,
     };
   }
 
@@ -2345,7 +2442,7 @@ export function agentTasks(senderRow: SessionRow, action: string, payload: Recor
     const task = formatTask(q.projectTaskById.get(existing.id)!, titles);
     return {
       task,
-      text: act === 'done' ? `已完成任务 #${task.id}：${task.title}` : `已更新任务 #${task.id} [${task.status}] ${task.title}${task.assigneeTitle ? `（负责人：${task.assigneeTitle}）` : ''}`,
+      text: act === 'done' ? `已完成任务 #${task.id}：${task.title}` : `已更新任务 #${task.id} [${task.status}] ${task.title}${task.assigneeTitle ? `（执行人：${task.assigneeTitle}）` : ''}`,
     };
   }
 
@@ -2441,62 +2538,55 @@ export function agentInfo(senderRow: SessionRow, action: string, payload: Record
   throw new HttpError(400, '不支持的 info 操作，请使用 list / get / set / del');
 }
 
-// ---------- PM heartbeat ----------
+// ---------- patrols ----------
 
 let heartbeatTimer: NodeJS.Timeout | null = null;
 
 export function runProjectHeartbeatTick(now = Date.now()): number {
   let pinged = 0;
   for (const proj of q.projectsAll.all()) {
-    if (proj.status !== 'active' || proj.pm_heartbeat_min <= 0) continue;
-    const lastPing = proj.pm_last_ping_at || proj.created_at;
-    if (now - lastPing < proj.pm_heartbeat_min * 60_000) continue;
-
-    const tasks = q.projectTasks.all(proj.id);
-    const open = tasks.filter((t) => t.status !== 'done');
+    if (proj.status !== 'active') continue;
+    const members = q.projectMembers.all(proj.id);
+    const due = members.filter((m) => m.patrol_min > 0 && now - (m.patrol_at || m.created_at) >= m.patrol_min * 60_000);
+    if (!due.length) continue;
+    const open = q.projectTasks.all(proj.id).filter((t) => t.status !== 'done');
     if (!open.length) continue;
 
-    const members = q.projectMembers.all(proj.id);
-    const pm = members.find((m) => m.role_key === 'pm' && m.session_id !== null);
-    if (!pm?.session_id) continue;
-
-    const live = getLive(pm.session_id);
-    if (!live || live.status !== 'idle') continue;
-    const pmSess = q.sessionById.get(pm.session_id);
-    if (!pmSess || !pmSess.agent_mail) continue;
-
-    q.setProjectPmPing.run(now, proj.id);
     const titles = new Map(members.map((m) => [m.id, m.role_title]));
     const memberLines = members.map((m) => {
-      const s = m.session_id ? q.sessionById.get(m.session_id)?.name ?? '-' : '-';
       const st = memberStatus(m.session_id);
-      return `- ${m.role_title}（${s}）：${STATUS_ZH[st] ?? st}`;
+      return `- ${m.role_title}：${STATUS_ZH[st] ?? st}`;
     });
     const taskLines = open.slice(0, 20).map((t) => {
       const who = t.assignee_member_id ? titles.get(t.assignee_member_id) || '未指派' : '未指派';
       return `- #${t.id} [${TASK_STATUS_ZH[t.status]}/${TASK_PRIORITY_ZH[t.priority]}] ${t.title}（${who}）`;
     });
+    const lead = leadOf(members);
 
-    const prompt = [
-      `【项目定时巡检：${proj.name}】`,
-      `当前仍有 ${open.length} 项未完成任务，请检查团队进度：`,
-      '',
-      '成员状态：',
-      ...memberLines,
-      '',
-      '未完成任务：',
-      ...taskLines,
-      '',
-      ...(proj.dev_limit > 0 ? [`开发 ${members.filter((m) => m.role_key === 'dev').length}/${proj.dev_limit} 人：忙不过来可以 tw hire，你增加的人做完了就 tw dismiss。`] : []),
-      '请跟进阻塞或停滞的任务；如达成阶段性成果或需要用户拍板，请通过 `tw report` 向用户汇报。若一切正常推进中，简短确认即可。',
-    ].join('\n');
-
-    try {
-      const mail = sendMail({ ownerId: proj.owner_id, row: null, label: `项目巡检「${proj.name}」` }, pmSess.name, prompt);
-      void dispatch(mail);
-      pinged++;
-    } catch {
-      /* ignore */
+    for (const m of due) {
+      if (!m.session_id || memberStatus(m.session_id) !== 'idle') continue;
+      const sess = q.sessionById.get(m.session_id);
+      if (!sess?.agent_mail) continue;
+      q.setMemberPatrolled.run(now, m.id);
+      const prompt = [
+        `【项目定时巡检：${proj.name}】`,
+        `当前仍有 ${open.length} 项未完成任务，请检查团队进度：`,
+        '',
+        '成员状态：',
+        ...memberLines,
+        '',
+        '未完成任务：',
+        ...taskLines,
+        '',
+        ...(m.can_staff ? [`开发 ${members.filter((x) => rolesOf(x).includes('dev')).length}/${devLimitOf(proj)} 人：忙不过来可以 tw hire，你增加的人做完了就 tw dismiss。`] : []),
+        `请跟进阻塞或停滞的任务；${lead?.id === m.id ? '如达成阶段性成果或需要用户拍板，请通过 `tw report` 向用户汇报' : `有结果或问题告诉主联系人「${lead?.role_title}」`}。若一切正常推进中，简短确认即可。`,
+      ].join('\n');
+      try {
+        void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目巡检「${proj.name}」` }, sess.name, prompt));
+        pinged++;
+      } catch {
+        /* ignore */
+      }
     }
   }
   return pinged;

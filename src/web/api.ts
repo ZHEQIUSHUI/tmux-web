@@ -148,8 +148,16 @@ export interface ProjectMemberInfo {
   worktreeBranch: string;
   /** may start subagents */
   subagents: boolean;
-  /** taken on by the PM */
-  byPm: boolean;
+  /** all its duties, roleKey being the first */
+  roleKeys: ProjectRoleKey[];
+  /** the name of the member that took it on; '' if the person did */
+  hiredBy: string;
+  /** the one the person talks to by default; one per project */
+  lead: boolean;
+  /** minutes between reminders to look after open tasks; 0: none */
+  patrolMin: number;
+  canStaff: boolean;
+  canBroadcast: boolean;
   status: Status;
   activityAt: number;
   position: number;
@@ -208,8 +216,7 @@ export interface ProjectSummary {
   folderId: number | null;
   status: ProjectStatus;
   maxRounds: number;
-  pmHeartbeatMin: number;
-  /** how many developers the PM may bring the team to by itself; 0: it may not */
+  /** how many developers members with canStaff may bring the team to */
   devLimit: number;
   createdAt: number;
   updatedAt: number;
@@ -218,7 +225,7 @@ export interface ProjectSummary {
   waitingCount: number;
   openTasks: number;
   doneTasks: number;
-  members: { id: number; sessionId: number | null; roleKey: ProjectRoleKey; roleTitle: string; status: Status }[];
+  members: { id: number; sessionId: number | null; roleKey: ProjectRoleKey; roleTitle: string; lead: boolean; status: Status }[];
 }
 
 export interface ProjectKvEntry {

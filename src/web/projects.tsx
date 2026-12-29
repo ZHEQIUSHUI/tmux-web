@@ -114,7 +114,7 @@ const FALLBACK_TEMPLATES: ProjectTemplate[] = [
   {
     id: 'lean3',
     name: '精简 3 人组',
-    desc: 'PM + 开发 + 测试，适合中小型功能快速闭环',
+    desc: '项目经理 + 开发 + 测试，适合中小型功能快速闭环',
     members: [
       { roleKey: 'pm', roleTitle: '项目经理', agent: 'agy', useWorktree: false, duty: FALLBACK_ROLES[0].duty },
       { roleKey: 'dev', roleTitle: '开发工程师', agent: 'codex', useWorktree: true, duty: FALLBACK_ROLES[2].duty },
@@ -124,7 +124,7 @@ const FALLBACK_TEMPLATES: ProjectTemplate[] = [
   {
     id: 'fullstack5',
     name: '全栈研发 5 人组',
-    desc: 'PM + 架构师 + 前后端开发 + 测试，适合复杂功能并行推进',
+    desc: '项目经理 + 架构师 + 前后端开发 + 测试，适合复杂功能并行推进',
     members: [
       { roleKey: 'pm', roleTitle: '项目经理', agent: 'agy', useWorktree: false, duty: FALLBACK_ROLES[0].duty },
       { roleKey: 'architect', roleTitle: '架构师', agent: 'claude', useWorktree: false, duty: FALLBACK_ROLES[1].duty },
@@ -136,7 +136,7 @@ const FALLBACK_TEMPLATES: ProjectTemplate[] = [
   {
     id: 'ml-lab',
     name: '模型/实验研发组',
-    desc: 'PM + 算法开发 + 实验监控 + 调研分析 + 信息管理员',
+    desc: '项目经理 + 算法开发 + 实验监控 + 调研分析 + 信息管理员',
     members: [
       { roleKey: 'pm', roleTitle: '项目经理', agent: 'agy', useWorktree: false, duty: '统筹实验目标、阶段里程碑与结果汇报。' },
       { roleKey: 'dev', roleTitle: '算法开发', agent: 'codex', useWorktree: true, worktreeBranch: 'exp/main', duty: '负责代码实现、实验脚本运行与数据记录。' },
@@ -305,10 +305,121 @@ function buildMemberArgs(agent: ProjectAgent, skipConfirm: boolean, extraArgs: s
   return joined || undefined;
 }
 
-const devLimitOptions = (now: string) => [...new Set(['0', '2', '3', '4', '6', '8', now])].sort((a, b) => Number(a) - Number(b));
+const devLimitOptions = (now: string) => [...new Set(['1', '2', '3', '4', '6', '8', now])].sort((a, b) => Number(a) - Number(b));
 
-/** Those who build may start subagents; a PM or info keeper has no need to (the server has the same rule). */
-const roleSpawns = (role: ProjectRoleKey) => role !== 'pm' && role !== 'info';
+/** Those who build may start subagents; who only manages or keeps records has no need to (the server has the same rule). */
+const roleSpawns = (keys: ProjectRoleKey[]) => keys.some((k) => k !== 'pm' && k !== 'info');
+
+const DUTIES: { key: ProjectRoleKey; label: string }[] = [
+  { key: 'pm', label: '项目管理' },
+  { key: 'architect', label: '架构' },
+  { key: 'dev', label: '开发' },
+  { key: 'qa', label: '测试' },
+  { key: 'ui', label: '界面' },
+  { key: 'ops', label: '运维' },
+  { key: 'research', label: '调研' },
+  { key: 'info', label: '信息管理' },
+];
+
+/** What a member may do. */
+interface Perms {
+  lead: boolean;
+  patrolMin: number;
+  canStaff: boolean;
+  canBroadcast: boolean;
+  subagents: boolean;
+}
+const defaultPerms = (keys: ProjectRoleKey[]): Perms => ({
+  lead: false,
+  patrolMin: 0,
+  canStaff: false,
+  canBroadcast: keys.includes('pm') || keys.includes('architect'),
+  subagents: roleSpawns(keys),
+});
+const permsOf = (m: Perms): Perms => ({ lead: m.lead, patrolMin: m.patrolMin, canStaff: m.canStaff, canBroadcast: m.canBroadcast, subagents: m.subagents });
+
+/** Its duties, any number of them. The text under it follows: each one brings its own part, and takes it away again. */
+function DutyFields({ keys, duty, roles, onChange }: { keys: ProjectRoleKey[]; duty: string; roles: ProjectRolePreset[]; onChange: (keys: ProjectRoleKey[], duty: string) => void }) {
+  const textOf = (k: ProjectRoleKey) => (roles.find((r) => r.key === k) ?? FALLBACK_ROLES.find((r) => r.key === k))?.duty ?? '';
+  const toggle = (k: ProjectRoleKey) => {
+    const own = textOf(k);
+    if (keys.includes(k)) {
+      const rest = keys.filter((x) => x !== k);
+      return onChange(rest.length ? rest : ['custom'], own ? duty.replace(own, '').replace(/\n{2,}/g, '\n').trim() : duty);
+    }
+    const base = keys.includes('custom') && duty.trim() === textOf('custom') ? '' : duty.trim();
+    onChange([...keys.filter((x) => x !== 'custom'), k], own && !base.includes(own) ? `${base}\n${own}`.trim() : base);
+  };
+  const makes = keys.some((k) => k === 'dev' || k === 'ui');
+  return (
+    <>
+      <div class="proj-field" role="group" aria-label="职责">
+        <span>职责（可多选）</span>
+        <div class="proj-duties">
+          {DUTIES.map((d) => (
+            <button type="button" key={d.key} class={`chip${keys.includes(d.key) ? ' on' : ''}`} aria-pressed={keys.includes(d.key)} onClick={() => toggle(d.key)}>
+              {d.label}
+            </button>
+          ))}
+        </div>
+        {makes && keys.includes('qa') && <p class="dim small">又开发又测试，等于自己检查自己，容易漏问题，建议分给两个人。</p>}
+      </div>
+      <label>
+        职责说明
+        <textarea
+          rows={Math.min(6, 2 + Math.max(0, keys.length - 1))}
+          value={duty}
+          onInput={(e) => onChange(keys, (e.target as HTMLTextAreaElement).value)}
+          placeholder="负责什么、不负责什么"
+        />
+      </label>
+    </>
+  );
+}
+
+/** `agent` null: a session that joins, which keeps the start options it has. */
+function PermFields({ perms, agent, leadFixed, onChange }: { perms: Perms; agent: ProjectAgent | null; leadFixed: boolean; onChange: (patch: Partial<Perms>) => void }) {
+  const check = (key: 'lead' | 'canStaff' | 'canBroadcast' | 'subagents', label: string, note: string, disabled = false) => (
+    <label class={`proj-perm${disabled ? ' fixed' : ''}`}>
+      <input type="checkbox" checked={perms[key]} disabled={disabled} onChange={(e) => onChange({ [key]: (e.target as HTMLInputElement).checked })} />
+      <span>
+        {label}
+        <small class="dim">{note}</small>
+      </span>
+    </label>
+  );
+  return (
+    <div class="proj-field" role="group" aria-label="权限">
+      <span>权限</span>
+      <div class="proj-perms">
+        {check('lead', '主联系人', leadFixed ? '你的消息默认发给它，由它统一汇报。要换人，就在另一个成员那里勾上' : '你的消息默认发给它，由它统一汇报。每个团队只有一个', leadFixed)}
+        <label class="proj-perm">
+          <select aria-label="定时巡检" value={String(perms.patrolMin)} onChange={(e) => onChange({ patrolMin: Number((e.target as HTMLSelectElement).value) })}>
+            {[...HEARTBEAT_OPTIONS, ...(HEARTBEAT_OPTIONS.some((o) => o.value === perms.patrolMin) ? [] : [{ value: perms.patrolMin, label: `每 ${perms.patrolMin} 分钟` }])].map((o) => (
+              <option key={o.value} value={String(o.value)}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <span>
+            定时巡检
+            <small class="dim">有没完成的任务时提醒它去检查。每次都花额度，一个团队开一个人就够</small>
+          </span>
+        </label>
+        {check('canStaff', '增减开发', '忙不过来时加人，做完裁掉它自己加的；总数受团队上限限制')}
+        {check('canBroadcast', '全员广播', '每广播一次，每个成员都要处理一遍')}
+        {agent && check('subagents', '开子 Agent', perms.subagents || agent !== 'agy' ? subagentNote(agent) : 'AGY 关不掉，只能写进要求里，不能强制')}
+      </div>
+    </div>
+  );
+}
+
+/** One lead in every team: the one chosen, else whoever manages the project, else the first. */
+function withLead(members: MemberDraft[]): MemberDraft[] {
+  if (!members.length || members.filter((m) => m.lead).length === 1) return members;
+  const lead = members.find((m) => m.lead) ?? members.find((m) => m.roleKeys.includes('pm')) ?? members[0];
+  return members.map((m) => ({ ...m, lead: m === lead }));
+}
 
 /** How firmly "no subagents" holds. */
 function subagentNote(agent: ProjectAgent): string {
@@ -328,9 +439,9 @@ function nextUniqueTitle(base: string, existing: string[]): string {
   return `${base} ${i}`;
 }
 
-interface MemberDraft {
+interface MemberDraft extends Perms {
   uid: string;
-  roleKey: ProjectRoleKey;
+  roleKeys: ProjectRoleKey[];
   roleTitle: string;
   agent: ProjectAgent;
   skipConfirm: boolean;
@@ -338,7 +449,6 @@ interface MemberDraft {
   useWorktree: boolean;
   worktreeBranch: string;
   autoContinue: boolean;
-  subagents: boolean;
   duty: string;
   expanded: boolean;
 }
@@ -358,7 +468,7 @@ function makeDraft(
 ): MemberDraft {
   return {
     uid: `m-${draftSeq++}`,
-    roleKey: src.roleKey,
+    roleKeys: [src.roleKey],
     roleTitle: src.roleTitle,
     agent: src.agent,
     skipConfirm: true,
@@ -366,7 +476,8 @@ function makeDraft(
     useWorktree: src.useWorktree,
     worktreeBranch: src.worktreeBranch ?? '',
     autoContinue: false,
-    subagents: src.subagents ?? roleSpawns(src.roleKey),
+    ...defaultPerms([src.roleKey]),
+    ...(src.subagents === undefined ? {} : { subagents: src.subagents }),
     duty: src.duty,
     expanded,
   };
@@ -386,7 +497,7 @@ export function NewProjectModal({
   const [roles, setRoles] = useState<ProjectRolePreset[]>(FALLBACK_ROLES);
   const [templates, setTemplates] = useState<ProjectTemplate[]>(FALLBACK_TEMPLATES);
   const [selectedTpl, setSelectedTpl] = useState<string>(FALLBACK_TEMPLATES[0].id);
-  const [members, setMembers] = useState<MemberDraft[]>(() => FALLBACK_TEMPLATES[0].members.map((m) => makeDraft(m)));
+  const [drafts, setMembers] = useState<MemberDraft[]>(() => FALLBACK_TEMPLATES[0].members.map((m) => makeDraft(m)));
   const touchedMembersRef = useRef(false);
   // one CLI for everybody ('' = as the template has it): not every machine has all of them
   const [everyone, setEveryone] = useState<ProjectAgent | ''>('');
@@ -400,8 +511,7 @@ export function NewProjectModal({
   const [cwd, setCwd] = useState('');
   const [baseBranch, setBaseBranch] = useState('');
   const [maxRounds, setMaxRounds] = useState('30');
-  const [devLimit, setDevLimit] = useState('0');
-  const [pmHeartbeatMin, setPmHeartbeatMin] = useState('0');
+  const [devLimit, setDevLimit] = useState('3');
   const [showGuards, setShowGuards] = useState(false);
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
   const roleMenuRef = useRef<HTMLDivElement | null>(null);
@@ -466,6 +576,7 @@ export function NewProjectModal({
 
   const host = hosts?.find((h) => h.id === hostId);
 
+  const members = useMemo(() => withLead(drafts), [drafts]);
   const applyTemplate = (tplId: string) => {
     touchedMembersRef.current = true;
     setSelectedTpl(tplId);
@@ -488,7 +599,7 @@ export function NewProjectModal({
     setMembers((prev) =>
       prev.map((m) => ({
         ...m,
-        agent: agent || (own.find((o) => o.roleTitle === m.roleTitle) ?? own.find((o) => o.roleKey === m.roleKey))?.agent || roles.find((r) => r.key === m.roleKey)?.defaultAgent || m.agent,
+        agent: agent || (own.find((o) => o.roleTitle === m.roleTitle) ?? own.find((o) => o.roleKey === m.roleKeys[0]))?.agent || roles.find((r) => r.key === m.roleKeys[0])?.defaultAgent || m.agent,
         extraArgs: '', // options of another CLI would keep it from starting
       })),
     );
@@ -520,7 +631,7 @@ export function NewProjectModal({
 
   const updateMember = (uid: string, patch: Partial<MemberDraft>) => {
     touchedMembersRef.current = true;
-    setMembers((prev) => prev.map((m) => (m.uid === uid ? { ...m, ...patch } : m)));
+    setMembers((prev) => withLead(prev).map((m) => (m.uid === uid ? { ...m, ...patch } : patch.lead ? { ...m, lead: false } : m)));
   };
 
   const removeMember = (uid: string) => {
@@ -540,7 +651,9 @@ export function NewProjectModal({
     if (hostId === null) return setErr('请选择运行主机');
     if (!trimmedCwd) return setErr('请填写工作目录');
     if (members.length === 0) return setErr('请至少添加一名团队成员');
-    if (members.some((m) => !m.roleTitle.trim())) return setErr('请为每位成员填写角色名称');
+    if (members.some((m) => !m.roleTitle.trim())) return setErr('请给每位成员起个名字');
+    const names = members.map((m) => m.roleTitle.trim().toLowerCase());
+    if (new Set(names).size < names.length) return setErr('成员名不能重复，队友之间靠名字发消息');
     const roundsNum = maxRounds.trim() === '' ? 30 : Number(maxRounds.trim());
     if (!Number.isFinite(roundsNum) || roundsNum < 0 || roundsNum > 999) return setErr('熔断上限请填写 0 到 999 之间的整数');
 
@@ -553,10 +666,9 @@ export function NewProjectModal({
         cwd: trimmedCwd,
         baseBranch: baseBranch.trim() || undefined,
         maxRounds: Math.floor(roundsNum),
-        pmHeartbeatMin: Number(pmHeartbeatMin) || 0,
         devLimit: Number(devLimit),
         members: members.map((m) => ({
-          roleKey: m.roleKey,
+          roleKeys: m.roleKeys,
           roleTitle: m.roleTitle.trim(),
           duty: m.duty.trim(),
           agent: m.agent,
@@ -564,7 +676,7 @@ export function NewProjectModal({
           useWorktree: m.useWorktree || undefined,
           worktreeBranch: m.useWorktree && m.worktreeBranch.trim() ? m.worktreeBranch.trim() : undefined,
           autoContinue: buildAutoContinue(m.autoContinue),
-          subagents: m.subagents,
+          ...permsOf(m),
         })),
       });
       onCreated(res.id);
@@ -664,7 +776,7 @@ export function NewProjectModal({
 
         <div class="proj-modal-group">
           <div class="proj-group-bar">
-            <span class="proj-group-title">团队角色（{members.length} 人）</span>
+            <span class="proj-group-title">团队成员（{members.length} 人）</span>
             <div class="proj-role-add-wrap" ref={roleMenuRef}>
               <button
                 type="button"
@@ -672,7 +784,7 @@ export function NewProjectModal({
                 onClick={() => setRoleMenuOpen((v) => !v)}
                 aria-expanded={roleMenuOpen}
               >
-                <Svg.plus /> 添加角色
+                <Svg.plus /> 添加成员
               </button>
               {roleMenuOpen && (
                 <div class="proj-role-menu" role="menu">
@@ -724,15 +836,20 @@ export function NewProjectModal({
             {members.map((m) => (
               <div class={`proj-roster-row${m.expanded ? ' expanded' : ''}`} key={m.uid}>
                 <div class="proj-roster-main">
-                  <span class={`proj-role-dot role-${m.roleKey}`} aria-hidden="true" />
+                  <span class={`proj-role-dot role-${m.roleKeys[0]}`} aria-hidden="true" />
                   <input
                     class="proj-roster-title"
                     value={m.roleTitle}
                     onInput={(e) => updateMember(m.uid, { roleTitle: (e.target as HTMLInputElement).value })}
-                    placeholder="角色名称"
+                    placeholder="成员名"
                     maxLength={40}
                     required
                   />
+                  {m.lead && (
+                    <span class="proj-lead-tag" title="你的消息默认发给它，由它统一向你汇报">
+                      主联系人
+                    </span>
+                  )}
                   <select
                     class="proj-roster-agent"
                     aria-label="Agent CLI"
@@ -768,8 +885,8 @@ export function NewProjectModal({
                     type="button"
                     class={`proj-icon-act${m.expanded ? ' on' : ''}`}
                     onClick={() => updateMember(m.uid, { expanded: !m.expanded })}
-                    title="配置职责与启动参数"
-                    aria-label="配置职责与启动参数"
+                    title="职责、权限与启动参数"
+                    aria-label="职责、权限与启动参数"
                     aria-expanded={m.expanded}
                   >
                     <Svg.sliders />
@@ -787,6 +904,8 @@ export function NewProjectModal({
 
                 {m.expanded && (
                   <div class="proj-roster-detail">
+                    <DutyFields keys={m.roleKeys} duty={m.duty} roles={roles} onChange={(roleKeys, duty) => updateMember(m.uid, { roleKeys, duty })} />
+                    <PermFields perms={m} agent={m.agent} leadFixed={m.lead} onChange={(patch) => updateMember(m.uid, patch)} />
                     <div class="proj-draft-toggles">
                       <label class="proj-check" title={`自动附加 ${skipConfirmFlag(m.agent)}`}>
                         <input
@@ -804,14 +923,6 @@ export function NewProjectModal({
                         />
                         <span>API 报错自动继续（30m）</span>
                       </label>
-                      <label class="proj-check" title={subagentNote(m.agent)}>
-                        <input
-                          type="checkbox"
-                          checked={m.subagents}
-                          onChange={(e) => updateMember(m.uid, { subagents: (e.target as HTMLInputElement).checked })}
-                        />
-                        <span>允许开子 Agent{!m.subagents && m.agent === 'agy' ? '（AGY 只能口头约束）' : ''}</span>
-                      </label>
                     </div>
                     {m.useWorktree && (
                       <label>
@@ -826,15 +937,6 @@ export function NewProjectModal({
                         />
                       </label>
                     )}
-                    <label>
-                      职责描述
-                      <textarea
-                        rows={2}
-                        value={m.duty}
-                        onInput={(e) => updateMember(m.uid, { duty: (e.target as HTMLTextAreaElement).value })}
-                        placeholder="描述该角色负责的范围与协作边界"
-                      />
-                    </label>
                     <label>
                       额外启动参数（可选）
                       <input
@@ -863,9 +965,8 @@ export function NewProjectModal({
           <button type="button" class="proj-guard-toggle" onClick={() => setShowGuards((v) => !v)} aria-expanded={showGuards}>
             <span>协作护栏</span>
             <span class="proj-guard-summary">
-              熔断 {Number(maxRounds) === 0 ? '不限' : `${maxRounds || 30} 轮`} · PM 巡检{' '}
-              {Number(pmHeartbeatMin) > 0 ? `每 ${pmHeartbeatMin} 分` : '关闭'}
-              {Number(devLimit) > 0 && ` · 开发可增至 ${devLimit} 人`}
+              熔断 {Number(maxRounds) === 0 ? '不限' : `${maxRounds || 30} 轮`}
+              {members.some((m) => m.canStaff) && ` · 开发最多 ${devLimit} 人`}
               <Svg.chevron open={showGuards} />
             </span>
           </button>
@@ -882,25 +983,15 @@ export function NewProjectModal({
                 />
               </label>
               <label>
-                PM 定时巡检
-                <select value={pmHeartbeatMin} onChange={(e) => setPmHeartbeatMin((e.target as HTMLSelectElement).value)}>
-                  {HEARTBEAT_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                负责人自己增减开发
+                开发人数上限（成员自己加人时）
                 <select value={devLimit} onChange={(e) => setDevLimit((e.target as HTMLSelectElement).value)}>
                   {devLimitOptions(devLimit).map((n) => (
                     <option key={n} value={n}>
-                      {n === '0' ? '不允许' : `允许，开发最多 ${n} 人`}
+                      {`最多 ${n} 人`}
                     </option>
                   ))}
                 </select>
-                <span class="dim small">按任务难度加人，做完裁掉；只能裁它自己加的，会话和代码保留。人越多额度花得越快</span>
+                <span class="dim small">按整个团队算，只管有「增减开发」权限的成员；你自己加人不受限</span>
               </label>
             </div>
           )}
@@ -941,7 +1032,8 @@ function AddMemberModal({
   onAdded: (detail: ProjectDetail) => void;
 }) {
   const [mode, setMode] = useState<'new' | 'existing'>('new');
-  const [roleKey, setRoleKey] = useState<ProjectRoleKey>('dev');
+  const [roleKeys, setRoleKeys] = useState<ProjectRoleKey[]>(['dev']);
+  const [perms, setPerms] = useState<Perms>(() => defaultPerms(['dev']));
   const [roleTitle, setRoleTitle] = useState(() =>
     nextUniqueTitle(
       '开发工程师',
@@ -954,7 +1046,6 @@ function AddMemberModal({
   const [useWorktree, setUseWorktree] = useState(true);
   const [worktreeBranch, setWorktreeBranch] = useState('');
   const [autoContinue, setAutoContinue] = useState(false);
-  const [subagents, setSubagents] = useState(true);
   const [duty, setDuty] = useState(() => (roles.find((r) => r.key === 'dev') ?? FALLBACK_ROLES[2]).duty);
 
   const boundSessionIds = useMemo(() => new Set(existingMembers.map((m) => m.sessionId).filter((id): id is number => id !== null)), [existingMembers]);
@@ -973,27 +1064,30 @@ function AddMemberModal({
     }
   }, [mode, sessionId, availableSessions]);
 
-  const onRoleChange = (key: ProjectRoleKey) => {
-    setRoleKey(key);
-    const preset = roles.find((r) => r.key === key) ?? FALLBACK_ROLES.find((r) => r.key === key);
-    if (!preset) return;
-    setRoleTitle(
-      nextUniqueTitle(
-        preset.title,
-        existingMembers.map((m) => m.roleTitle),
-      ),
+  const presetOf = (key: ProjectRoleKey) => roles.find((r) => r.key === key) ?? FALLBACK_ROLES.find((r) => r.key === key);
+  const autoTitle = (key: ProjectRoleKey) =>
+    nextUniqueTitle(
+      presetOf(key)?.title ?? '成员',
+      existingMembers.map((m) => m.roleTitle),
     );
+  const onDuties = (keys: ProjectRoleKey[], text: string) => {
+    setDuty(text);
+    if (keys === roleKeys) return;
+    setRoleKeys(keys);
+    setPerms((p) => ({ ...defaultPerms(keys), lead: p.lead, patrolMin: p.patrolMin, canStaff: p.canStaff }));
+    const preset = presetOf(keys[0]);
+    if (keys[0] === roleKeys[0] || !preset) return;
+    // the first duty says what kind of member it is
+    if (roleTitle === autoTitle(roleKeys[0])) setRoleTitle(autoTitle(keys[0]));
     setAgent(preset.defaultAgent);
     setUseWorktree(preset.defaultWorktree);
-    setSubagents(roleSpawns(key));
-    setDuty(preset.duty);
   };
 
   const submit = async (e: Event) => {
     e.preventDefault();
     if (busy) return;
     setErr('');
-    if (!roleTitle.trim()) return setErr('请填写角色名称');
+    if (!roleTitle.trim()) return setErr('请给成员起个名字');
     if (mode === 'existing' && !sessionId) return setErr('请选择要绑定的已有会话');
     setBusy(true);
     try {
@@ -1002,14 +1096,17 @@ function AddMemberModal({
         const picked = availableSessions.find((s) => String(s.id) === sessionId);
         body = {
           sessionId: Number(sessionId),
-          roleKey,
+          roleKeys,
+          ...permsOf(perms),
+          subagents: undefined, // as its options have it
           roleTitle: roleTitle.trim(),
           duty: duty.trim(),
           agent: picked && picked.agent !== 'bash' ? picked.agent : agent,
         };
       } else {
         body = {
-          roleKey,
+          roleKeys,
+          ...permsOf(perms),
           roleTitle: roleTitle.trim(),
           duty: duty.trim(),
           agent,
@@ -1017,7 +1114,6 @@ function AddMemberModal({
           useWorktree: useWorktree || undefined,
           worktreeBranch: useWorktree && worktreeBranch.trim() ? worktreeBranch.trim() : undefined,
           autoContinue: buildAutoContinue(autoContinue),
-          subagents,
         };
       }
       const detail = await api<ProjectDetail>('POST', `/_tw/api/projects/${projectId}/members`, body);
@@ -1033,7 +1129,7 @@ function AddMemberModal({
     <Modal title="添加团队成员" onClose={onClose}>
       <div class="tabs mode-tabs">
         <button type="button" class={mode === 'new' ? 'on' : ''} onClick={() => setMode('new')}>
-          新建角色会话
+          新建会话
         </button>
         <button type="button" class={mode === 'existing' ? 'on' : ''} onClick={() => setMode('existing')}>
           绑定已有会话
@@ -1057,28 +1153,10 @@ function AddMemberModal({
           </label>
         )}
 
-        <div class="row2">
-          <label>
-            角色预设
-            <select value={roleKey} onChange={(e) => onRoleChange((e.target as HTMLSelectElement).value as ProjectRoleKey)}>
-              {roles.map((r) => (
-                <option key={r.key} value={r.key}>
-                  {r.title}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            角色名称
-            <input
-              value={roleTitle}
-              onInput={(e) => setRoleTitle((e.target as HTMLInputElement).value)}
-              placeholder="如：前端开发 2"
-              maxLength={40}
-              required
-            />
-          </label>
-        </div>
+        <label>
+          成员名
+          <input value={roleTitle} onInput={(e) => setRoleTitle((e.target as HTMLInputElement).value)} placeholder="如：小王、前端 2" maxLength={40} required />
+        </label>
 
         {mode === 'new' && (
           <>
@@ -1104,10 +1182,6 @@ function AddMemberModal({
               <label class="proj-check">
                 <input type="checkbox" checked={autoContinue} onChange={(e) => setAutoContinue((e.target as HTMLInputElement).checked)} />
                 <span>API 报错自动继续</span>
-              </label>
-              <label class="proj-check" title={subagentNote(agent)}>
-                <input type="checkbox" checked={subagents} onChange={(e) => setSubagents((e.target as HTMLInputElement).checked)} />
-                <span>允许开子 Agent{!subagents && agent === 'agy' ? '（AGY 只能口头约束）' : ''}</span>
               </label>
             </div>
             {useWorktree && (
@@ -1137,15 +1211,8 @@ function AddMemberModal({
           </>
         )}
 
-        <label>
-          职责描述
-          <textarea
-            rows={3}
-            value={duty}
-            onInput={(e) => setDuty((e.target as HTMLTextAreaElement).value)}
-            placeholder="说明该成员的职责范围"
-          />
-        </label>
+        <DutyFields keys={roleKeys} duty={duty} roles={roles} onChange={onDuties} />
+        <PermFields perms={perms} agent={mode === 'new' ? agent : null} leadFixed={false} onChange={(patch) => setPerms((p) => ({ ...p, ...patch }))} />
 
         {err && <p class="error">{err}</p>}
         <div class="proj-modal-foot">
@@ -1163,6 +1230,8 @@ function AddMemberModal({
 
 // ---------------- MemberEditRow ----------------
 
+type MemberPatch = Partial<Perms> & { roleKeys?: ProjectRoleKey[]; roleTitle?: string; duty?: string; worktreeBranch?: string };
+
 function MemberEditRow({
   member,
   roles,
@@ -1179,53 +1248,56 @@ function MemberEditRow({
   onOpenSession: (sessionId: number) => void;
   sessions: SessionInfo[];
   onReplace: (memberId: number, sessionId: number) => Promise<void>;
-  onSave: (memberId: number, patch: { roleKey?: ProjectRoleKey; roleTitle?: string; duty?: string; worktreeBranch?: string; subagents?: boolean }) => Promise<void>;
+  onSave: (memberId: number, patch: MemberPatch) => Promise<void>;
   onRemove: (member: ProjectMemberInfo) => void;
 }) {
-  const [roleKey, setRoleKey] = useState<ProjectRoleKey>(member.roleKey);
+  const [roleKeys, setRoleKeys] = useState(member.roleKeys);
+  const [perms, setPerms] = useState<Perms>(() => permsOf(member));
   const [roleTitle, setRoleTitle] = useState(member.roleTitle);
   const [duty, setDuty] = useState(member.duty);
   const [branch, setBranch] = useState(member.worktreeBranch);
-  const [subagents, setSubagents] = useState(member.subagents);
   const [swapTo, setSwapTo] = useState<string | null>(null); // null: not replacing it
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [err, setErr] = useState('');
 
   useEffect(() => {
-    setRoleKey(member.roleKey);
+    setRoleKeys(member.roleKeys);
+    setPerms(permsOf(member));
     setRoleTitle(member.roleTitle);
     setDuty(member.duty);
     setBranch(member.worktreeBranch);
-    setSubagents(member.subagents);
-  }, [member.id, member.roleKey, member.roleTitle, member.duty, member.worktreeBranch, member.subagents]);
+  }, [member.id, member.roleKeys.join(), member.roleTitle, member.duty, member.worktreeBranch, JSON.stringify(permsOf(member))]);
 
   const dirty =
-    roleKey !== member.roleKey ||
+    roleKeys.join() !== member.roleKeys.join() ||
     roleTitle.trim() !== member.roleTitle ||
     duty.trim() !== member.duty ||
     branch.trim() !== member.worktreeBranch ||
-    subagents !== member.subagents;
+    JSON.stringify(permsOf(perms)) !== JSON.stringify(permsOf(member));
 
   const save = async () => {
-    if (!roleTitle.trim()) return setErr('角色名称不能为空');
-    const spawn = subagents !== member.subagents ? { subagents } : {};
+    if (!roleTitle.trim()) return setErr('成员名不能为空');
     if (
-      'subagents' in spawn &&
+      perms.subagents !== member.subagents &&
       member.agent !== 'agy' &&
       member.sessionId !== null &&
-      !confirm(`${subagents ? '允许' : '禁止'}「${member.roleTitle}」开子 Agent，要重启它的会话才能生效。${liveStatus === 'busy' ? '它正在忙，手头的事会中断。' : ''}对话会自动恢复。继续？`)
+      !confirm(`${perms.subagents ? '允许' : '禁止'}「${member.roleTitle}」开子 Agent，要重启它的会话才能生效。${liveStatus === 'busy' ? '它正在忙，手头的事会中断。' : ''}对话会自动恢复。继续？`)
     )
       return;
     setSaving(true);
     setErr('');
     try {
       await onSave(member.id, {
-        roleKey,
+        roleKeys,
         roleTitle: roleTitle.trim(),
         duty: duty.trim(),
         worktreeBranch: branch.trim(),
-        ...spawn,
+        patrolMin: perms.patrolMin,
+        canStaff: perms.canStaff,
+        canBroadcast: perms.canBroadcast,
+        ...(perms.lead && !member.lead ? { lead: true } : {}),
+        ...(perms.subagents !== member.subagents ? { subagents: perms.subagents } : {}),
       });
       setSaved(true);
       setTimeout(() => setSaved(false), 1800);
@@ -1240,10 +1312,11 @@ function MemberEditRow({
     <div class="proj-member-edit">
       <div class="proj-member-edit-head">
         <span class={`proj-dot ${liveStatus}`} title={STATUS_LABEL[liveStatus]} />
-        <span class={`proj-role-dot role-${roleKey}`} aria-hidden="true" />
+        <span class={`proj-role-dot role-${roleKeys[0]}`} aria-hidden="true" />
         <b>{member.roleTitle}</b>
         <span class="proj-subtle-tag">{AGENT_SHORT[member.agent] ?? member.agent}</span>
-        {member.byPm && <span class="proj-subtle-tag">负责人增加的</span>}
+        {member.lead && <span class="proj-lead-tag">主联系人</span>}
+        {member.hiredBy && <span class="proj-subtle-tag">{member.hiredBy}增加的</span>}
         {member.sessionId !== null ? (
           <button type="button" class="link small" onClick={() => onOpenSession(member.sessionId!)}>
             打开对话
@@ -1257,39 +1330,31 @@ function MemberEditRow({
       </div>
       <div class="row2">
         <label>
-          角色预设
-          <select value={roleKey} onChange={(e) => setRoleKey((e.target as HTMLSelectElement).value as ProjectRoleKey)}>
-            {roles.map((r) => (
-              <option key={r.key} value={r.key}>
-                {r.title}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          角色名称
+          成员名
           <input value={roleTitle} onInput={(e) => setRoleTitle((e.target as HTMLInputElement).value)} maxLength={40} />
         </label>
+        <label>
+          Worktree 分支标注
+          <input
+            class="mono"
+            value={branch}
+            onInput={(e) => setBranch((e.target as HTMLInputElement).value)}
+            placeholder="未使用 Worktree 可留空"
+            autocapitalize="off"
+            spellcheck={false}
+          />
+        </label>
       </div>
-      <label>
-        Worktree 分支标注
-        <input
-          class="mono"
-          value={branch}
-          onInput={(e) => setBranch((e.target as HTMLInputElement).value)}
-          placeholder="未使用 Worktree 可留空"
-          autocapitalize="off"
-          spellcheck={false}
-        />
-      </label>
-      <label>
-        职责描述
-        <textarea rows={2} value={duty} onInput={(e) => setDuty((e.target as HTMLTextAreaElement).value)} />
-      </label>
-      <label class="proj-check" title={subagentNote(member.agent)}>
-        <input type="checkbox" checked={subagents} onChange={(e) => setSubagents((e.target as HTMLInputElement).checked)} />
-        <span>允许开子 Agent{!subagents && member.agent === 'agy' ? '（AGY 只能口头约束）' : ''}</span>
-      </label>
+      <DutyFields
+        keys={roleKeys}
+        duty={duty}
+        roles={roles}
+        onChange={(keys, text) => {
+          setRoleKeys(keys);
+          setDuty(text);
+        }}
+      />
+      <PermFields perms={perms} agent={member.agent} leadFixed={member.lead} onChange={(patch) => setPerms((p) => ({ ...p, ...patch }))} />
       {err && <p class="error small">{err}</p>}
       <div class="proj-member-edit-ops">
         <button type="button" class="primary small-btn" disabled={!dirty || saving} onClick={save}>
@@ -1316,7 +1381,7 @@ function MemberEditRow({
             </select>
           </label>
           <p class="dim small">
-            角色、职责和名下任务都不变。现在的会话退出团队，但不会关闭{liveStatus === 'busy' ? '；它正在忙，手头的事会继续做完，不想要的话先停下它' : ''}。
+            名字、职责、权限和名下任务都不变。现在的会话退出团队，但不会关闭{liveStatus === 'busy' ? '；它正在忙，手头的事会继续做完，不想要的话先停下它' : ''}。
           </p>
           <button
             type="button"
@@ -1426,8 +1491,7 @@ export function ProjectView({
   const [cfgGoal, setCfgGoal] = useState('');
   const [cfgBaseBranch, setCfgBaseBranch] = useState('');
   const [cfgMaxRounds, setCfgMaxRounds] = useState('30');
-  const [cfgDevLimit, setCfgDevLimit] = useState('0');
-  const [cfgHeartbeat, setCfgHeartbeat] = useState('0');
+  const [cfgDevLimit, setCfgDevLimit] = useState('3');
   const [cfgSaving, setCfgSaving] = useState(false);
   const [cfgSaved, setCfgSaved] = useState(false);
   // who is to hear of changed documents: whom a change concerns is picked already
@@ -1447,7 +1511,6 @@ export function ProjectView({
     setCfgGoal(d.goal);
     setCfgBaseBranch(d.baseBranch);
     setCfgMaxRounds(String(d.maxRounds));
-    setCfgHeartbeat(String(d.pmHeartbeatMin));
     setCfgDevLimit(String(d.devLimit));
   }, []);
 
@@ -1584,7 +1647,7 @@ export function ProjectView({
     const chosen = Array.isArray(picked) ? all.filter((m) => picked.includes(m.id)) : [];
     if (chosen.length) return chosen.map((m) => m.id);
     if (picked === 'all' || composeMode === 'meeting') return all.map((m) => m.id);
-    const lead = all.find((m) => m.roleKey === 'pm' && m.sessionId !== null) ?? all.find((m) => m.sessionId !== null);
+    const lead = all.find((m) => m.lead && m.sessionId !== null) ?? all.find((m) => m.sessionId !== null);
     return lead ? [lead.id] : [];
   }, [detail?.members, picked, composeMode]);
   const chooseMode = (mode: 'broadcast' | 'report' | 'meeting') => {
@@ -1785,10 +1848,9 @@ export function ProjectView({
         goal: cfgGoal.trim(),
         baseBranch: cfgBaseBranch.trim(),
         maxRounds: Math.floor(roundsNum),
-        pmHeartbeatMin: Number(cfgHeartbeat) || 0,
         devLimit: Number(cfgDevLimit),
       });
-      const lead = updated.members.find((m) => m.roleKey === 'pm');
+      const lead = updated.members.find((m) => m.lead);
       if (lead && updated.goal !== detail.goal) {
         setTell((t) => [...new Set([...t, lead.id])]);
         setTellMsg(null);
@@ -1807,13 +1869,15 @@ export function ProjectView({
 
   const saveMember = async (
     memberId: number,
-    patch: { roleKey?: ProjectRoleKey; roleTitle?: string; duty?: string; worktreeBranch?: string; subagents?: boolean },
+    patch: MemberPatch,
   ) => {
     const updated = await api<ProjectDetail>('PATCH', `/_tw/api/projects/${projectId}/members/${memberId}`, patch);
     const was = detail?.members.find((m) => m.id === memberId);
     const is = updated.members.find((m) => m.id === memberId);
-    if (was && is && (was.roleKey !== is.roleKey || was.roleTitle !== is.roleTitle || was.duty !== is.duty)) {
-      setTell((t) => [...new Set([...t, memberId])]);
+    const told = (m: ProjectMemberInfo) => JSON.stringify([m.roleKeys, m.roleTitle, m.duty, m.patrolMin, m.canStaff, m.canBroadcast]);
+    if (was && is && (told(was) !== told(is) || was.lead !== is.lead)) {
+      // a new lead concerns everybody: it is whom they report to
+      setTell((t) => [...new Set([...t, ...(was.lead !== is.lead ? updated.members.map((m) => m.id) : [memberId])])]);
       setTellMsg(null);
     }
     setDetail(updated);
@@ -2109,7 +2173,7 @@ export function ProjectView({
               {timeline.length === 0 ? (
                 <div class="proj-empty-state dim">
                   {detail.timeline.length === 0
-                    ? '还没有协作记录。在下方群发指令或发起圆桌会议，成员间的沟通和 PM 汇报都会自动汇总到这里。'
+                    ? '还没有协作记录。在下方群发指令或发起圆桌会议，成员间的沟通和汇报都会自动汇总到这里。'
                     : '当前筛选下没有记录。'}
                 </div>
               ) : (
@@ -2175,7 +2239,7 @@ export function ProjectView({
                     ? '描述会议背景、要讨论的问题和期望结论（⌘/Ctrl + Enter 发起）'
                     : composeMode === 'report'
                       ? '想听什么？留空就是汇报目前进展'
-                      : '输入消息或指令，默认只发给负责人（⌘/Ctrl + Enter 发送）'
+                      : '输入消息或指令，默认只发给主联系人（⌘/Ctrl + Enter 发送）'
                 }
               />
               {sendErr && <p class="error small proj-composer-err">{sendErr}</p>}
@@ -2239,8 +2303,8 @@ export function ProjectView({
                       <option value="medium">中优先级</option>
                       <option value="low">低优先级</option>
                     </select>
-                    <select aria-label="负责人" value={newTaskAssignee} onChange={(e) => setNewTaskAssignee((e.target as HTMLSelectElement).value)}>
-                      <option value="">未指派</option>
+                    <select aria-label="执行人" value={newTaskAssignee} onChange={(e) => setNewTaskAssignee((e.target as HTMLSelectElement).value)}>
+                      <option value="">执行人：未指派</option>
                       {detail.members.map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.roleTitle}
@@ -2269,7 +2333,7 @@ export function ProjectView({
 
             {detail.tasks.length === 0 ? (
               <div class="proj-empty-state dim">
-                还没有任务。在上方输入标题即可创建，或让 PM 拆解目标并通过 <code>tw task</code> 维护看板。
+                还没有任务。在上方输入标题即可创建，或让负责项目管理的成员拆解目标并通过 <code>tw task</code> 维护看板。
               </div>
             ) : (
               <div class="proj-task-board">
@@ -2323,14 +2387,14 @@ export function ProjectView({
                                   ))}
                                 </select>
                                 <select
-                                  aria-label="负责人"
+                                  aria-label="执行人"
                                   value={t.assigneeMemberId === null ? '' : String(t.assigneeMemberId)}
                                   onChange={(e) => {
                                     const val = (e.target as HTMLSelectElement).value;
                                     updateTask(t.id, { assigneeMemberId: val ? Number(val) : null });
                                   }}
                                 >
-                                  <option value="">未指派</option>
+                                  <option value="">执行人：未指派</option>
                                   {detail.members.map((m) => (
                                     <option key={m.id} value={m.id}>
                                       {m.roleTitle}
@@ -2560,27 +2624,17 @@ export function ProjectView({
                     />
                   </label>
                   <label>
-                    PM 定时巡检
-                    <select value={cfgHeartbeat} onChange={(e) => setCfgHeartbeat((e.target as HTMLSelectElement).value)}>
-                      {HEARTBEAT_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
+                    开发人数上限（成员自己加人时）
+                    <select value={cfgDevLimit} onChange={(e) => setCfgDevLimit((e.target as HTMLSelectElement).value)}>
+                      {devLimitOptions(cfgDevLimit).map((n) => (
+                        <option key={n} value={n}>
+                          {`最多 ${n} 人`}
                         </option>
                       ))}
                     </select>
+                    <span class="dim small">按整个团队算，只管有「增减开发」权限的成员；你自己加人不受限</span>
                   </label>
                 </div>
-                <label>
-                  负责人自己增减开发
-                  <select value={cfgDevLimit} onChange={(e) => setCfgDevLimit((e.target as HTMLSelectElement).value)}>
-                    {devLimitOptions(cfgDevLimit).map((n) => (
-                      <option key={n} value={n}>
-                        {n === '0' ? '不允许' : `允许，开发最多 ${n} 人`}
-                      </option>
-                    ))}
-                  </select>
-                  <span class="dim small">按任务难度加人，做完裁掉；只能裁它自己加的，会话和代码保留。人越多额度花得越快</span>
-                </label>
                 {cfgErr && <p class="error small">{cfgErr}</p>}
                 <div class="row-actions">
                   <button type="submit" class="primary" disabled={cfgSaving}>
@@ -2627,7 +2681,7 @@ export function ProjectView({
             {detail.members.length > 0 && (
               <div class={`proj-settings-card${tell.length ? ' proj-tell-on' : ''}`}>
                 <h3 class="proj-card-h">通知成员</h3>
-                <p class="dim small">改完目标、角色或职责后，把保存好的最新内容发给要知道的人。每人只收到目标和自己的职责；选几个人就花几份额度。</p>
+                <p class="dim small">改完目标、职责或权限后，把保存好的最新内容发给要知道的人。每人只收到目标、自己的职责和权限；选几个人就花几份额度。</p>
                 <div class="proj-everyone" role="group" aria-label="通知哪些成员">
                   <button type="button" class={`chip${tellAll ? ' on' : ''}`} aria-pressed={tellAll} onClick={() => setTell(tellAll ? [] : detail.members.map((m) => m.id))}>
                     全体

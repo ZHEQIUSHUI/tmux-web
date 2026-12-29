@@ -1234,7 +1234,8 @@ export interface ProjectChatCtx {
   projectName: string;
   roleTitle: string;
   roleKey: ProjectRoleKey;
-  hasPm: boolean;
+  /** the lead of the team, unless this is it */
+  lead: string;
 }
 
 function ProjectChatBar({
@@ -1264,7 +1265,7 @@ function ProjectChatBar({
     };
   }, [sessionId, ctx.projectId]);
 
-  const canSync = ctx.roleKey !== 'pm' && ctx.hasPm && canControl;
+  const canSync = !!ctx.lead && canControl;
 
   const submit = async (e: Event) => {
     e.preventDefault();
@@ -1306,7 +1307,7 @@ function ProjectChatBar({
                 class="proj-sync-input"
                 value={text}
                 onInput={(e) => setText((e.target as HTMLInputElement).value)}
-                placeholder="输入一句话结论同步给 PM…"
+                placeholder={`输入一句话结论，同步给「${ctx.lead}」…`}
                 disabled={status === 'sending'}
                 autoFocus={!coarsePointer}
                 onKeyDown={(e) => {
@@ -1340,9 +1341,9 @@ function ProjectChatBar({
                 setErr('');
                 setOpen(true);
               }}
-              title="把当前进展或结论发送给项目经理（PM）"
+              title={`把当前进展或结论发给主联系人「${ctx.lead}」`}
             >
-              {status === 'done' ? '✓ 已同步' : '同步结论给 PM'}
+              {status === 'done' ? '✓ 已同步' : `同步结论给${ctx.lead}`}
             </button>
           )}
           {err && <span class="error small">{err}</span>}

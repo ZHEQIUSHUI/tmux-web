@@ -11,11 +11,11 @@ tw：和 tmux-web 里的其他 agent 会话互相发消息与团队协作
   tw ask <会话名> "问题"         提问并等答案（最多约 100 秒；没等到的话，答案之后会作为新消息发给你）
   echo 内容 | tw send <会话名> - 内容较长时从标准输入读
 
-项目团队协作（加入项目后可用）：
+项目团队协作（加入项目后可用；send 和 ask 里可以直接写成员名）：
   tw team                                               查看项目成员、状态与待办数
-  tw broadcast [--now] "内容"                           向全员广播（仅 PM / 架构师）
+  tw broadcast [--now] "内容"                           向全员广播（要有这项权限）
   tw report [--title "标题"] "内容"                     向用户发送重要进展汇报（弹窗提醒）
-  tw hire <名称> --why 原因 [--duty 职责] [--agent claude|codex|agy]  增加一名开发（仅 PM，且用户允许）
+  tw hire <名称> --why 原因 [--duty 职责] [--agent claude|codex|agy]  增加一名开发（要有这项权限）
   tw dismiss <名称>                                     裁掉自己增加的开发，会话和代码保留
   tw task list                                          查看项目任务看板
   tw task add <标题> [--to 角色/会话] [--priority high|medium|low] [--desc 说明]

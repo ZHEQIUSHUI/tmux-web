@@ -138,7 +138,7 @@ export interface ProjectRow {
   status: ProjectStatus;
   max_rounds: number;
   pm_heartbeat_min: number;
-  /** how many developers the PM may bring the team to by itself; 0: it may not */
+  /** how many developers members with can_staff may bring the team to; 0: the default */
   dev_limit: number;
   pm_last_ping_at: number;
   created_at: number;
@@ -157,8 +157,18 @@ export interface ProjectMemberRow {
   worktree_branch: string;
   /** 0: must not start subagents */
   subagents: number;
-  /** 1: taken on by the PM, which may also let it go */
+  /** 1: taken on by a member that may do so, which may also let it go; which one: hired_by */
   by_pm: number;
+  hired_by: number;
+  /** all its duties, comma separated; role_key is the first. Empty: just that one */
+  role_keys: string;
+  /** 1: the one the person talks to by default and hears from; one per project */
+  is_lead: number;
+  /** minutes between reminders to look after the open tasks; 0: none */
+  patrol_min: number;
+  patrol_at: number;
+  can_staff: number;
+  can_broadcast: number;
   /** names of the sessions that had this place before, one per line */
   was: string;
   position: number;
@@ -444,6 +454,26 @@ addColumn('project_members', 'subagents', 'alter table project_members add colum
 addColumn('project_members', 'by_pm', 'alter table project_members add column by_pm integer not null default 0');
 addColumn('project_members', 'was', "alter table project_members add column was text not null default ''");
 addColumn('projects', 'dev_limit', 'alter table projects add column dev_limit integer not null default 0');
+addColumn('project_members', 'role_keys', "alter table project_members add column role_keys text not null default ''");
+addColumn('project_members', 'hired_by', 'alter table project_members add column hired_by integer not null default 0');
+addColumn('project_members', 'patrol_min', 'alter table project_members add column patrol_min integer not null default 0');
+addColumn('project_members', 'patrol_at', 'alter table project_members add column patrol_at integer not null default 0');
+addColumn('project_members', 'can_staff', 'alter table project_members add column can_staff integer not null default 0');
+addColumn('project_members', 'can_broadcast', 'alter table project_members add column can_broadcast integer not null default 0');
+addColumn('project_members', 'is_lead', 'alter table project_members add column is_lead integer not null default 0');
+// what came with the role "pm" is now set per member: teams from before keep what they had
+db.transaction(() => {
+  const old = db.prepare('select id, pm_heartbeat_min, pm_last_ping_at, dev_limit from projects where id not in (select project_id from project_members where is_lead = 1)').all() as { id: number; pm_heartbeat_min: number; pm_last_ping_at: number; dev_limit: number }[];
+  for (const p of old) {
+    const lead = db.prepare("select id, role_key from project_members where project_id = ? order by role_key = 'pm' and session_id is not null desc, role_key = 'pm' desc, position, id limit 1").get(p.id) as { id: number; role_key: string } | undefined;
+    if (!lead) continue;
+    db.prepare('update project_members set is_lead = 1 where id = ?').run(lead.id);
+    if (lead.role_key === 'pm') db.prepare('update project_members set patrol_min = ?, patrol_at = ? where id = ?').run(p.pm_heartbeat_min, p.pm_last_ping_at, lead.id);
+    if (p.dev_limit > 0) db.prepare("update project_members set can_staff = 1 where project_id = ? and role_key = 'pm'").run(p.id);
+    db.prepare("update project_members set can_broadcast = 1 where project_id = ? and role_key in ('pm', 'architect')").run(p.id);
+    db.prepare('update project_members set hired_by = ? where project_id = ? and by_pm = 1 and hired_by = 0').run(lead.id, p.id);
+  }
+})();
 
 /** `wanted`, or with -1, -2 … if the user has a session of that name already (names are addresses for agents). */
 export function freeName(ownerId: number, wanted: string, exceptId = 0): string {
@@ -587,29 +617,31 @@ export const q = {
   projectsAll: db.prepare<[], ProjectRow>('select * from projects order by updated_at desc, id desc'),
   projectById: db.prepare<[number], ProjectRow>('select * from projects where id = ?'),
   insertProject: db.prepare(
-    `insert into projects (owner_id, name, goal, host_id, cwd, base_branch, folder_id, status, max_rounds, pm_heartbeat_min, dev_limit, pm_last_ping_at, created_at, updated_at)
-     values (@owner_id, @name, @goal, @host_id, @cwd, @base_branch, @folder_id, @status, @max_rounds, @pm_heartbeat_min, @dev_limit, @pm_last_ping_at, @created_at, @updated_at)`,
+    `insert into projects (owner_id, name, goal, host_id, cwd, base_branch, folder_id, status, max_rounds, dev_limit, created_at, updated_at)
+     values (@owner_id, @name, @goal, @host_id, @cwd, @base_branch, @folder_id, @status, @max_rounds, @dev_limit, @created_at, @updated_at)`,
   ),
   updateProject: db.prepare(
-    `update projects set name = @name, goal = @goal, base_branch = @base_branch, status = @status, max_rounds = @max_rounds, pm_heartbeat_min = @pm_heartbeat_min, dev_limit = @dev_limit, updated_at = @updated_at where id = @id`,
+    `update projects set name = @name, goal = @goal, base_branch = @base_branch, status = @status, max_rounds = @max_rounds, dev_limit = @dev_limit, updated_at = @updated_at where id = @id`,
   ),
   setProjectStatus: db.prepare('update projects set status = ?, updated_at = ? where id = ?'),
   touchProject: db.prepare('update projects set updated_at = ? where id = ?'),
-  setProjectPmPing: db.prepare('update projects set pm_last_ping_at = ? where id = ?'),
   deleteProject: db.prepare('delete from projects where id = ?'),
 
   projectMembers: db.prepare<[number], ProjectMemberRow>('select * from project_members where project_id = ? order by position, id'),
   projectMemberById: db.prepare<[number], ProjectMemberRow>('select * from project_members where id = ?'),
   projectMemberBySession: db.prepare<[number], ProjectMemberRow>('select * from project_members where session_id = ?'),
   insertProjectMember: db.prepare(
-    `insert into project_members (project_id, session_id, role_key, role_title, duty, agent, args, worktree_branch, subagents, position, created_at)
-     values (@project_id, @session_id, @role_key, @role_title, @duty, @agent, @args, @worktree_branch, @subagents, @position, @created_at)`,
+    `insert into project_members (project_id, session_id, role_key, role_title, duty, agent, args, worktree_branch, subagents, position, created_at, role_keys, is_lead, patrol_min, patrol_at, can_staff, can_broadcast)
+     values (@project_id, @session_id, @role_key, @role_title, @duty, @agent, @args, @worktree_branch, @subagents, @position, @created_at, @role_keys, @is_lead, @patrol_min, @patrol_at, @can_staff, @can_broadcast)`,
   ),
   updateProjectMember: db.prepare(
-    `update project_members set role_key = @role_key, role_title = @role_title, duty = @duty, worktree_branch = @worktree_branch where id = @id`,
+    `update project_members set role_key = @role_key, role_title = @role_title, duty = @duty, worktree_branch = @worktree_branch, role_keys = @role_keys,
+     patrol_min = @patrol_min, patrol_at = @patrol_at, can_staff = @can_staff, can_broadcast = @can_broadcast where id = @id`,
   ),
   replaceMember: db.prepare('update project_members set session_id = @session_id, agent = @agent, args = @args, worktree_branch = @worktree_branch, was = @was where id = @id'),
-  setMemberByPm: db.prepare('update project_members set by_pm = 1 where id = ?'),
+  setMemberHiredBy: db.prepare('update project_members set by_pm = 1, hired_by = ? where id = ?'),
+  setProjectLead: db.prepare('update project_members set is_lead = (id = ?) where project_id = ?'),
+  setMemberPatrolled: db.prepare('update project_members set patrol_at = ? where id = ?'),
   setMemberSubagents: db.prepare('update project_members set subagents = ?, args = ? where id = ?'),
   deleteProjectMember: db.prepare('delete from project_members where id = ?'),
 

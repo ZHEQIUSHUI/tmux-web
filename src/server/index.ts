@@ -69,6 +69,7 @@ import {
   setMemberSubagents,
   setProjectStatus,
   successor,
+  teammate,
   startProjectHeartbeat,
   syncToPm,
   updateProject,
@@ -900,8 +901,9 @@ route('POST', '/_tw/api/agent/send', (req, res) =>
     } else b = await readJson(req);
     const ask = b.ask === true;
     const asked = String(b.to ?? '');
-    const now = successor(from.row, asked);
-    const told = await sendAndTell(sendMail(from, now ?? asked, String(b.text ?? ''), { urgent: b.now === true, ask }));
+    const mate = teammate(from.row, asked);
+    const now = mate ? null : successor(from.row, asked);
+    const told = await sendAndTell(sendMail(from, mate ?? now ?? asked, String(b.text ?? ''), { urgent: b.now === true, ask }));
     if (told.status === 'failed') throw new HttpError(502, `没有送达：${told.error}`);
     const text = `${now ? `「${asked.trim()}」已由「${told.to}」接替，以后直接发给它。` : ''}${told.status === 'sent' ? `已送达「${told.to}」` : `已排队，之后自动送达「${told.to}」（${told.why || '前面还有消息'}）`}`;
     mailAnswer(req, res, 200, ask ? `${told.id}\n${text}` : text, { id: told.id, to: told.to, status: told.status, why: told.why });

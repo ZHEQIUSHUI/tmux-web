@@ -50,7 +50,7 @@ export function SessionPane({
   onClose?: () => void;
   jump?: JumpTarget | null;
   onJumpHandled?: () => void;
-  projectCtx?: { projectId: number; projectName: string; roleTitle: string; roleKey: ProjectRoleKey; hasPm: boolean } | null;
+  projectCtx?: { projectId: number; projectName: string; roleTitle: string; roleKey: ProjectRoleKey; lead: string } | null;
   onOpenProject?: (projectId: number) => void;
 }) {
   const tabKey = `tw:tab:${session.id}`;
@@ -222,7 +222,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           projectName: p.name,
           roleTitle: m.roleTitle,
           roleKey: m.roleKey,
-          hasPm: p.members.some((x) => x.roleKey === 'pm' && !!x.sessionId),
+          lead: p.members.find((x) => x.lead && !!x.sessionId && x.id !== m.id)?.roleTitle ?? '',
         };
       }
     }
