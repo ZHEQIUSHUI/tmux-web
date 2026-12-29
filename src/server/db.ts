@@ -120,6 +120,80 @@ export interface PeerRow {
   created_at: number;
 }
 
+export type ProjectStatus = 'active' | 'paused' | 'archived';
+export type ProjectRoleKey = 'pm' | 'architect' | 'dev' | 'qa' | 'ui' | 'ops' | 'research' | 'info' | 'custom';
+export type ProjectTaskStatus = 'todo' | 'doing' | 'review' | 'blocked' | 'done';
+export type ProjectTaskPriority = 'high' | 'medium' | 'low';
+export type ProjectEventKind = 'meeting' | 'broadcast' | 'report' | 'decision' | 'system';
+
+export interface ProjectRow {
+  id: number;
+  owner_id: number;
+  name: string;
+  goal: string;
+  host_id: number;
+  cwd: string;
+  base_branch: string;
+  folder_id: number | null;
+  status: ProjectStatus;
+  max_rounds: number;
+  pm_heartbeat_min: number;
+  pm_last_ping_at: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ProjectMemberRow {
+  id: number;
+  project_id: number;
+  session_id: number | null;
+  role_key: ProjectRoleKey;
+  role_title: string;
+  duty: string;
+  agent: 'agy' | 'claude' | 'codex';
+  args: string;
+  worktree_branch: string;
+  position: number;
+  created_at: number;
+}
+
+export interface ProjectTaskRow {
+  id: number;
+  project_id: number;
+  title: string;
+  description: string;
+  status: ProjectTaskStatus;
+  priority: ProjectTaskPriority;
+  assignee_member_id: number | null;
+  branch: string;
+  created_by: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ProjectEventRow {
+  id: number;
+  project_id: number;
+  kind: ProjectEventKind;
+  title: string;
+  content: string;
+  from_name: string;
+  targets: string;
+  created_at: number;
+}
+
+export interface ProjectKvRow {
+  id: number;
+  project_id: number;
+  key: string;
+  value: string;
+  category: string;
+  note: string;
+  sensitive: number;
+  updated_by: string;
+  updated_at: number;
+}
+
 fs.mkdirSync(config.dataDir, { recursive: true });
 export const db = new Database(path.join(config.dataDir, 'tmux-web.db'));
 db.pragma('journal_mode = WAL');
@@ -218,6 +292,77 @@ create table if not exists peers (
   created_at integer not null,
   unique (owner_id, instance)
 );
+-- multi-agent team collaboration projects
+create table if not exists projects (
+  id integer primary key,
+  owner_id integer not null references users(id) on delete cascade,
+  name text not null,
+  goal text not null default '',
+  host_id integer not null references hosts(id) on delete cascade,
+  cwd text not null,
+  base_branch text not null default '',
+  folder_id integer references folders(id) on delete set null,
+  status text not null default 'active',
+  max_rounds integer not null default 30,
+  pm_heartbeat_min integer not null default 0,
+  pm_last_ping_at integer not null default 0,
+  created_at integer not null,
+  updated_at integer not null
+);
+create index if not exists projects_owner on projects (owner_id, updated_at);
+create table if not exists project_members (
+  id integer primary key,
+  project_id integer not null references projects(id) on delete cascade,
+  session_id integer references sessions(id) on delete set null,
+  role_key text not null default 'dev',
+  role_title text not null,
+  duty text not null default '',
+  agent text not null default 'agy',
+  args text not null default '',
+  worktree_branch text not null default '',
+  position integer not null default 0,
+  created_at integer not null
+);
+create index if not exists project_members_proj on project_members (project_id, position, id);
+create index if not exists project_members_sess on project_members (session_id);
+create table if not exists project_tasks (
+  id integer primary key,
+  project_id integer not null references projects(id) on delete cascade,
+  title text not null,
+  description text not null default '',
+  status text not null default 'todo',
+  priority text not null default 'medium',
+  assignee_member_id integer references project_members(id) on delete set null,
+  branch text not null default '',
+  created_by text not null default 'user',
+  created_at integer not null,
+  updated_at integer not null
+);
+create index if not exists project_tasks_proj on project_tasks (project_id, status, updated_at);
+create table if not exists project_events (
+  id integer primary key,
+  project_id integer not null references projects(id) on delete cascade,
+  kind text not null default 'broadcast',
+  title text not null default '',
+  content text not null,
+  from_name text not null default '用户',
+  targets text not null default '[]',
+  created_at integer not null
+);
+create index if not exists project_events_proj on project_events (project_id, created_at);
+create table if not exists project_kv (
+  id integer primary key,
+  project_id integer not null references projects(id) on delete cascade,
+  key text not null,
+  value text not null default '',
+  category text not null default '通用',
+  note text not null default '',
+  sensitive integer not null default 0,
+  updated_by text not null default '用户',
+  updated_at integer not null,
+  unique (project_id, key)
+);
+create index if not exists project_kv_proj on project_kv (project_id, category, key);
 `);
 
 /** Tells this tmux-web apart from any other one; made up once, kept in the database. */
@@ -424,6 +569,68 @@ export const q = {
   deleteToken: db.prepare('delete from auth_tokens where token_hash = ?'),
   deleteUserTokens: db.prepare('delete from auth_tokens where user_id = ?'),
   purgeTokens: db.prepare('delete from auth_tokens where expires_at <= ?'),
+
+  // projects & team collaboration
+  projectsOf: db.prepare<[number], ProjectRow>('select * from projects where owner_id = ? order by updated_at desc, id desc'),
+  projectsAll: db.prepare<[], ProjectRow>('select * from projects order by updated_at desc, id desc'),
+  projectById: db.prepare<[number], ProjectRow>('select * from projects where id = ?'),
+  insertProject: db.prepare(
+    `insert into projects (owner_id, name, goal, host_id, cwd, base_branch, folder_id, status, max_rounds, pm_heartbeat_min, pm_last_ping_at, created_at, updated_at)
+     values (@owner_id, @name, @goal, @host_id, @cwd, @base_branch, @folder_id, @status, @max_rounds, @pm_heartbeat_min, @pm_last_ping_at, @created_at, @updated_at)`,
+  ),
+  updateProject: db.prepare(
+    `update projects set name = @name, goal = @goal, base_branch = @base_branch, status = @status, max_rounds = @max_rounds, pm_heartbeat_min = @pm_heartbeat_min, updated_at = @updated_at where id = @id`,
+  ),
+  setProjectStatus: db.prepare('update projects set status = ?, updated_at = ? where id = ?'),
+  touchProject: db.prepare('update projects set updated_at = ? where id = ?'),
+  setProjectPmPing: db.prepare('update projects set pm_last_ping_at = ? where id = ?'),
+  deleteProject: db.prepare('delete from projects where id = ?'),
+
+  projectMembers: db.prepare<[number], ProjectMemberRow>('select * from project_members where project_id = ? order by position, id'),
+  projectMemberById: db.prepare<[number], ProjectMemberRow>('select * from project_members where id = ?'),
+  projectMemberBySession: db.prepare<[number], ProjectMemberRow>('select * from project_members where session_id = ?'),
+  insertProjectMember: db.prepare(
+    `insert into project_members (project_id, session_id, role_key, role_title, duty, agent, args, worktree_branch, position, created_at)
+     values (@project_id, @session_id, @role_key, @role_title, @duty, @agent, @args, @worktree_branch, @position, @created_at)`,
+  ),
+  updateProjectMember: db.prepare(
+    `update project_members set role_key = @role_key, role_title = @role_title, duty = @duty, worktree_branch = @worktree_branch where id = @id`,
+  ),
+  deleteProjectMember: db.prepare('delete from project_members where id = ?'),
+
+  projectTasks: db.prepare<[number], ProjectTaskRow>('select * from project_tasks where project_id = ? order by updated_at desc, id desc'),
+  projectTaskById: db.prepare<[number], ProjectTaskRow>('select * from project_tasks where id = ?'),
+  insertProjectTask: db.prepare(
+    `insert into project_tasks (project_id, title, description, status, priority, assignee_member_id, branch, created_by, created_at, updated_at)
+     values (@project_id, @title, @description, @status, @priority, @assignee_member_id, @branch, @created_by, @created_at, @updated_at)`,
+  ),
+  updateProjectTask: db.prepare(
+    `update project_tasks set title = @title, description = @description, status = @status, priority = @priority, assignee_member_id = @assignee_member_id, branch = @branch, updated_at = @updated_at where id = @id`,
+  ),
+  deleteProjectTask: db.prepare('delete from project_tasks where id = ?'),
+
+  projectEvents: db.prepare<[number, number], ProjectEventRow>('select * from project_events where project_id = ? order by created_at desc, id desc limit ?'),
+  insertProjectEvent: db.prepare(
+    `insert into project_events (project_id, kind, title, content, from_name, targets, created_at)
+     values (@project_id, @kind, @title, @content, @from_name, @targets, @created_at)`,
+  ),
+
+  projectKv: db.prepare<[number], ProjectKvRow>('select * from project_kv where project_id = ? order by category, key'),
+  projectKvByKey: db.prepare<[number, string], ProjectKvRow>('select * from project_kv where project_id = ? and lower(key) = lower(?)'),
+  projectKvById: db.prepare<[number], ProjectKvRow>('select * from project_kv where id = ?'),
+  upsertProjectKv: db.prepare(
+    `insert into project_kv (project_id, key, value, category, note, sensitive, updated_by, updated_at)
+     values (@project_id, @key, @value, @category, @note, @sensitive, @updated_by, @updated_at)
+     on conflict (project_id, key) do update set
+       value = excluded.value,
+       category = excluded.category,
+       note = excluded.note,
+       sensitive = excluded.sensitive,
+       updated_by = excluded.updated_by,
+       updated_at = excluded.updated_at`,
+  ),
+  deleteProjectKv: db.prepare('delete from project_kv where id = ? and project_id = ?'),
+  deleteProjectKvByKey: db.prepare('delete from project_kv where project_id = ? and lower(key) = lower(?)'),
 };
 
 export function groupIdsOf(userId: number): number[] {

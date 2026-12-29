@@ -37,9 +37,10 @@ interface FeedData {
   notices: Notice[];
 }
 
-type Filter = 'all' | 'done' | 'waiting' | 'auto' | 'error';
+type Filter = 'all' | 'report' | 'done' | 'waiting' | 'auto' | 'error';
 
 const KIND_LABEL: Record<Notice['kind'], string> = {
+  report: '项目汇报',
   done: '已完成',
   waiting: '待确认',
   offline: '离线',
@@ -55,11 +56,13 @@ const KIND_LABEL: Record<Notice['kind'], string> = {
 export function FeedModal({
   refreshKey,
   onPick,
+  onPickProject,
   onSeen,
   onClose,
 }: {
   refreshKey: number;
   onPick: (sessionId: number, loc?: { messageId?: string; offset?: number }) => void;
+  onPickProject?: (projectId: number) => void;
   onSeen: (latestId: number) => void;
   onClose: () => void;
 }) {
@@ -119,6 +122,7 @@ export function FeedModal({
   const offline = (data?.active || []).filter((a) => a.status === 'offline');
   const notices = [...(data?.notices || [])].reverse().filter((n) => {
     if (filter === 'all') return true;
+    if (filter === 'report') return n.kind === 'report';
     if (filter === 'done') return n.kind === 'done';
     if (filter === 'waiting') return n.kind === 'waiting';
     if (filter === 'auto') return n.kind === 'auto';
@@ -132,6 +136,7 @@ export function FeedModal({
           {(
             [
               ['all', '全部'],
+              ['report', '项目汇报'],
               ['done', '已完成'],
               ['waiting', '待确认'],
               ['auto', '自动重试'],
@@ -244,23 +249,32 @@ export function FeedModal({
                   key={n.id}
                   type="button"
                   class={`feed-card notice clickable kind-${n.kind}`}
-                  onClick={() =>
-                    onPick(
-                      n.sessionId,
-                      n.messageId || n.offset !== undefined ? { messageId: n.messageId, offset: n.offset } : undefined,
-                    )
-                  }
+                  onClick={() => {
+                    if (n.projectId && onPickProject) {
+                      onClose();
+                      onPickProject(n.projectId);
+                    } else {
+                      onPick(
+                        n.sessionId,
+                        n.messageId || n.offset !== undefined ? { messageId: n.messageId, offset: n.offset } : undefined,
+                      );
+                    }
+                  }}
                 >
                   <div class="feed-card-head">
                     <span class="feed-title-text">
-                      <span class={`dot ${n.kind === 'done' ? 'idle' : n.kind === 'waiting' ? 'waiting' : n.kind === 'auto' ? 'busy' : 'offline'}`} />
-                      <b>{n.session}</b>
+                      <span class={`dot ${n.kind === 'done' || n.kind === 'report' ? 'idle' : n.kind === 'waiting' ? 'waiting' : n.kind === 'auto' ? 'busy' : 'offline'}`} />
+                      <b>{n.kind === 'report' && n.title ? `${n.session} · ${n.title}` : n.session}</b>
                       <span class={`tag kind-${n.kind}`}>{KIND_LABEL[n.kind]}</span>
                     </span>
                     <span class="dim small">{ago(n.at)}</span>
                   </div>
                   {n.text && <div class="feed-text">{n.text}</div>}
-                  {(n.messageId || n.offset !== undefined) && <span class="feed-jump dim small">点击定位到该消息 ↗</span>}
+                  {n.projectId ? (
+                    <span class="feed-jump dim small">点击查看项目汇报 ↗</span>
+                  ) : (
+                    (n.messageId || n.offset !== undefined) && <span class="feed-jump dim small">点击定位到该消息 ↗</span>
+                  )}
                 </button>
               ))
             )}

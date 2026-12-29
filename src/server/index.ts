@@ -45,6 +45,31 @@ import { latestVersion, releaseFile } from './app-updates.js';
 import { notices, noticesFor, visible, visible as visibleNotice, type Notice } from './notify.js';
 import { allowMore, awaitAnswer, dispatch, MailError, markMail, send as sendMail, sendNow, peerFetch, sessionOfThread, sessionOfToken, waitingFor, whatPeerSaid } from './mail.js';
 import { accept, farSessions, forget, pair, unpair } from './peers.js';
+import {
+  addProjectMember,
+  agentBroadcast,
+  agentInfo,
+  agentReport,
+  agentTasks,
+  agentTeam,
+  broadcastProject,
+  createProject,
+  createTask,
+  deleteProject,
+  deleteProjectKv,
+  deleteTask,
+  getProjectDetail,
+  getProjectPresets,
+  listProjects,
+  removeProjectMember,
+  setProjectStatus,
+  startProjectHeartbeat,
+  syncToPm,
+  updateProject,
+  updateProjectMember,
+  updateTask,
+  upsertProjectKv,
+} from './projects.js';
 import { parsePreviewPath, previewCookie, proxyHttp, proxyUpgrade, readPreviewCookie, type ProxyTarget } from './proxy.js';
 
 // ---------- helpers ----------
@@ -956,6 +981,155 @@ route('GET', '/_tw/api/agent/history', (req, res, _p, url) => {
   sendJson(req, res, 200, rows.map((m) => ({ uid: m.uid, from: m.from_name, fromId: m.from_id, to: m.to_name, toId: m.to_id, text: m.text, ask: !!m.ask, answered: m.answer !== null, isAnswer: !!m.answers, status: m.status, error: m.error, at: m.created_at, sentAt: m.sent_at })));
 });
 
+// --- multi-agent team projects (web API & agent CLI) ---
+
+async function readFormOrJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  if (String(req.headers['content-type'] || '').startsWith('application/x-www-form-urlencoded')) {
+    return Object.fromEntries(new URLSearchParams(await readText(req)));
+  }
+  return await readJson(req);
+}
+
+route('GET', '/_tw/api/projects/presets', (req, res) => {
+  requireUser(req);
+  sendJson(req, res, 200, getProjectPresets());
+});
+
+route('GET', '/_tw/api/projects', (req, res) => {
+  sendJson(req, res, 200, listProjects(requireUser(req)));
+});
+
+route('POST', '/_tw/api/projects', async (req, res) => {
+  const user = requireUser(req);
+  sendJson(req, res, 200, await createProject(user, await readJson(req)));
+});
+
+route('GET', '/_tw/api/projects/:id', (req, res, [id]) => {
+  sendJson(req, res, 200, getProjectDetail(requireUser(req), Number(id)));
+});
+
+route('PATCH', '/_tw/api/projects/:id', async (req, res, [id]) => {
+  sendJson(req, res, 200, updateProject(requireUser(req), Number(id), await readJson(req)));
+});
+
+route('DELETE', '/_tw/api/projects/:id', async (req, res, [id], url) => {
+  sendJson(req, res, 200, await deleteProject(requireUser(req), Number(id), url.searchParams.get('deleteSessions') === '1'));
+});
+
+route('POST', '/_tw/api/projects/:id/members', async (req, res, [id]) => {
+  sendJson(req, res, 200, await addProjectMember(requireUser(req), Number(id), await readJson(req)));
+});
+
+route('PATCH', '/_tw/api/projects/:id/members/:memberId', async (req, res, [id, memberId]) => {
+  sendJson(req, res, 200, updateProjectMember(requireUser(req), Number(id), Number(memberId), await readJson(req)));
+});
+
+route('DELETE', '/_tw/api/projects/:id/members/:memberId', async (req, res, [id, memberId], url) => {
+  sendJson(req, res, 200, await removeProjectMember(requireUser(req), Number(id), Number(memberId), url.searchParams.get('deleteSession') === '1'));
+});
+
+route('POST', '/_tw/api/projects/:id/broadcast', async (req, res, [id]) => {
+  sendJson(req, res, 200, await broadcastProject(requireUser(req), Number(id), await readJson(req)));
+});
+
+route('POST', '/_tw/api/projects/:id/status', async (req, res, [id]) => {
+  const { status } = await readJson(req);
+  sendJson(req, res, 200, await setProjectStatus(requireUser(req), Number(id), status));
+});
+
+route('POST', '/_tw/api/projects/:id/sync-pm', async (req, res, [id]) => {
+  sendJson(req, res, 200, await syncToPm(requireUser(req), Number(id), await readJson(req)));
+});
+
+route('POST', '/_tw/api/projects/:id/tasks', async (req, res, [id]) => {
+  sendJson(req, res, 200, createTask(requireUser(req), Number(id), await readJson(req)));
+});
+
+route('PATCH', '/_tw/api/projects/:id/tasks/:taskId', async (req, res, [id, taskId]) => {
+  sendJson(req, res, 200, updateTask(requireUser(req), Number(id), Number(taskId), await readJson(req)));
+});
+
+route('DELETE', '/_tw/api/projects/:id/tasks/:taskId', (req, res, [id, taskId]) => {
+  sendJson(req, res, 200, deleteTask(requireUser(req), Number(id), Number(taskId)));
+});
+
+route('POST', '/_tw/api/projects/:id/kv', async (req, res, [id]) => {
+  sendJson(req, res, 200, upsertProjectKv(requireUser(req), Number(id), await readJson(req)));
+});
+
+route('DELETE', '/_tw/api/projects/:id/kv/:kvId', (req, res, [id, kvId]) => {
+  sendJson(req, res, 200, deleteProjectKv(requireUser(req), Number(id), Number(kvId)));
+});
+
+route('GET', '/_tw/api/agent/team', (req, res) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw team');
+    const out = agentTeam(me.row);
+    mailAnswer(req, res, 200, out.text, out);
+  }),
+);
+
+route('POST', '/_tw/api/agent/broadcast', (req, res) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw broadcast');
+    const b = await readFormOrJson(req);
+    const urgent = b.now === true || b.now === '1' || b.urgent === true || b.urgent === '1';
+    const out = agentBroadcast(me.row, String(b.text ?? ''), urgent);
+    mailAnswer(req, res, 200, out.text, out);
+  }),
+);
+
+route('POST', '/_tw/api/agent/report', (req, res) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw report');
+    const b = await readFormOrJson(req);
+    const out = agentReport(me.row, String(b.text ?? ''), typeof b.title === 'string' ? b.title : undefined);
+    mailAnswer(req, res, 200, out.text, out);
+  }),
+);
+
+route('GET', '/_tw/api/agent/tasks', (req, res) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw task');
+    const out = agentTasks(me.row, 'list', {});
+    mailAnswer(req, res, 200, out.text, out);
+  }),
+);
+
+route('POST', '/_tw/api/agent/tasks', (req, res) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw task');
+    const b = await readFormOrJson(req);
+    const out = agentTasks(me.row, String(b.action || 'list'), b);
+    mailAnswer(req, res, 200, out.text, out);
+  }),
+);
+
+route('GET', '/_tw/api/agent/info', (req, res, _p, url) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw info');
+    const key = url.searchParams.get('key');
+    const out = key ? agentInfo(me.row, 'get', { key }) : agentInfo(me.row, 'list', {});
+    mailAnswer(req, res, 200, out.text, out);
+  }),
+);
+
+route('POST', '/_tw/api/agent/info', (req, res) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw info');
+    const b = await readFormOrJson(req);
+    const out = agentInfo(me.row, String(b.action || 'list'), b);
+    mailAnswer(req, res, 200, out.text, out);
+  }),
+);
+
 /** Messages waiting to be typed into a session, for the page. */
 route('GET', '/_tw/api/sessions/:id/mail', async (req, res, [id]) => {
   const { row } = sessionFor(requireUser(req), id, 'view');
@@ -1609,6 +1783,7 @@ for (const h of q.hosts.all()) {
   });
 }
 await restoreAll();
+startProjectHeartbeat();
 server.listen(config.port, config.host, () => {
   console.log(`tmux-web listening on http://${config.host}:${config.port}`);
 });

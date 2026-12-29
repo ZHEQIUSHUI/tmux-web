@@ -1,6 +1,6 @@
 import { AgentMailModal } from './mail-view';
-import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, type Folder, type HostInfo, type JumpTarget, type Notice, type Me, type SessionInfo } from './api';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { api, type Folder, type HostInfo, type JumpTarget, type Notice, type Me, type ProjectRoleKey, type ProjectSummary, type SessionInfo } from './api';
 import { AGENT_LABEL, STATUS_LABEL, liveStream, quotePath, store, useHashFilePreview, useHashFiles, useHashSession, useNarrow } from './lib';
 import { Icon } from './ui';
 import { ChatView } from './chat';
@@ -13,6 +13,7 @@ import { PreviewView } from './preview';
 import { FilePreviewPage, FilesView } from './files-view';
 import { StatsModal } from './stats-view';
 import { FeedModal } from './feed';
+import { NewProjectModal, ProjectView } from './projects';
 import { clearSessionSnapshot, readSessionSnapshot, saveSessionSnapshot } from './session-store';
 
 export type Tab = 'chat' | 'term' | 'files' | 'preview';
@@ -36,6 +37,8 @@ export function SessionPane({
   onClose,
   jump,
   onJumpHandled,
+  projectCtx,
+  onOpenProject,
 }: {
   me: Me;
   session: SessionInfo;
@@ -46,6 +49,8 @@ export function SessionPane({
   onClose?: () => void;
   jump?: JumpTarget | null;
   onJumpHandled?: () => void;
+  projectCtx?: { projectId: number; projectName: string; roleTitle: string; roleKey: ProjectRoleKey; hasPm: boolean } | null;
+  onOpenProject?: (projectId: number) => void;
 }) {
   const tabKey = `tw:tab:${session.id}`;
   const initialTab = (): Tab => (store.get(tabKey) as Tab) || (session.agent === 'bash' ? 'term' : 'chat');
@@ -156,6 +161,8 @@ export function SessionPane({
           onSearchClose={() => setSearch(false)}
           jump={jump && jump.sessionId === session.id ? jump : null}
           onJumpHandled={onJumpHandled}
+          projectCtx={projectCtx}
+          onOpenProject={onOpenProject}
         />
       )}
       {tab === 'term' && <TerminalView key={session.id} sessionId={session.id} canWrite={session.access === 'control'} />}
@@ -191,7 +198,35 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     setNewAt({ hostId, cwd });
     setModal('new');
   };
-  const [modal, setModal] = useState<'new' | 'admin' | 'password' | 'menu' | 'tokens' | 'stats' | 'quick' | 'feed' | 'mail' | null>(null);
+  const [modal, setModal] = useState<'new' | 'new-project' | 'admin' | 'password' | 'menu' | 'tokens' | 'stats' | 'quick' | 'feed' | 'mail' | null>(null);
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [currentProject, setCurrentProject] = useState<number | null>(null);
+  const loadProjects = useCallback(async () => {
+    try {
+      const list = await api<ProjectSummary[]>('GET', '/_tw/api/projects');
+      if (Array.isArray(list)) setProjects(list);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+  useEffect(() => {
+    void loadProjects();
+  }, [me.id, loadProjects]);
+  const projectCtxFor = (sessionId: number) => {
+    for (const p of projects) {
+      const m = p.members.find((x) => x.sessionId === sessionId);
+      if (m) {
+        return {
+          projectId: p.id,
+          projectName: p.name,
+          roleTitle: m.roleTitle,
+          roleKey: m.roleKey,
+          hasPm: p.members.some((x) => x.roleKey === 'pm' && !!x.sessionId),
+        };
+      }
+    }
+    return null;
+  };
   const [jumpTarget, setJumpTarget] = useState<JumpTarget | null>(null);
   const [feedTick, setFeedTick] = useState(0);
   const [feedUnseen, setFeedUnseen] = useState(0);
@@ -244,7 +279,8 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
   // in-page alerts (they come on the events stream below)
   const onNotice = (n: Notice) => {
     setFeedTick((x) => x + 1);
-    if (modalRef.current !== 'feed' && !(!document.hidden && onScreenRef.current.includes(n.sessionId))) {
+    if (n.kind === 'report' || n.projectId) void loadProjects();
+    if (modalRef.current !== 'feed' && (n.kind === 'report' || !(!document.hidden && onScreenRef.current.includes(n.sessionId)))) {
       setFeedUnseen((c) => c + 1);
     }
     if (!alertsEnabled()) return;
@@ -252,13 +288,13 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     const w = window as any;
     w.webkit?.messageHandlers?.twNotify?.postMessage(n);
     w.TwApp?.notify?.(JSON.stringify(n));
-    // already looking at it (auto-continue notices still toast so you can click to jump right to the injected prompt)
-    if (!document.hidden && onScreenRef.current.includes(n.sessionId) && n.kind !== 'auto') return;
+    // already looking at it (auto-continue and project report notices still toast so they never get missed)
+    if (!document.hidden && onScreenRef.current.includes(n.sessionId) && n.kind !== 'auto' && n.kind !== 'report') return;
     const key = n.id;
-    setToasts((t) => [...t.filter((x) => x.n.sessionId !== n.sessionId).slice(-2), { key, n }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.key !== key)), n.kind === 'waiting' ? 15000 : n.kind === 'auto' ? 12000 : 8000);
+    setToasts((t) => [...t.filter((x) => (n.projectId ? x.n.projectId !== n.projectId : x.n.sessionId !== n.sessionId)).slice(-2), { key, n }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.key !== key)), n.kind === 'waiting' ? 15000 : n.kind === 'auto' || n.kind === 'report' ? 12000 : 8000);
     if (document.hidden) setMissed((m) => m + 1);
-    if (n.kind === 'waiting' || n.kind === 'done' || n.kind === 'auto') navigator.vibrate?.(n.kind === 'waiting' ? [120, 60, 120] : 80);
+    if (n.kind === 'waiting' || n.kind === 'done' || n.kind === 'auto' || n.kind === 'report') navigator.vibrate?.(n.kind === 'waiting' ? [120, 60, 120] : 80);
   };
   useEffect(() => {
     const on = () => !document.hidden && setMissed(0);
@@ -297,10 +333,25 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           sessions: (list: SessionInfo[]) => {
             setSessions(list);
             saveSessionSnapshot(me.id, list);
+            void loadProjects();
           },
           folders: setFolders,
           status: ({ id, status }) => {
             setSessions((cur) => cur && cur.map((s) => (s.id === id ? { ...s, status } : s)));
+            setProjects((cur) =>
+              cur.some((p) => p.members.some((m) => m.sessionId === id && m.status !== status))
+                ? cur.map((p) => {
+                    if (!p.members.some((m) => m.sessionId === id)) return p;
+                    const members = p.members.map((m) => (m.sessionId === id ? { ...m, status } : m));
+                    return {
+                      ...p,
+                      members,
+                      busyCount: members.filter((m) => m.status === 'busy').length,
+                      waitingCount: members.filter((m) => m.status === 'waiting').length,
+                    };
+                  })
+                : cur,
+            );
             if (modalRef.current === 'feed') setFeedTick((x) => x + 1);
           },
           activity: ({ id, at }) => setSessions((cur) => cur && cur.map((s) => (s.id === id ? { ...s, activityAt: Math.max(s.activityAt, at) } : s))),
@@ -329,8 +380,22 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
   }, [sessions, views.length, viewId]);
   // opened from the list: "back" is a real history step back (same as the system back gesture)
   const fromList = useRef(false);
+  useEffect(() => {
+    const onHash = () => {
+      if (/^#\/(s\/|m\/|files)/.test(location.hash)) setCurrentProject(null);
+    };
+    addEventListener('hashchange', onHash);
+    return () => removeEventListener('hashchange', onHash);
+  }, []);
+  const openProject = (pid: number) => {
+    if (current !== null) setCurrent(null);
+    if (viewId !== null) setViewId(null);
+    if (filesOpen) setFilesOpen(false);
+    setCurrentProject(pid);
+  };
   const pick = (id: number, loc?: { messageId?: string; offset?: number }) => {
-    fromList.current = current === null && !filesOpen;
+    fromList.current = current === null && !filesOpen && currentProject === null;
+    setCurrentProject(null);
     setCurrent(id);
     if (loc && (loc.messageId || loc.offset !== undefined)) {
       setJumpTarget({ sessionId: id, messageId: loc.messageId, offset: loc.offset, nonce: Date.now() + Math.random() });
@@ -338,8 +403,13 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
   };
   const clearJump = (sid: number) => setJumpTarget((cur) => (cur && cur.sessionId === sid ? null : cur));
   const openFiles = () => {
-    fromList.current = current === null && !filesOpen;
+    fromList.current = current === null && !filesOpen && currentProject === null;
+    setCurrentProject(null);
     setFilesOpen(true);
+  };
+  const pickView = (id: string | null) => {
+    if (id) setCurrentProject(null);
+    setViewId(id);
   };
   const back = () => {
     const go = () => {
@@ -367,10 +437,17 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     onLogout();
   };
 
+  const activeProject = currentProject !== null ? (projects.find((p) => p.id === currentProject) ?? null) : null;
   useEffect(() => {
-    const base = filePreview ? `${filePreview.path.split('/').pop() || '文件'} · tmux-web` : session ? `${session.status === 'waiting' ? '⚠ ' : ''}${session.name} · tmux-web` : 'tmux-web';
+    const base = filePreview
+      ? `${filePreview.path.split('/').pop() || '文件'} · tmux-web`
+      : activeProject
+        ? `${activeProject.name} · 项目 · tmux-web`
+        : session
+          ? `${session.status === 'waiting' ? '⚠ ' : ''}${session.name} · tmux-web`
+          : 'tmux-web';
     document.title = missed ? `(${missed}) ${base}` : base;
-  }, [session?.name, session?.status, filePreview?.path, missed]);
+  }, [session?.name, session?.status, activeProject?.name, filePreview?.path, missed]);
 
   if (filePreview)
     return (
@@ -388,6 +465,10 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             me={me}
             sessions={sessions}
             folders={folders}
+            projects={projects}
+            currentProject={currentProject}
+            onPickProject={openProject}
+            onNewProject={() => setModal('new-project')}
             hostBanner={hostBanner}
             onPick={pick}
             onNew={() => setModal('new')}
@@ -400,12 +481,40 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             onEditFolder={setEditFolder}
             unread={unread}
           />
-          {session && (
-            <SwipeBack onBack={back}>
-              <SessionPane me={me} session={session} folders={folders} narrow onBack={back} onNewAt={newSessionAt} jump={jumpTarget} onJumpHandled={() => clearJump(session.id)} />
+          {currentProject !== null && (
+            <SwipeBack onBack={() => setCurrentProject(null)}>
+              <ProjectView
+                me={me}
+                projectId={currentProject}
+                sessions={sessions || []}
+                narrow
+                onBack={() => setCurrentProject(null)}
+                onOpenSession={(sid: number) => pick(sid)}
+                onDeleted={() => {
+                  setCurrentProject(null);
+                  void loadProjects();
+                }}
+                onChanged={() => void loadProjects()}
+              />
             </SwipeBack>
           )}
-          {!session && filesOpen && (
+          {currentProject === null && session && (
+            <SwipeBack onBack={back}>
+              <SessionPane
+                me={me}
+                session={session}
+                folders={folders}
+                narrow
+                onBack={back}
+                onNewAt={newSessionAt}
+                jump={jumpTarget}
+                onJumpHandled={() => clearJump(session.id)}
+                projectCtx={projectCtxFor(session.id)}
+                onOpenProject={openProject}
+              />
+            </SwipeBack>
+          )}
+          {currentProject === null && !session && filesOpen && (
             <SwipeBack onBack={back}>
               <GlobalFiles narrow onBack={back} onNewAt={newSessionAt} />
             </SwipeBack>
@@ -418,6 +527,10 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             hostBanner={hostBanner}
             sessions={sessions || []}
             folders={folders}
+            projects={projects}
+            currentProject={currentProject}
+            onPickProject={openProject}
+            onNewProject={() => setModal('new-project')}
             onEditFolder={setEditFolder}
             unread={unread}
             onMenu={() => setModal('menu')}
@@ -425,7 +538,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             active={onScreen}
             views={views.map((v) => ({ id: v.id, ids: idsOf(v.grid) }))}
             viewId={view?.id ?? null}
-            onPickView={setViewId}
+            onPickView={pickView}
             onRemoveView={(id) => {
               removeView(id);
               if (id === viewId) setViewId(null);
@@ -443,23 +556,60 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             onLogout={logout}
           />
           <div class="side-resizer" onPointerDown={resizeSide} title="拖动调整宽度" />
-          {view && sessions ? (
+          {currentProject !== null ? (
+            <ProjectView
+              me={me}
+              projectId={currentProject}
+              sessions={sessions || []}
+              onBack={() => setCurrentProject(null)}
+              onOpenSession={(sid: number) => pick(sid)}
+              onDeleted={() => {
+                setCurrentProject(null);
+                void loadProjects();
+              }}
+              onChanged={() => void loadProjects()}
+            />
+          ) : view && sessions ? (
             <MultiPane
               me={me}
               view={view}
               sessions={sessions}
               folders={folders}
               renderPane={({ session: s, onClose }) => (
-                <SessionPane me={me} session={s} folders={folders} narrow={false} onBack={onClose!} onNewAt={newSessionAt} onClose={onClose} jump={jumpTarget} onJumpHandled={() => clearJump(s.id)} />
+                <SessionPane
+                  me={me}
+                  session={s}
+                  folders={folders}
+                  narrow={false}
+                  onBack={onClose!}
+                  onNewAt={newSessionAt}
+                  onClose={onClose}
+                  jump={jumpTarget}
+                  onJumpHandled={() => clearJump(s.id)}
+                  projectCtx={projectCtxFor(s.id)}
+                  onOpenProject={openProject}
+                />
               )}
               onSingle={(sid) => {
+                setCurrentProject(null);
                 removeView(view.id);
                 setCurrent(sid);
               }}
             />
           ) : session ? (
             <div class="single-pane">
-              <SessionPane me={me} session={session} folders={folders} narrow={false} onBack={() => setCurrent(null)} onNewAt={newSessionAt} jump={jumpTarget} onJumpHandled={() => clearJump(session.id)} />
+              <SessionPane
+                me={me}
+                session={session}
+                folders={folders}
+                narrow={false}
+                onBack={() => setCurrent(null)}
+                onNewAt={newSessionAt}
+                jump={jumpTarget}
+                onJumpHandled={() => clearJump(session.id)}
+                projectCtx={projectCtxFor(session.id)}
+                onOpenProject={openProject}
+              />
               {/* drag another session in: the two side by side */}
               {dragging && (
                 <DropZones
@@ -493,6 +643,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
                     <button class="primary" onClick={() => setModal('new')}>
                       ＋ 新建会话
                     </button>
+                    <button onClick={() => setModal('new-project')}>+ 团队项目</button>
                     <button onClick={() => setModal('feed')}>全局动态{feedBadge ? ` (${feedBadge})` : ''}</button>
                     <button onClick={openFiles}>文件浏览器</button>
                     <button onClick={() => setModal('stats')}>服务器资源</button>
@@ -507,8 +658,9 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
       <Toasts
         list={toasts}
         onOpen={(n) => {
-          setToasts((t) => t.filter((x) => x.n.sessionId !== n.sessionId));
-          pick(n.sessionId, n.messageId || n.offset !== undefined ? { messageId: n.messageId, offset: n.offset } : undefined);
+          setToasts((t) => t.filter((x) => x.key !== n.id && (n.projectId ? x.n.projectId !== n.projectId : x.n.sessionId !== n.sessionId)));
+          if (n.projectId) openProject(n.projectId);
+          else pick(n.sessionId, n.messageId || n.offset !== undefined ? { messageId: n.messageId, offset: n.offset } : undefined);
         }}
         onClose={(key) => setToasts((t) => t.filter((x) => x.key !== key))}
       />
@@ -526,6 +678,17 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             setModal(null);
             setNewAt(null);
             pick(id);
+          }}
+        />
+      )}
+      {modal === 'new-project' && (
+        <NewProjectModal
+          me={me}
+          onClose={() => setModal(null)}
+          onCreated={(pid: number) => {
+            setModal(null);
+            void loadProjects();
+            openProject(pid);
           }}
         />
       )}
@@ -550,6 +713,10 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           onPick={(sid, loc) => {
             setModal(null);
             pick(sid, loc);
+          }}
+          onPickProject={(pid) => {
+            setModal(null);
+            openProject(pid);
           }}
         />
       )}

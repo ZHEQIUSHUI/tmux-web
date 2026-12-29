@@ -3,13 +3,26 @@ export const TW_SCRIPT = String.raw`#!/usr/bin/env bash
 # tmux-web: messages between the agents in tmux-web sessions. Written by tmux-web; changes are overwritten.
 usage() {
   cat <<'END'
-tw：和 tmux-web 里的其他 agent 会话互相发消息
+tw：和 tmux-web 里的其他 agent 会话互相发消息与团队协作
 
   tw list                      能联系哪些会话，是否空闲
   tw send <会话名> "内容"        发一条消息（对方在忙也会送到，它做完手头这一步就看到）
   tw send --now <会话名> "内容"  加急：对方在忙也立即插入，不等它这一步做完
   tw ask <会话名> "问题"         提问并等答案（最多约 100 秒；没等到的话，答案之后会作为新消息发给你）
   echo 内容 | tw send <会话名> - 内容较长时从标准输入读
+
+项目团队协作（加入项目后可用）：
+  tw team                                               查看项目成员、状态与待办数
+  tw broadcast [--now] "内容"                           向全员广播（仅 PM / 架构师）
+  tw report [--title "标题"] "内容"                     向用户发送重要进展汇报（弹窗提醒）
+  tw task list                                          查看项目任务看板
+  tw task add <标题> [--to 角色/会话] [--priority high|medium|low] [--desc 说明]
+  tw task update <id> [--status todo|doing|review|blocked|done] [--to 角色/会话]
+  tw task done <id>                                     标记任务完成
+  tw info [list]                                        查看项目持久信息库（敏感值默认脱敏）
+  tw info get <key>                                     获取指定 key 的完整原文值
+  tw info set <key> <value> [--category 类别] [--note 备注] [--secret]
+  tw info del <key>                                     删除信息条目
 
 其他设备上的会话写成 设备名/会话名，tw list 里会列出来。
 send 的回复会作为新消息出现在你的对话里，不用等待或反复查询。
@@ -55,6 +68,106 @@ call() {
 }
 case "$cmd" in
   list|ls) call sessions ;;
+  team) call team ;;
+  broadcast)
+    now=0; [ "\${1:-}" = --now ] && { now=1; shift; }
+    if [ $# -eq 0 ] || [ "$*" = - ]; then text=$(cat); else text=$*; fi
+    printf %s "$text" | call broadcast --data-urlencode "now=$now" --data-urlencode "text@-" ;;
+  report)
+    title=
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --title|-t) [ $# -ge 2 ] || { usage >&2; exit 2; }; title=$2; shift 2 ;;
+        --title=*) title=\${1#--title=}; shift ;;
+        --) shift; break ;;
+        *) break ;;
+      esac
+    done
+    if [ $# -eq 0 ] || [ "$*" = - ]; then text=$(cat); else text=$*; fi
+    printf %s "$text" | call report --data-urlencode "title=$title" --data-urlencode "text@-" ;;
+  task|tasks)
+    sub=\${1:-list}; [ $# -gt 0 ] && shift
+    case "$sub" in
+      list|ls) call tasks ;;
+      done)
+        [ $# -ge 1 ] || { usage >&2; exit 2; }
+        id=$1; shift
+        call tasks --data-urlencode "action=done" --data-urlencode "id=$id" ;;
+      add)
+        title=; to=; priority=; desc=; branch=; status=
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --to) [ $# -ge 2 ] || { usage >&2; exit 2; }; to=$2; shift 2 ;;
+            --to=*) to=\${1#--to=}; shift ;;
+            --priority|-p) [ $# -ge 2 ] || { usage >&2; exit 2; }; priority=$2; shift 2 ;;
+            --priority=*) priority=\${1#--priority=}; shift ;;
+            --desc|-d) [ $# -ge 2 ] || { usage >&2; exit 2; }; desc=$2; shift 2 ;;
+            --desc=*) desc=\${1#--desc=}; shift ;;
+            --branch|-b) [ $# -ge 2 ] || { usage >&2; exit 2; }; branch=$2; shift 2 ;;
+            --branch=*) branch=\${1#--branch=}; shift ;;
+            --status|-s) [ $# -ge 2 ] || { usage >&2; exit 2; }; status=$2; shift 2 ;;
+            --status=*) status=\${1#--status=}; shift ;;
+            --) shift; title="\${title:+$title }$*"; break ;;
+            *) title="\${title:+$title }$1"; shift ;;
+          esac
+        done
+        [ -n "$title" ] || { usage >&2; exit 2; }
+        call tasks --data-urlencode "action=add" --data-urlencode "title=$title" --data-urlencode "to=$to" --data-urlencode "priority=$priority" --data-urlencode "desc=$desc" --data-urlencode "branch=$branch" --data-urlencode "status=$status" ;;
+      update)
+        [ $# -ge 1 ] || { usage >&2; exit 2; }
+        id=$1; shift
+        title=; to=; priority=; desc=; branch=; status=
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --to) [ $# -ge 2 ] || { usage >&2; exit 2; }; to=$2; shift 2 ;;
+            --to=*) to=\${1#--to=}; shift ;;
+            --priority|-p) [ $# -ge 2 ] || { usage >&2; exit 2; }; priority=$2; shift 2 ;;
+            --priority=*) priority=\${1#--priority=}; shift ;;
+            --desc|-d) [ $# -ge 2 ] || { usage >&2; exit 2; }; desc=$2; shift 2 ;;
+            --desc=*) desc=\${1#--desc=}; shift ;;
+            --branch|-b) [ $# -ge 2 ] || { usage >&2; exit 2; }; branch=$2; shift 2 ;;
+            --branch=*) branch=\${1#--branch=}; shift ;;
+            --status|-s) [ $# -ge 2 ] || { usage >&2; exit 2; }; status=$2; shift 2 ;;
+            --status=*) status=\${1#--status=}; shift ;;
+            --title|-t) [ $# -ge 2 ] || { usage >&2; exit 2; }; title=$2; shift 2 ;;
+            --title=*) title=\${1#--title=}; shift ;;
+            *) usage >&2; exit 2 ;;
+          esac
+        done
+        call tasks --data-urlencode "action=update" --data-urlencode "id=$id" --data-urlencode "title=$title" --data-urlencode "to=$to" --data-urlencode "priority=$priority" --data-urlencode "desc=$desc" --data-urlencode "branch=$branch" --data-urlencode "status=$status" ;;
+      *) usage >&2; exit 2 ;;
+    esac ;;
+  info|kv)
+    sub=\${1:-list}; [ $# -gt 0 ] && shift
+    case "$sub" in
+      list|ls) call info ;;
+      get)
+        [ $# -ge 1 ] || { usage >&2; exit 2; }
+        key=$1; shift
+        call info --data-urlencode "action=get" --data-urlencode "key=$key" ;;
+      del|delete|rm)
+        [ $# -ge 1 ] || { usage >&2; exit 2; }
+        key=$1; shift
+        call info --data-urlencode "action=del" --data-urlencode "key=$key" ;;
+      set)
+        [ $# -ge 1 ] || { usage >&2; exit 2; }
+        key=$1; shift
+        val=; has_val=0; catg=; note=; secret=0
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --category|-c) [ $# -ge 2 ] || { usage >&2; exit 2; }; catg=$2; shift 2 ;;
+            --category=*) catg=\${1#--category=}; shift ;;
+            --note|-n) [ $# -ge 2 ] || { usage >&2; exit 2; }; note=$2; shift 2 ;;
+            --note=*) note=\${1#--note=}; shift ;;
+            --secret|--sensitive) secret=1; shift ;;
+            --) shift; val="\${val:+$val }$*"; has_val=1; break ;;
+            *) val="\${val:+$val }$1"; has_val=1; shift ;;
+          esac
+        done
+        if [ "$has_val" = 0 ] || [ "$val" = - ]; then val=$(cat); fi
+        printf %s "$val" | call info --data-urlencode "action=set" --data-urlencode "key=$key" --data-urlencode "category=$catg" --data-urlencode "note=$note" --data-urlencode "secret=$secret" --data-urlencode "value@-" ;;
+      *) usage >&2; exit 2 ;;
+    esac ;;
   send|ask)
     now=0; [ "\${1:-}" = --now ] && { now=1; shift; }
     [ $# -gt 0 ] || { usage >&2; exit 2; }

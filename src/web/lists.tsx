@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { api, type Folder, type Notice, type Me, type SessionInfo, type Status } from './api';
+import { api, type Folder, type Notice, type Me, type ProjectSummary, type SessionInfo, type Status } from './api';
 import { AGENT_LABEL, LAYOUT_LABEL, STATUS_LABEL, ago, coarsePointer, layoutPref, setLayout, shortPath, store, type LayoutPref } from './lib';
 import { prefetchAll, prefetchChat } from './chat';
 import { Chevron, Icon, Modal, ThemeSwitch } from './ui';
@@ -176,7 +176,7 @@ export function useUnread(sessions: SessionInfo[] | null, onScreen: number[]): S
 
 export const alertsEnabled = () => store.get('tw:alerts') !== 'off';
 
-export const NOTICE_ICON: Record<Notice['kind'], string> = { waiting: '⚠', done: '✓', offline: '⚡', ended: '■', auto: '↻' };
+export const NOTICE_ICON: Record<Notice['kind'], string> = { waiting: '⚠', done: '✓', offline: '⚡', ended: '■', auto: '↻', report: '📋' };
 
 export function Toasts({ list, onOpen, onClose }: { list: { key: number; n: Notice }[]; onOpen: (n: Notice) => void; onClose: (key: number) => void }) {
   if (!list.length) return null;
@@ -395,11 +395,78 @@ function AgentBadge({ s, small }: { s: SessionInfo; small?: boolean }) {
   );
 }
 
+const projectDotClass = (p: ProjectSummary) =>
+  p.status === 'paused' ? 'offline paused' : p.waitingCount > 0 ? 'waiting' : p.busyCount > 0 ? 'busy' : 'idle';
+
+const projectBadgeText = (p: ProjectSummary) =>
+  p.status === 'paused'
+    ? '⏸ 暂停'
+    : `${p.busyCount}/${p.memberCount}${p.openTasks > 0 ? ` · ${p.openTasks}待办` : ''}`;
+
+function ProjectSection({
+  projects,
+  currentProject,
+  open,
+  onToggle,
+  onPick,
+  onNew,
+  big,
+}: {
+  projects: ProjectSummary[];
+  currentProject?: number | null;
+  open: boolean;
+  onToggle: () => void;
+  onPick?: (projectId: number) => void;
+  onNew?: () => void;
+  big?: boolean;
+}) {
+  if (!projects.length) return null;
+  const waiting = projects.reduce((sum, p) => sum + p.waitingCount, 0);
+  return (
+    <div class={`proj-side-sec ${big ? 'm-section' : 'folder'}`} key="projects">
+      <div class={`folder-head ${big ? 'big' : ''} proj-side-head`}>
+        <button type="button" class="folder-toggle" onClick={onToggle} aria-expanded={open}>
+          <Chevron open={open} />
+          <span class="folder-name">团队项目</span>
+          <span class="folder-count">{projects.length}</span>
+          {!open && waiting > 0 && <span class="dot waiting" title={`${waiting} 个成员等待确认`} />}
+        </button>
+        {onNew && (
+          <button type="button" class="icon-btn folder-edit" onClick={onNew} aria-label="新建团队协作项目" title="新建团队协作项目">
+            <Icon.plus />
+          </button>
+        )}
+      </div>
+      {open && (
+        <div class={big ? 'm-group proj-side-list' : 'folder-body proj-side-list'}>
+          {projects.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              class={`proj-side-item${currentProject === p.id ? ' on' : ''}${p.status === 'paused' ? ' paused' : ''}`}
+              onClick={() => onPick?.(p.id)}
+              title={p.goal || p.name}
+            >
+              <span class={`dot ${projectDotClass(p)}`} />
+              <span class="proj-side-name">{p.name}</span>
+              <span class="proj-side-badge">{projectBadgeText(p)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Sidebar(props: {
   me: Me;
   hostBanner: boolean;
   sessions: SessionInfo[];
   folders: Folder[];
+  projects?: ProjectSummary[];
+  currentProject?: number | null;
+  onPickProject?: (projectId: number) => void;
+  onNewProject?: () => void;
   current: number | null;
   /** sessions on screen (several in a split view) */
   active: number[];
@@ -434,6 +501,7 @@ export function Sidebar(props: {
   const activeAgentFilter = agentFilter !== 'all' && agentTypes.includes(agentFilter) ? agentFilter : 'all';
   const q = query.trim().toLowerCase();
   const filtering = !!q || activeAgentFilter !== 'all';
+  const visibleProjects = (props.projects || []).filter((p) => !q || `${p.name} ${p.goal}`.toLowerCase().includes(q));
   const visibleSessions = sessions.filter(
     (s) =>
       (activeAgentFilter === 'all' || s.agent === activeAgentFilter) &&
@@ -546,6 +614,11 @@ export function Sidebar(props: {
         <button class="icon-btn" onClick={() => props.onEditFolder(null)} aria-label="新建文件夹" title="新建文件夹">
           <Icon.folderPlus />
         </button>
+        {props.onNewProject && (
+          <button class="small-btn proj-new-btn" onClick={props.onNewProject} title="新建团队协作项目">
+            + 项目
+          </button>
+        )}
         <button class="primary small-btn" onClick={props.onNew}>
           ＋ 新建
         </button>
@@ -588,6 +661,16 @@ export function Sidebar(props: {
       )}
       {recentDlg && <RecentModal minutes={recentMin} onPick={setRecentMin} onClose={() => setRecentDlg(false)} />}
       <nav class="session-list">
+        {visibleProjects.length > 0 && (
+          <ProjectSection
+            projects={visibleProjects}
+            currentProject={props.currentProject}
+            open={!collapsed.has('proj')}
+            onToggle={() => toggle('proj')}
+            onPick={props.onPickProject}
+            onNew={props.onNewProject}
+          />
+        )}
         {recent.length > 0 && (
           <div class="folder kind-recent" key="recent">
             <FolderHeader label="最近" note={`${recentLabel(recentMin)}内有活动`} group={{ folder: null, sessions: recent }} open={!collapsed.has('r')} onToggle={() => toggle('r')} onEdit={() => setRecentDlg(true)} />
@@ -640,6 +723,10 @@ export function MobileHome(props: {
   me: Me;
   sessions: SessionInfo[] | null;
   folders: Folder[];
+  projects?: ProjectSummary[];
+  currentProject?: number | null;
+  onPickProject?: (projectId: number) => void;
+  onNewProject?: () => void;
   hostBanner: boolean;
   onPick: (id: number) => void;
   onNew: () => void;
@@ -664,6 +751,7 @@ export function MobileHome(props: {
   const activeAgentFilter = agentFilter !== 'all' && agentTypes.includes(agentFilter) ? agentFilter : 'all';
   const q = query.trim().toLowerCase();
   const filtering = !!q || activeAgentFilter !== 'all';
+  const visibleProjects = (props.projects || []).filter((p) => !q || `${p.name} ${p.goal}`.toLowerCase().includes(q));
   const shown = (sessions || []).filter(
     (s) =>
       (activeAgentFilter === 'all' || s.agent === activeAgentFilter) &&
@@ -757,6 +845,11 @@ export function MobileHome(props: {
         <button class="icon-btn" onClick={() => props.onEditFolder(null)} aria-label="新建文件夹">
           <Icon.folderPlus />
         </button>
+        {props.onNewProject && (
+          <button class="small-btn proj-new-btn" onClick={props.onNewProject} title="新建团队协作项目">
+            + 项目
+          </button>
+        )}
         <button class="icon-btn" onClick={props.onMenu} aria-label="我的">
           <Icon.user />
         </button>
@@ -791,8 +884,19 @@ export function MobileHome(props: {
           </button>
         )}
         {sessions === null && <p class="dim pad">加载中…</p>}
-        {sessions?.length === 0 && <p class="dim pad">还没有会话，点右下角 ＋ 新建，或导入已有的 tmux 会话。</p>}
-        {filtering && !shown.length && <p class="dim pad">没有匹配的会话</p>}
+        {sessions?.length === 0 && !visibleProjects.length && <p class="dim pad">还没有会话，点右下角 ＋ 新建，或导入已有的 tmux 会话。</p>}
+        {filtering && !shown.length && !visibleProjects.length && <p class="dim pad">没有匹配的会话</p>}
+        {visibleProjects.length > 0 && (
+          <ProjectSection
+            big
+            projects={visibleProjects}
+            currentProject={props.currentProject}
+            open={!collapsed.has('proj')}
+            onToggle={() => toggle('proj')}
+            onPick={props.onPickProject}
+            onNew={props.onNewProject}
+          />
+        )}
         {recent.length > 0 && (
           <div class="m-section kind-recent" key="recent">
             <FolderHeader big label="最近" note={`${recentLabel(recentMin)}内有活动`} group={{ folder: null, sessions: recent }} open={!collapsed.has('r')} onToggle={() => toggle('r')} onEdit={() => setRecentDlg(true)} />

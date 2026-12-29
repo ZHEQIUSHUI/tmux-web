@@ -93,13 +93,145 @@ export interface Notice {
   at: number;
   sessionId: number;
   session: string;
-  kind: 'waiting' | 'done' | 'offline' | 'ended' | 'auto';
+  kind: 'waiting' | 'done' | 'offline' | 'ended' | 'auto' | 'report';
   title: string;
   text: string;
-  /** Exact ChatItem id (e.g. "12345:0") to jump to when clicked, if available. */
+  /** Project ID when this notice is a team report or project alert. */
+  projectId?: number;
+  /** Exact ChatItem id (e.g. "12345:0") to jump to when available. */
   messageId?: string;
   /** Transcript byte offset fallback when messageId is not yet known. */
   offset?: number;
+}
+
+export type ProjectStatus = 'active' | 'paused' | 'archived';
+export type ProjectRoleKey = 'pm' | 'architect' | 'dev' | 'qa' | 'ui' | 'ops' | 'research' | 'info' | 'custom';
+export type ProjectTaskStatus = 'todo' | 'doing' | 'review' | 'blocked' | 'done';
+export type ProjectTaskPriority = 'high' | 'medium' | 'low';
+export type ProjectEventKind = 'meeting' | 'broadcast' | 'report' | 'decision' | 'system';
+
+export interface ProjectRolePreset {
+  key: ProjectRoleKey;
+  title: string;
+  badge: string;
+  defaultAgent: 'agy' | 'claude' | 'codex';
+  defaultWorktree: boolean;
+  duty: string;
+}
+
+export interface ProjectTemplate {
+  id: string;
+  name: string;
+  desc: string;
+  members: {
+    roleKey: ProjectRoleKey;
+    roleTitle: string;
+    agent: 'agy' | 'claude' | 'codex';
+    useWorktree: boolean;
+    worktreeBranch?: string;
+    duty: string;
+  }[];
+}
+
+export interface ProjectMemberInfo {
+  id: number;
+  projectId: number;
+  sessionId: number | null;
+  sessionName: string;
+  roleKey: ProjectRoleKey;
+  roleTitle: string;
+  duty: string;
+  agent: 'agy' | 'claude' | 'codex';
+  args: string;
+  worktreeBranch: string;
+  status: Status;
+  activityAt: number;
+  position: number;
+}
+
+export interface ProjectTask {
+  id: number;
+  projectId: number;
+  title: string;
+  description: string;
+  status: ProjectTaskStatus;
+  priority: ProjectTaskPriority;
+  assigneeMemberId: number | null;
+  assigneeTitle: string;
+  branch: string;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ProjectEvent {
+  id: number;
+  projectId: number;
+  kind: ProjectEventKind;
+  title: string;
+  content: string;
+  fromName: string;
+  targets: string[];
+  createdAt: number;
+}
+
+export interface ProjectTimelineEntry {
+  key: string;
+  source: 'event' | 'mail';
+  kind: ProjectEventKind | 'mail';
+  title: string;
+  from: string;
+  fromId?: number | null;
+  to?: string;
+  toId?: number | null;
+  targets?: string[];
+  text: string;
+  status?: string;
+  ask?: boolean;
+  at: number;
+}
+
+export interface ProjectSummary {
+  id: number;
+  name: string;
+  goal: string;
+  hostId: number;
+  hostName: string;
+  cwd: string;
+  baseBranch: string;
+  folderId: number | null;
+  status: ProjectStatus;
+  maxRounds: number;
+  pmHeartbeatMin: number;
+  createdAt: number;
+  updatedAt: number;
+  memberCount: number;
+  busyCount: number;
+  waitingCount: number;
+  openTasks: number;
+  doneTasks: number;
+  members: { id: number; sessionId: number | null; roleKey: ProjectRoleKey; roleTitle: string; status: Status }[];
+}
+
+export interface ProjectKvEntry {
+  id: number;
+  projectId: number;
+  key: string;
+  value: string;
+  category: string;
+  note: string;
+  sensitive: boolean;
+  updatedBy: string;
+  updatedAt: number;
+}
+
+export interface ProjectDetail extends ProjectSummary {
+  members: ProjectMemberInfo[];
+  tasks: ProjectTask[];
+  kv: ProjectKvEntry[];
+  timeline: ProjectTimelineEntry[];
+  roundsUsed: number;
+  budgetPaused: boolean;
 }
 
 export interface JumpTarget {

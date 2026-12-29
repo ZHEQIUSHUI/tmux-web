@@ -1,0 +1,525 @@
+import './helpers.js';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { db, freeName, q, type UserRow } from '../src/server/db.js';
+import { holdUp, nextBatch, send as sendMail } from '../src/server/mail.js';
+import { TW_SCRIPT } from '../src/server/mail-cli.js';
+import { notices, type Notice } from '../src/server/notify.js';
+import {
+  addProjectMember,
+  agentBroadcast,
+  agentInfo,
+  agentReport,
+  agentTasks,
+  agentTeam,
+  broadcastProject,
+  createProject,
+  createTask,
+  deleteProject,
+  deleteProjectKv,
+  deleteTask,
+  getProjectDetail,
+  getProjectPresets,
+  listProjects,
+  projectBudgetPause,
+  projectFor,
+  removeProjectMember,
+  renderBoardMd,
+  renderProjectMd,
+  renderVaultMd,
+  setProjectSessionOpsForTest,
+  setProjectStatus,
+  syncProjectDocs,
+  syncToPm,
+  updateProject,
+  updateProjectMember,
+  updateTask,
+  upsertProjectKv,
+} from '../src/server/projects.js';
+import { Screen } from '../src/server/screen.js';
+
+let seq = 0;
+
+function makeUser(role: 'admin' | 'member' = 'member', seeAll = 0): UserRow {
+  const id = Number(
+    db
+      .prepare("insert into users (username, password_hash, role, see_all_sessions, created_at) values (?, 'x', ?, ?, ?)")
+      .run(`projuser${++seq}`, role, seeAll, Date.now()).lastInsertRowid,
+  );
+  return q.userById.get(id)!;
+}
+
+const localHostId = Number(
+  db.prepare("insert into hosts (name, kind, address, ssh_user, created_at) values ('proj-local', 'local', 'localhost', '', 1)").run().lastInsertRowid,
+);
+
+function installMockSessions() {
+  const deleted: { id: number; removeWorktree?: boolean }[] = [];
+  setProjectSessionOpsForTest({
+    resolveSessionCwd: async (_host, cwd) => cwd || '/tmp',
+    createSession: async (owner, input) => {
+      const name = freeName(owner.id, input.name || `${input.agent}-sess`);
+      const id = Number(
+        q.insertSession.run(name, owner.id, input.groupId, input.share, input.agent, null, input.cwd, input.args, input.hostId, Date.now()).lastInsertRowid,
+      );
+      return q.sessionById.get(id)!;
+    },
+    deleteSession: async (id, opts) => {
+      deleted.push({ id, removeWorktree: opts?.removeWorktree });
+      q.deleteSession.run(id);
+    },
+    updateSessionAutoContinue: () => null,
+  });
+  return { deleted };
+}
+
+function makeDirectSession(ownerId: number, name: string, agent: 'agy' | 'claude' | 'codex' | 'bash' = 'claude') {
+  const id = Number(
+    q.insertSession.run(freeName(ownerId, name), ownerId, null, 'none', agent, null, '/tmp', '', localHostId, Date.now()).lastInsertRowid,
+  );
+  return q.sessionById.get(id)!;
+}
+
+const SEP = '─'.repeat(40);
+async function makeScreen(lines = [SEP, '❯ ', SEP]) {
+  const s = new Screen(80, 24);
+  s.write(Buffer.from(lines.join('\r\n')));
+  await s.flush();
+  return s;
+}
+
+test('presets & templates include 9 roles (including info) and 4 templates', () => {
+  const { roles, templates } = getProjectPresets();
+  assert.equal(roles.length, 9);
+  const byKey = new Map(roles.map((r) => [r.key, r]));
+  for (const k of ['pm', 'architect', 'dev', 'qa', 'ui', 'ops', 'research', 'info', 'custom'] as const) {
+    assert.ok(byKey.has(k), `missing role ${k}`);
+  }
+  assert.equal(byKey.get('dev')!.defaultWorktree, true);
+  assert.equal(byKey.get('ui')!.defaultWorktree, true);
+  assert.equal(byKey.get('pm')!.defaultWorktree, false);
+  assert.equal(byKey.get('info')!.title, '信息管理员');
+  assert.equal(byKey.get('info')!.badge, '信息库');
+  assert.equal(byKey.get('info')!.defaultWorktree, false);
+  assert.match(byKey.get('info')!.duty, /tw info/);
+
+  assert.deepEqual(
+    templates.map((t) => t.id),
+    ['lean3', 'fullstack5', 'ml-lab', 'custom'],
+  );
+  assert.equal(templates.find((t) => t.id === 'lean3')!.members.length, 3);
+  assert.ok(templates.find((t) => t.id === 'fullstack5')!.members.some((m) => m.roleKey === 'info'));
+  assert.ok(templates.find((t) => t.id === 'ml-lab')!.members.some((m) => m.roleKey === 'info'));
+  assert.equal(templates.find((t) => t.id === 'custom')!.members.length, 0);
+});
+
+test('project lifecycle: create, list, detail, access control, update, member bind/remove, delete', async () => {
+  const { deleted } = installMockSessions();
+  const alice = makeUser();
+  const bob = makeUser();
+  const superAdmin = makeUser('admin', 1);
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-life-'));
+
+  try {
+    const detail = await createProject(alice, {
+      name: '核心重构',
+      goal: '完成团队协作引擎研发',
+      hostId: localHostId,
+      cwd: workDir,
+      baseBranch: 'main',
+      maxRounds: 20,
+      pmHeartbeatMin: 15,
+      members: [
+        { roleKey: 'pm', roleTitle: 'PM', agent: 'agy', useWorktree: false },
+        { roleKey: 'dev', roleTitle: '后端开发', agent: 'claude', useWorktree: true, worktreeBranch: 'feat/backend' },
+        { roleKey: 'qa', roleTitle: '测试', agent: 'codex', useWorktree: false },
+      ],
+    });
+
+    assert.equal(detail.name, '核心重构');
+    assert.equal(detail.members.length, 3);
+    assert.ok(detail.folderId);
+    assert.equal(detail.roundsUsed, 0);
+    assert.equal(detail.budgetPaused, false);
+    assert.deepEqual(detail.kv, []);
+    assert.ok(detail.timeline.some((e) => e.source === 'event' && e.kind === 'system'));
+    // Onboarding mails were queued for each member
+    for (const m of detail.members) {
+      assert.ok(m.sessionId);
+      const queued = q.mailQueued.all(m.sessionId!);
+      assert.ok(queued.length >= 1, `expected onboarding mail for ${m.roleTitle}`);
+      assert.match(queued[0].text, /tw info list/);
+    }
+
+    // Ownership & access control
+    assert.equal(listProjects(alice).some((p) => p.id === detail.id), true);
+    assert.equal(listProjects(bob).some((p) => p.id === detail.id), false);
+    assert.equal(listProjects(superAdmin).some((p) => p.id === detail.id), true);
+    assert.throws(() => projectFor(bob, detail.id), /无权/);
+    assert.throws(() => projectFor(alice, 999999), /不存在/);
+    assert.equal(projectFor(superAdmin, detail.id).id, detail.id);
+
+    // Update project
+    const updated = updateProject(alice, detail.id, { name: '核心重构V2', goal: '目标升级', maxRounds: 12 });
+    assert.equal(updated.name, '核心重构V2');
+    assert.equal(updated.goal, '目标升级');
+    assert.equal(updated.maxRounds, 12);
+
+    // Add member by binding an existing session
+    const existing = makeDirectSession(alice.id, 'info-keeper', 'agy');
+    const bashSess = makeDirectSession(alice.id, 'plain-sh', 'bash');
+    await assert.rejects(() => addProjectMember(alice, detail.id, { sessionId: bashSess.id, roleKey: 'info' }), /普通终端/);
+    const withInfo = await addProjectMember(alice, detail.id, { sessionId: existing.id, roleKey: 'info', roleTitle: '信息管家' });
+    assert.equal(withInfo.members.length, 4);
+    const infoMem = withInfo.members.find((m) => m.sessionId === existing.id)!;
+    assert.equal(infoMem.roleKey, 'info');
+    assert.equal(infoMem.roleTitle, '信息管家');
+    await assert.rejects(() => addProjectMember(alice, detail.id, { sessionId: existing.id, roleKey: 'info' }), /已在当前项目/);
+
+    // Update & remove member
+    const renamed = updateProjectMember(alice, detail.id, infoMem.id, { roleTitle: '信息管理员' });
+    assert.equal(renamed.members.find((m) => m.id === infoMem.id)!.roleTitle, '信息管理员');
+    const afterRemove = await removeProjectMember(alice, detail.id, infoMem.id, false);
+    assert.equal(afterRemove.members.length, 3);
+    assert.ok(q.sessionById.get(existing.id), 'session kept when deleteSession=false');
+
+    // Delete project with deleteSessions=true
+    const sessionIds = afterRemove.members.map((m) => m.sessionId!);
+    const folderId = afterRemove.folderId!;
+    await deleteProject(alice, detail.id, true);
+    assert.equal(q.projectById.get(detail.id), undefined);
+    assert.equal(q.folderById.get(folderId), undefined);
+    for (const sid of sessionIds) {
+      assert.ok(deleted.some((d) => d.id === sid));
+    }
+  } finally {
+    setProjectSessionOpsForTest();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('tasks CRUD, BOARD.md/PROJECT.md rendering, broadcast/meeting, syncToPm, and status pause/resume', async () => {
+  installMockSessions();
+  const user = makeUser();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-ops-'));
+
+  try {
+    const detail = await createProject(user, {
+      name: '支付模块',
+      goal: '实现安全支付链路',
+      hostId: localHostId,
+      cwd: workDir,
+      members: [
+        { roleKey: 'pm', roleTitle: '项目经理', agent: 'agy', useWorktree: false },
+        { roleKey: 'dev', roleTitle: '后端开发', agent: 'claude', useWorktree: true, worktreeBranch: 'feat/pay' },
+        { roleKey: 'qa', roleTitle: '测试工程师', agent: 'codex', useWorktree: false },
+      ],
+    });
+    const pm = detail.members.find((m) => m.roleKey === 'pm')!;
+    const dev = detail.members.find((m) => m.roleKey === 'dev')!;
+
+    // Task CRUD
+    const t1 = createTask(user, detail.id, {
+      title: '设计回调验签接口',
+      description: '支持 HMAC-SHA256',
+      priority: 'high',
+      assigneeMemberId: dev.id,
+    });
+    assert.equal(t1.assigneeTitle, '后端开发');
+    assert.equal(t1.branch, 'feat/pay');
+    assert.equal(t1.status, 'todo');
+
+    const t1Doing = updateTask(user, detail.id, t1.id, { status: 'doing' });
+    assert.equal(t1Doing.status, 'doing');
+
+    const projRow = q.projectById.get(detail.id)!;
+    const memberRows = q.projectMembers.all(detail.id);
+    const taskRows = q.projectTasks.all(detail.id);
+    const boardMd = renderBoardMd(projRow, memberRows, taskRows);
+    assert.match(boardMd, /任务看板：支付模块/);
+    assert.match(boardMd, /进行中 \(1\)/);
+    assert.match(boardMd, /设计回调验签接口/);
+    assert.match(boardMd, /feat\/pay/);
+
+    const projMd = renderProjectMd(projRow, memberRows);
+    assert.match(projMd, /项目：支付模块/);
+    assert.match(projMd, /实现安全支付链路/);
+
+    // Broadcast & meeting
+    const meeting = await broadcastProject(user, detail.id, {
+      mode: 'meeting',
+      title: '支付风控评审',
+      text: '讨论幂等设计与对账策略',
+    });
+    assert.equal(meeting.ok, true);
+    assert.equal(meeting.sent, 3);
+    assert.equal(meeting.event.kind, 'meeting');
+    assert.equal(meeting.event.title, '支付风控评审');
+
+    // Sync 1v1 decision to PM
+    const synced = await syncToPm(user, detail.id, {
+      fromSessionId: dev.sessionId,
+      text: '确认回调超时改为 10 秒并增加指数退避',
+    });
+    assert.equal(synced.ok, true);
+    assert.equal(synced.pmSessionId, pm.sessionId);
+    assert.ok(synced.detail.timeline.some((e) => e.source === 'event' && e.kind === 'decision'));
+
+    // Pause cancels queued inter-agent mail & sets status paused
+    const devRow = q.sessionById.get(dev.sessionId!)!;
+    const pmRow = q.sessionById.get(pm.sessionId!)!;
+    const internalMail = sendMail({ ownerId: user.id, row: devRow, label: devRow.name }, pmRow.name, '正在联调');
+    assert.equal(internalMail.status, 'queued');
+
+    const paused = await setProjectStatus(user, detail.id, 'paused');
+    assert.equal(paused.status, 'paused');
+    assert.equal(paused.budgetPaused, true);
+    assert.equal(q.mailByUid.get(internalMail.uid)!.status, 'cancelled');
+
+    // Resume sets active and resets human_at
+    const resumed = await setProjectStatus(user, detail.id, 'active');
+    assert.equal(resumed.status, 'active');
+    assert.equal(resumed.budgetPaused, false);
+    assert.ok(q.sessionById.get(dev.sessionId!)!.human_at > 0);
+
+    // Delete task
+    assert.deepEqual(deleteTask(user, detail.id, t1.id), { ok: true });
+    assert.equal(getProjectDetail(user, detail.id).tasks.length, 0);
+  } finally {
+    setProjectSessionOpsForTest();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('project circuit breaker pauses after max_rounds across 3 agents and resets on human activity', async () => {
+  installMockSessions();
+  const user = makeUser();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-cb-'));
+  const seenNotices: Notice[] = [];
+  const onNotice = (n: Notice) => seenNotices.push(n);
+  notices.on('notice', onNotice);
+
+  try {
+    const detail = await createProject(user, {
+      name: '熔断测试',
+      hostId: localHostId,
+      cwd: workDir,
+      maxRounds: 4,
+      members: [
+        { roleKey: 'pm', roleTitle: 'PM', agent: 'agy', useWorktree: false },
+        { roleKey: 'dev', roleTitle: 'DEV', agent: 'claude', useWorktree: false },
+        { roleKey: 'qa', roleTitle: 'QA', agent: 'codex', useWorktree: false },
+      ],
+    });
+    const [a, b, c] = detail.members.map((m) => q.sessionById.get(m.sessionId!)!);
+    // Clear onboarding queued mails so nextBatch only sees our test mail
+    for (const s of [a, b, c]) {
+      for (const qm of q.mailQueued.all(s.id)) q.cancelMail.run(qm.uid, s.id);
+    }
+
+    const baseTs = Date.now() + 1000;
+    const pairs: [typeof a, typeof a][] = [
+      [a, b],
+      [b, c],
+      [c, a],
+      [a, c],
+    ];
+    for (let i = 0; i < pairs.length; i++) {
+      const [from, to] = pairs[i];
+      const m = sendMail({ ownerId: user.id, row: from, label: from.name }, to.name, `msg-${i}`);
+      q.mailSent.run(baseTs + i * 10, m.uid);
+    }
+
+    // 5th inter-agent message triggers project budget pause
+    const blocked = sendMail({ ownerId: user.id, row: b, label: b.name }, a.name, 'one more');
+    const check1 = projectBudgetPause(b.id, a.id);
+    assert.equal(check1.paused, true);
+    assert.equal(check1.projectId, detail.id);
+    assert.match(check1.reason!, /4 条上限/);
+
+    // Notice emitted once (deduplicated)
+    const check2 = projectBudgetPause(b.id, a.id);
+    assert.equal(check2.paused, true);
+    const cbNotices = seenNotices.filter((n) => n.projectId === detail.id && n.kind === 'waiting');
+    assert.equal(cbNotices.length, 1);
+
+    // Mail holdUp & nextBatch respect projectBudgetPause
+    const liveA = { row: a, alive: true, status: 'busy' as const, typedAt: 0, screen: await makeScreen() };
+    assert.match(await holdUp(liveA, blocked), /上限/);
+    assert.deepEqual(nextBatch(a.id, false), []);
+
+    // Detail reflects roundsUsed=4 and budgetPaused=true
+    const d1 = getProjectDetail(user, detail.id);
+    assert.equal(d1.roundsUsed, 4);
+    assert.equal(d1.budgetPaused, true);
+
+    // Human activity on ANY member session resets the circuit breaker
+    q.setHuman.run(baseTs + 10_000, c.id);
+    assert.equal(projectBudgetPause(b.id, a.id).paused, false);
+    assert.equal(await holdUp(liveA, blocked), '');
+    assert.deepEqual(
+      nextBatch(a.id, false).map((m) => m.uid),
+      [blocked.uid],
+    );
+  } finally {
+    notices.off('notice', onNotice);
+    setProjectSessionOpsForTest();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('agent CLI handlers: team, broadcast permissions, report notice, tasks, and KV info vault + VAULT.md security', async () => {
+  installMockSessions();
+  const user = makeUser();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-cli-'));
+  // Initialize a real git repo in workDir to test .git/info/exclude protection
+  const gitInit = spawnSync('git', ['init', '-q', workDir]);
+  assert.equal(gitInit.status, 0);
+
+  const seenNotices: Notice[] = [];
+  const onNotice = (n: Notice) => seenNotices.push(n);
+  notices.on('notice', onNotice);
+
+  try {
+    const detail = await createProject(user, {
+      name: 'AI实验平台',
+      goal: '搭建模型评测与训练看板',
+      hostId: localHostId,
+      cwd: workDir,
+      members: [
+        { roleKey: 'pm', roleTitle: '项目经理', agent: 'agy', useWorktree: false },
+        { roleKey: 'architect', roleTitle: '架构师', agent: 'claude', useWorktree: false },
+        { roleKey: 'dev', roleTitle: '后端开发', agent: 'claude', useWorktree: false },
+        { roleKey: 'info', roleTitle: '信息管理员', agent: 'agy', useWorktree: false },
+      ],
+    });
+    const pmSess = q.sessionById.get(detail.members.find((m) => m.roleKey === 'pm')!.sessionId!)!;
+    const archSess = q.sessionById.get(detail.members.find((m) => m.roleKey === 'architect')!.sessionId!)!;
+    const devSess = q.sessionById.get(detail.members.find((m) => m.roleKey === 'dev')!.sessionId!)!;
+    const infoSess = q.sessionById.get(detail.members.find((m) => m.roleKey === 'info')!.sessionId!)!;
+
+    // 1. agentTeam
+    const team = agentTeam(pmSess);
+    assert.equal(team.members.length, 4);
+    assert.match(team.text, /项目经理（你自己）/);
+    assert.match(team.text, /信息管理员/);
+
+    // 2. agentBroadcast role permissions
+    assert.throws(() => agentBroadcast(devSess, '大家看下'), /只有项目经理/);
+    const bcPm = agentBroadcast(pmSess, '今晚 8 点对齐接口');
+    assert.equal(bcPm.sent, 3);
+    const bcArch = agentBroadcast(archSess, '统一使用 zod 校验入参');
+    assert.equal(bcArch.sent, 3);
+
+    // 3. agentReport emits report notice with projectId
+    const rep = agentReport(pmSess, '第一阶段接口联调完成，准备进入压测', '阶段里程碑');
+    assert.equal(rep.ok, true);
+    assert.ok(rep.notice);
+    assert.equal(rep.notice!.kind, 'report');
+    assert.equal(rep.notice!.projectId, detail.id);
+    assert.ok(seenNotices.some((n) => n.kind === 'report' && n.projectId === detail.id && n.title === '阶段里程碑'));
+
+    // 4. agentTasks (add/list/update/done)
+    const added = agentTasks(pmSess, 'add', { title: '实现向量检索', to: '后端开发', priority: 'high', desc: 'QPS > 500' });
+    assert.ok(added.task);
+    assert.equal(added.task!.assigneeTitle, '后端开发');
+    assert.equal(added.task!.priority, 'high');
+    const listed = agentTasks(devSess, 'list', {});
+    assert.equal(listed.tasks!.length, 1);
+    assert.match(listed.text, /实现向量检索/);
+    const upd = agentTasks(devSess, 'update', { id: added.task!.id, status: 'review' });
+    assert.equal(upd.task!.status, 'review');
+    const done = agentTasks(pmSess, 'done', { id: added.task!.id });
+    assert.equal(done.task!.status, 'done');
+
+    // 5. Project KV Vault (web API + agentInfo CLI)
+    const kvWeb = upsertProjectKv(user, detail.id, {
+      key: 'GPU_HOST_IP',
+      value: '10.0.8.42',
+      category: '服务器',
+      note: 'A100 训练机',
+      sensitive: false,
+    });
+    assert.equal(kvWeb.key, 'GPU_HOST_IP');
+    assert.equal(kvWeb.value, '10.0.8.42');
+
+    const setSecret = agentInfo(infoSess, 'set', {
+      key: 'OPENAI_API_KEY',
+      value: 'sk-test-secret-9876543210',
+      category: '密钥',
+      note: '评测专用 Key',
+      secret: '1',
+    });
+    assert.equal(setSecret.item!.sensitive, true);
+
+    // Case-insensitive upsert updates existing entry rather than duplicating
+    agentInfo(infoSess, 'set', { key: 'openai_api_key', value: 'sk-updated-1234567890' });
+    const infoList = agentInfo(devSess, 'list', {});
+    assert.equal(infoList.items!.length, 2);
+    assert.match(infoList.text, /10\.0\.8\.42/);
+    assert.doesNotMatch(infoList.text, /sk-updated-1234567890/, 'sensitive value must be masked in list');
+    assert.match(infoList.text, /sk\*\*\*90/);
+
+    // `tw info get` returns full exact value
+    const infoGet = agentInfo(devSess, 'get', { key: 'OPENAI_API_KEY' });
+    assert.equal(infoGet.item!.value, 'sk-updated-1234567890');
+    assert.match(infoGet.text, /sk-updated-1234567890/);
+
+    // renderVaultMd & syncProjectDocs write files, chmod 600 VAULT.md, and exclude .tw-project/ in .git/info/exclude
+    const vaultMd = renderVaultMd(q.projectById.get(detail.id)!, q.projectKv.all(detail.id));
+    assert.match(vaultMd, /GPU_HOST_IP/);
+    assert.match(vaultMd, /sk-updated-1234567890/);
+
+    await syncProjectDocs(detail.id);
+    const projDir = path.join(workDir, '.tw-project');
+    assert.ok(fs.existsSync(path.join(projDir, 'PROJECT.md')));
+    assert.ok(fs.existsSync(path.join(projDir, 'BOARD.md')));
+    const vaultFile = path.join(projDir, 'VAULT.md');
+    assert.ok(fs.existsSync(vaultFile));
+    assert.equal(fs.statSync(vaultFile).mode & 0o777, 0o600, 'VAULT.md must be chmod 600');
+    assert.match(fs.readFileSync(vaultFile, 'utf8'), /sk-updated-1234567890/);
+
+    const excludeFile = path.join(workDir, '.git', 'info', 'exclude');
+    assert.ok(fs.existsSync(excludeFile));
+    assert.match(fs.readFileSync(excludeFile, 'utf8'), /^\.tw-project\/$/m);
+
+    // Git status must not show .tw-project as untracked
+    const gitStatus = spawnSync('git', ['-C', workDir, 'status', '--porcelain'], { encoding: 'utf8' });
+    assert.equal(gitStatus.stdout.trim(), '');
+
+    // Delete via agentInfo & web deleteProjectKv
+    const delRes = agentInfo(infoSess, 'del', { key: 'OPENAI_API_KEY' });
+    assert.equal(delRes.ok, true);
+    assert.throws(() => agentInfo(devSess, 'get', { key: 'OPENAI_API_KEY' }), /没有/);
+
+    const remaining = getProjectDetail(user, detail.id).kv;
+    assert.equal(remaining.length, 1);
+    assert.deepEqual(deleteProjectKv(user, detail.id, remaining[0].id), { ok: true });
+    assert.equal(getProjectDetail(user, detail.id).kv.length, 0);
+  } finally {
+    notices.off('notice', onNotice);
+    setProjectSessionOpsForTest();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('TW_SCRIPT passes bash -n and documents team/broadcast/report/task/info commands', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-cli-proj-'));
+  const f = path.join(dir, 'tw');
+  try {
+    fs.writeFileSync(f, TW_SCRIPT);
+    const check = spawnSync('bash', ['-n', f], { encoding: 'utf8' });
+    assert.equal(check.status, 0, check.stderr);
+    const help = spawnSync('bash', [f, '--help'], { encoding: 'utf8' });
+    assert.equal(help.status, 0);
+    for (const kw of ['tw team', 'tw broadcast', 'tw report', 'tw task', 'tw info']) {
+      assert.ok(help.stdout.includes(kw), `help missing ${kw}`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

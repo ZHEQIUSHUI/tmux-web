@@ -5,6 +5,7 @@ import type { Host } from './host.js';
 import { backend, getLive, hub, mailUnread, type LiveSession } from './sessions.js';
 import { push } from './notify.js';
 import { TW_SCRIPT } from './mail-cli.js';
+import { projectBudgetPause } from './projects.js';
 import { codexTranscript, readFull, readPage, searchLog, type ChatItem } from './transcript.js';
 
 /**
@@ -556,6 +557,10 @@ function exchanged(m: MailRow): number {
 /** Why a message can't be typed in right now, or '' if it can. */
 export async function holdUp(live: Pick<LiveSession, 'row' | 'alive' | 'status' | 'typedAt' | 'screen'>, m: MailRow): Promise<string> {
   const id = live.row.id;
+  if (m.to_id) {
+    const projPause = projectBudgetPause(m.from_id, m.to_id);
+    if (projPause.paused) return projPause.reason || '项目协作已暂停';
+  }
   const rounds = roundsUp(m);
   if (rounds) return `已经来回 ${rounds} 轮，等你同意后继续`;
   if (!live.alive || !live.screen || !['idle', 'busy', 'waiting'].includes(live.status)) return '会话没有连上';
@@ -594,7 +599,7 @@ const answering = (id: number) => q.openAsks.all(id).some((a) => Date.now() - (a
  * reply to the prompt is its answer.
  */
 export function nextBatch(id: number, busy: boolean): MailRow[] {
-  const free = q.mailQueued.all(id).filter((m) => !held.has(m.uid) && !roundsUp(m));
+  const free = q.mailQueued.all(id).filter((m) => !held.has(m.uid) && !roundsUp(m) && !(m.to_id && projectBudgetPause(m.from_id, m.to_id).paused));
   const urgent = free.filter((m) => m.urgent);
   const out: MailRow[] = [];
   let size = 0;
@@ -625,8 +630,10 @@ async function pumpOnce(id: number) {
   const live = getLive(id);
   if (!live) return;
   for (const m of q.mailQueued.all(id)) {
+    if (held.has(m.uid)) continue;
+    if (m.to_id && projectBudgetPause(m.from_id, m.to_id).paused) continue;
     const rounds = roundsUp(m);
-    if (!rounds || held.has(m.uid) || told.has(m.uid)) continue;
+    if (!rounds || told.has(m.uid)) continue;
     told.add(m.uid);
     push({ sessionId: id, kind: 'auto', title: 'agent 对话已暂停', text: `「${m.from_name}」和「${m.to_name}」已经来回 ${rounds} 轮，打开会话点「继续」才会接着聊。上限可以在「设置 → agent 互发消息」里改` });
   }
@@ -696,7 +703,7 @@ export async function waitingFor(id: number) {
       text: m.text.slice(0, 4000),
       at: m.created_at,
       why: live ? await holdUp(live, m) : '会话没有连上',
-      paused: roundsUp(m) > 0,
+      paused: roundsUp(m) > 0 || (m.to_id ? projectBudgetPause(m.from_id, m.to_id).paused : false),
       sent: false,
     })),
   );
@@ -714,6 +721,11 @@ export async function sendNow(id: number, uid: string) {
 export function allowMore(id: number) {
   q.setHuman.run(Date.now(), id);
   hub.emit('human', id);
+}
+
+/** Nudge queued mails for a session (used when a project resumes or a teammate gets human input). */
+export function resumeSessionMail(sessionId: number) {
+  if (q.mailQueued.all(sessionId).length) later(sessionId, 300);
 }
 
 // ---------- the `tw` command on the hosts ----------

@@ -1,0 +1,2106 @@
+import {
+  db,
+  freeName,
+  q,
+  type MailRow,
+  type ProjectEventKind,
+  type ProjectEventRow,
+  type ProjectKvRow,
+  type ProjectMemberRow,
+  type ProjectRoleKey,
+  type ProjectRow,
+  type ProjectStatus,
+  type ProjectTaskPriority,
+  type ProjectTaskRow,
+  type ProjectTaskStatus,
+  type SessionRow,
+  type UserRow,
+} from './db.js';
+import { getHost } from './host.js';
+import { HttpError } from './http.js';
+import { dispatch, pump, resumeSessionMail, send as sendMail } from './mail.js';
+import { push } from './notify.js';
+import type { AgentStatus } from './screen.js';
+import {
+  accessOf,
+  backend,
+  canManageSession,
+  canUseHost,
+  createSession,
+  deleteSession,
+  getLive,
+  hub,
+  normalizeSessionCwd,
+  resolveSessionCwd,
+  updateSessionAutoContinue,
+} from './sessions.js';
+
+// ---------- public view types (mirror src/web/api.ts) ----------
+
+export interface ProjectRolePreset {
+  key: ProjectRoleKey;
+  title: string;
+  badge: string;
+  defaultAgent: 'agy' | 'claude' | 'codex';
+  defaultWorktree: boolean;
+  duty: string;
+}
+
+export interface ProjectTemplate {
+  id: string;
+  name: string;
+  desc: string;
+  members: {
+    roleKey: ProjectRoleKey;
+    roleTitle: string;
+    agent: 'agy' | 'claude' | 'codex';
+    useWorktree: boolean;
+    worktreeBranch?: string;
+    duty: string;
+  }[];
+}
+
+export interface ProjectMemberInfo {
+  id: number;
+  projectId: number;
+  sessionId: number | null;
+  sessionName: string;
+  roleKey: ProjectRoleKey;
+  roleTitle: string;
+  duty: string;
+  agent: 'agy' | 'claude' | 'codex';
+  args: string;
+  worktreeBranch: string;
+  status: AgentStatus;
+  activityAt: number;
+  position: number;
+}
+
+export interface ProjectTask {
+  id: number;
+  projectId: number;
+  title: string;
+  description: string;
+  status: ProjectTaskStatus;
+  priority: ProjectTaskPriority;
+  assigneeMemberId: number | null;
+  assigneeTitle: string;
+  branch: string;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ProjectEvent {
+  id: number;
+  projectId: number;
+  kind: ProjectEventKind;
+  title: string;
+  content: string;
+  fromName: string;
+  targets: string[];
+  createdAt: number;
+}
+
+export interface ProjectTimelineEntry {
+  key: string;
+  source: 'event' | 'mail';
+  kind: ProjectEventKind | 'mail';
+  title: string;
+  from: string;
+  fromId?: number | null;
+  to?: string;
+  toId?: number | null;
+  targets?: string[];
+  text: string;
+  status?: string;
+  ask?: boolean;
+  at: number;
+}
+
+export interface ProjectKvEntry {
+  id: number;
+  projectId: number;
+  key: string;
+  value: string;
+  category: string;
+  note: string;
+  sensitive: boolean;
+  updatedBy: string;
+  updatedAt: number;
+}
+
+export interface ProjectSummary {
+  id: number;
+  name: string;
+  goal: string;
+  hostId: number;
+  hostName: string;
+  cwd: string;
+  baseBranch: string;
+  folderId: number | null;
+  status: ProjectStatus;
+  maxRounds: number;
+  pmHeartbeatMin: number;
+  createdAt: number;
+  updatedAt: number;
+  memberCount: number;
+  busyCount: number;
+  waitingCount: number;
+  openTasks: number;
+  doneTasks: number;
+  members: { id: number; sessionId: number | null; roleKey: ProjectRoleKey; roleTitle: string; status: AgentStatus }[];
+}
+
+export interface ProjectDetail extends ProjectSummary {
+  members: ProjectMemberInfo[];
+  tasks: ProjectTask[];
+  kv: ProjectKvEntry[];
+  timeline: ProjectTimelineEntry[];
+  roundsUsed: number;
+  budgetPaused: boolean;
+}
+
+// ---------- presets & templates ----------
+
+export const ROLE_PRESETS: ProjectRolePreset[] = [
+  {
+    key: 'pm',
+    title: '项目/产品经理',
+    badge: 'PM',
+    defaultAgent: 'agy',
+    defaultWorktree: false,
+    duty: '负责需求拆解、进度统筹、看板维护（tw task）、风险预警与向用户阶段性汇报（tw report）。原则上不直接修改业务代码，而是协调开发与测试、组织讨论收敛方案，并确保每项任务都有明确验收标准。',
+  },
+  {
+    key: 'architect',
+    title: '架构师/Reviewer',
+    badge: '架构',
+    defaultAgent: 'claude',
+    defaultWorktree: false,
+    duty: '负责系统架构设计、关键接口契约、代码 Review 与技术方案把关。发现高风险设计或潜在缺陷时，通过 tw send 给出可执行修改建议，必要时通过 tw broadcast 同步技术规范。',
+  },
+  {
+    key: 'dev',
+    title: '开发工程师',
+    badge: '开发',
+    defaultAgent: 'claude',
+    defaultWorktree: true,
+    duty: '负责在独立 Git Worktree 分支上按任务看板实现功能与修复缺陷。开工前确认需求与接口契约，完成后自测并更新任务状态为 review，主动通过 tw send 通知架构师/QA 验收。',
+  },
+  {
+    key: 'qa',
+    title: '测试工程师',
+    badge: '测试',
+    defaultAgent: 'codex',
+    defaultWorktree: false,
+    duty: '负责编写测试用例、执行回归验证、复现并定位 Bug。验收通过后通过 tw task done 结单并告知 PM；发现缺陷时附带复现步骤与关键日志通过 tw send 反馈给对应开发。',
+  },
+  {
+    key: 'ui',
+    title: 'UI/交互体验',
+    badge: 'UI',
+    defaultAgent: 'agy',
+    defaultWorktree: true,
+    duty: '负责前端页面结构、视觉层次、交互细节与响应式体验打磨，在独立分支完成实现并确保构建与样式无回归，完成后通知 QA 与 PM 验收。',
+  },
+  {
+    key: 'ops',
+    title: '运维/实验监控',
+    badge: '运维',
+    defaultAgent: 'codex',
+    defaultWorktree: false,
+    duty: '负责构建部署、环境配置、训练/实验任务监控、日志与资源排查。发现异常指标、OOM 或失败任务时第一时间定位原因并通过 tw send 通知相关成员与 PM。',
+  },
+  {
+    key: 'research',
+    title: '调研员',
+    badge: '调研',
+    defaultAgent: 'agy',
+    defaultWorktree: false,
+    duty: '负责资料检索、竞品/文献分析、技术选型对比与实验方案调研，将结构化结论沉淀到项目文档并通过 tw send 同步给 PM 与架构师。',
+  },
+  {
+    key: 'info',
+    title: '信息管理员',
+    badge: '信息库',
+    defaultAgent: 'agy',
+    defaultWorktree: false,
+    duty: '负责维护项目的关键持久化信息（IP、端口、主机名、API Key/Token、账号密码、环境路径、接口约定与踩坑记录），通过 tw info set/get/list/del 及时沉淀到项目信息库；当其他成员经历 /compact 或重启丢失上下文时，快速准确地回复他们的查询，并提醒团队不要把密钥提交到 Git。',
+  },
+  {
+    key: 'custom',
+    title: '自定义角色',
+    badge: '自定义',
+    defaultAgent: 'agy',
+    defaultWorktree: false,
+    duty: '按项目目标与分配的任务协作推进工作，使用 tw team 查看队友、tw task 更新进度、tw info 查阅项目共享信息，遇到阻塞及时通过 tw send 同步 PM。',
+  },
+];
+
+const presetByKey = new Map<ProjectRoleKey, ProjectRolePreset>(ROLE_PRESETS.map((r) => [r.key, r]));
+const presetDuty = (key: ProjectRoleKey) => presetByKey.get(key)!.duty;
+
+export const PROJECT_TEMPLATES: ProjectTemplate[] = [
+  {
+    id: 'lean3',
+    name: '精简 3 人组',
+    desc: 'PM + 开发 + 测试，适合日常中小型功能迭代与快速闭环',
+    members: [
+      { roleKey: 'pm', roleTitle: '项目经理', agent: 'agy', useWorktree: false, duty: presetDuty('pm') },
+      { roleKey: 'dev', roleTitle: '开发工程师', agent: 'claude', useWorktree: true, worktreeBranch: 'feat/dev', duty: presetDuty('dev') },
+      { roleKey: 'qa', roleTitle: '测试工程师', agent: 'codex', useWorktree: false, duty: presetDuty('qa') },
+    ],
+  },
+  {
+    id: 'fullstack5',
+    name: '全栈研发组',
+    desc: 'PM + 架构师 + 前端开发 + 后端开发 + QA + 信息管理员，适合完整产品研发',
+    members: [
+      { roleKey: 'pm', roleTitle: '项目经理', agent: 'agy', useWorktree: false, duty: presetDuty('pm') },
+      { roleKey: 'architect', roleTitle: '架构师', agent: 'claude', useWorktree: false, duty: presetDuty('architect') },
+      { roleKey: 'ui', roleTitle: '前端开发', agent: 'agy', useWorktree: true, worktreeBranch: 'feat/frontend', duty: presetDuty('ui') },
+      { roleKey: 'dev', roleTitle: '后端开发', agent: 'claude', useWorktree: true, worktreeBranch: 'feat/backend', duty: presetDuty('dev') },
+      { roleKey: 'qa', roleTitle: '测试工程师', agent: 'codex', useWorktree: false, duty: presetDuty('qa') },
+      { roleKey: 'info', roleTitle: '信息管理员', agent: 'agy', useWorktree: false, duty: presetDuty('info') },
+    ],
+  },
+  {
+    id: 'ml-lab',
+    name: '模型/实验研发组',
+    desc: 'PM + 算法开发 + 实验监控 + 调研员 + 信息管理员，适合训练调优与算法迭代',
+    members: [
+      { roleKey: 'pm', roleTitle: '实验统筹 PM', agent: 'agy', useWorktree: false, duty: presetDuty('pm') },
+      { roleKey: 'dev', roleTitle: '算法开发', agent: 'claude', useWorktree: true, worktreeBranch: 'exp/algo', duty: presetDuty('dev') },
+      { roleKey: 'ops', roleTitle: '实验监控', agent: 'codex', useWorktree: false, duty: presetDuty('ops') },
+      { roleKey: 'research', roleTitle: '调研员', agent: 'agy', useWorktree: false, duty: presetDuty('research') },
+      { roleKey: 'info', roleTitle: '信息管理员', agent: 'agy', useWorktree: false, duty: presetDuty('info') },
+    ],
+  },
+  {
+    id: 'custom',
+    name: '自定义空白团队',
+    desc: '从空白开始，自由挑选角色、模型与 Worktree 配置',
+    members: [],
+  },
+];
+
+export function getProjectPresets() {
+  return { roles: ROLE_PRESETS, templates: PROJECT_TEMPLATES };
+}
+
+// ---------- testability hooks ----------
+
+const defaultSessionOps = {
+  createSession,
+  deleteSession,
+  resolveSessionCwd,
+  updateSessionAutoContinue,
+};
+let sessionOps = { ...defaultSessionOps };
+
+/** Test-only hook to avoid spawning real tmux processes in unit tests. */
+export function setProjectSessionOpsForTest(overrides?: Partial<typeof defaultSessionOps>) {
+  sessionOps = overrides ? { ...defaultSessionOps, ...overrides } : { ...defaultSessionOps };
+}
+
+// ---------- validation & formatting helpers ----------
+
+const VALID_ROLES = new Set<ProjectRoleKey>(['pm', 'architect', 'dev', 'qa', 'ui', 'ops', 'research', 'info', 'custom']);
+const VALID_AGENTS = new Set<'agy' | 'claude' | 'codex'>(['agy', 'claude', 'codex']);
+const VALID_STATUSES = new Set<ProjectStatus>(['active', 'paused', 'archived']);
+const VALID_TASK_STATUSES = new Set<ProjectTaskStatus>(['todo', 'doing', 'review', 'blocked', 'done']);
+const VALID_TASK_PRIORITIES = new Set<ProjectTaskPriority>(['high', 'medium', 'low']);
+
+const STATUS_ZH: Record<string, string> = {
+  idle: '空闲',
+  busy: '运行中',
+  waiting: '等用户确认',
+  offline: '离线',
+  dead: '已结束',
+  starting: '启动中',
+};
+
+const TASK_STATUS_ZH: Record<ProjectTaskStatus, string> = {
+  todo: '待办',
+  doing: '进行中',
+  review: '待验收',
+  blocked: '阻塞',
+  done: '已完成',
+};
+
+const TASK_PRIORITY_ZH: Record<ProjectTaskPriority, string> = {
+  high: '高',
+  medium: '中',
+  low: '低',
+};
+
+const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+function sanitizeShortProj(name: string): string {
+  const s = name
+    .replace(/[\r\n\t/\\]+/g, ' ')
+    .replace(/\s+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 16);
+  return s || 'proj';
+}
+
+function branchSlug(roleKey: string, idx: number): string {
+  const s = roleKey.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return `${s || 'role'}-${idx + 1}`;
+}
+
+function parseTargets(raw: string): string[] {
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.map((x) => String(x)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function memberStatus(sessionId: number | null): AgentStatus {
+  if (!sessionId) return 'dead';
+  return getLive(sessionId)?.status ?? 'dead';
+}
+
+function formatEvent(e: ProjectEventRow): ProjectEvent {
+  return {
+    id: e.id,
+    projectId: e.project_id,
+    kind: e.kind,
+    title: e.title,
+    content: e.content,
+    fromName: e.from_name,
+    targets: parseTargets(e.targets),
+    createdAt: e.created_at,
+  };
+}
+
+function formatTask(t: ProjectTaskRow, memberTitles: Map<number, string>): ProjectTask {
+  return {
+    id: t.id,
+    projectId: t.project_id,
+    title: t.title,
+    description: t.description,
+    status: t.status,
+    priority: t.priority,
+    assigneeMemberId: t.assignee_member_id,
+    assigneeTitle: t.assignee_member_id ? (memberTitles.get(t.assignee_member_id) ?? '') : '',
+    branch: t.branch,
+    createdBy: t.created_by,
+    createdAt: t.created_at,
+    updatedAt: t.updated_at,
+  };
+}
+
+function formatKv(r: ProjectKvRow): ProjectKvEntry {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    key: r.key,
+    value: r.value,
+    category: r.category,
+    note: r.note,
+    sensitive: !!r.sensitive,
+    updatedBy: r.updated_by,
+    updatedAt: r.updated_at,
+  };
+}
+
+function maskSecret(v: string): string {
+  if (v.length <= 6) return '******';
+  return `${v.slice(0, 2)}***${v.slice(-2)}`;
+}
+
+// ---------- access control ----------
+
+export function projectFor(user: UserRow, id: number | string): ProjectRow {
+  const row = q.projectById.get(Number(id));
+  if (!row) throw new HttpError(404, '项目不存在');
+  const allowed = row.owner_id === user.id || (user.role === 'admin' && !!user.see_all_sessions);
+  if (!allowed) throw new HttpError(403, '无权访问该项目');
+  return row;
+}
+
+// ---------- project budget / circuit breaker ----------
+
+const budgetNotified = new Map<number, number>();
+
+function projectBudgetUsage(proj: ProjectRow, members = q.projectMembers.all(proj.id)): { since: number; count: number; sessionIds: number[] } {
+  const sessionIds = members.map((m) => m.session_id).filter((id): id is number => id !== null);
+  if (!sessionIds.length) return { since: 0, count: 0, sessionIds };
+
+  let since = 0;
+  for (const sid of sessionIds) {
+    const h = q.sessionById.get(sid)?.human_at ?? 0;
+    if (h > since) since = h;
+  }
+  const lastUserEv = db
+    .prepare<[number], { t: number | null }>(
+      `select max(created_at) as t from project_events
+       where project_id = ? and (
+         kind = 'system'
+         or (kind in ('meeting', 'broadcast') and from_name = '用户')
+       )`,
+    )
+    .get(proj.id);
+  if (lastUserEv?.t && lastUserEv.t > since) since = lastUserEv.t;
+
+  const placeholders = sessionIds.map(() => '?').join(',');
+  const row = db
+    .prepare(
+      `select count(*) as n from agent_mail
+       where status = 'sent' and sent_at > ?
+         and from_id in (${placeholders})
+         and to_id in (${placeholders})`,
+    )
+    .get(since, ...sessionIds, ...sessionIds) as { n: number };
+
+  return { since, count: row?.n ?? 0, sessionIds };
+}
+
+/**
+ * Project-level pause and inter-agent round budget circuit breaker.
+ * Called by mail.ts before delivering an inter-agent message.
+ */
+export function projectBudgetPause(fromSessionId: number | null, toSessionId: number): { paused: boolean; reason?: string; projectId?: number } {
+  if (fromSessionId === null) return { paused: false };
+  const toMember = q.projectMemberBySession.get(toSessionId);
+  if (!toMember) return { paused: false };
+  const fromMember = q.projectMemberBySession.get(fromSessionId);
+  if (!fromMember || fromMember.project_id !== toMember.project_id) return { paused: false };
+
+  const proj = q.projectById.get(toMember.project_id);
+  if (!proj) return { paused: false };
+
+  if (proj.status === 'paused') {
+    return { paused: true, reason: `项目「${proj.name}」已暂停`, projectId: proj.id };
+  }
+
+  if (proj.max_rounds > 0) {
+    const { since, count } = projectBudgetUsage(proj);
+    if (count >= proj.max_rounds) {
+      if (budgetNotified.get(proj.id) !== since) {
+        budgetNotified.set(proj.id, since);
+        push({
+          sessionId: toSessionId,
+          projectId: proj.id,
+          kind: 'waiting',
+          title: `项目「${proj.name}」触发协作轮次熔断`,
+          text: `成员已连续互发 ${count} 条消息（上限 ${proj.max_rounds}），已暂停等待你确认继续`,
+        });
+      }
+      return {
+        paused: true,
+        reason: `项目内连续协作已达 ${proj.max_rounds} 条上限，等待用户确认`,
+        projectId: proj.id,
+      };
+    }
+  }
+
+  return { paused: false };
+}
+
+// When the user types in any member session, unblock queued mails for all members in that project.
+hub.on('human', (id: number) => {
+  const mem = q.projectMemberBySession.get(id);
+  if (!mem) return;
+  for (const m of q.projectMembers.all(mem.project_id)) {
+    if (m.session_id && m.session_id !== id) resumeSessionMail(m.session_id);
+  }
+});
+
+// ---------- queries: list & detail ----------
+
+function buildSummary(proj: ProjectRow, hostNames: Map<number, string>): ProjectSummary {
+  const members = q.projectMembers.all(proj.id);
+  const tasks = q.projectTasks.all(proj.id);
+  let busyCount = 0;
+  let waitingCount = 0;
+  const miniMembers = members.map((m) => {
+    const status = memberStatus(m.session_id);
+    if (status === 'busy') busyCount++;
+    else if (status === 'waiting') waitingCount++;
+    return {
+      id: m.id,
+      sessionId: m.session_id,
+      roleKey: m.role_key,
+      roleTitle: m.role_title,
+      status,
+    };
+  });
+  let openTasks = 0;
+  let doneTasks = 0;
+  for (const t of tasks) {
+    if (t.status === 'done') doneTasks++;
+    else openTasks++;
+  }
+  return {
+    id: proj.id,
+    name: proj.name,
+    goal: proj.goal,
+    hostId: proj.host_id,
+    hostName: hostNames.get(proj.host_id) ?? '?',
+    cwd: proj.cwd,
+    baseBranch: proj.base_branch,
+    folderId: proj.folder_id,
+    status: proj.status,
+    maxRounds: proj.max_rounds,
+    pmHeartbeatMin: proj.pm_heartbeat_min,
+    createdAt: proj.created_at,
+    updatedAt: proj.updated_at,
+    memberCount: members.length,
+    busyCount,
+    waitingCount,
+    openTasks,
+    doneTasks,
+    members: miniMembers,
+  };
+}
+
+export function listProjects(user: UserRow): ProjectSummary[] {
+  const hostNames = new Map(q.hosts.all().map((h) => [h.id, h.name]));
+  const rows = user.role === 'admin' && user.see_all_sessions ? q.projectsAll.all() : q.projectsOf.all(user.id);
+  return rows.map((p) => buildSummary(p, hostNames));
+}
+
+export function getProjectDetail(user: UserRow, projectId: number): ProjectDetail {
+  const proj = projectFor(user, projectId);
+  const hostNames = new Map(q.hosts.all().map((h) => [h.id, h.name]));
+  const summary = buildSummary(proj, hostNames);
+  const memberRows = q.projectMembers.all(proj.id);
+  const memberTitles = new Map(memberRows.map((m) => [m.id, m.role_title]));
+
+  const members: ProjectMemberInfo[] = memberRows.map((m) => {
+    const sess = m.session_id ? q.sessionById.get(m.session_id) : undefined;
+    const live = m.session_id ? getLive(m.session_id) : undefined;
+    return {
+      id: m.id,
+      projectId: m.project_id,
+      sessionId: m.session_id,
+      sessionName: sess?.name ?? '',
+      roleKey: m.role_key,
+      roleTitle: m.role_title,
+      duty: m.duty,
+      agent: m.agent,
+      args: m.args,
+      worktreeBranch: m.worktree_branch,
+      status: live?.status ?? 'dead',
+      activityAt: live?.activityAt || sess?.created_at || m.created_at,
+      position: m.position,
+    };
+  });
+
+  const tasks = q.projectTasks.all(proj.id).map((t) => formatTask(t, memberTitles));
+  const kv = q.projectKv.all(proj.id).map(formatKv);
+
+  const eventEntries: ProjectTimelineEntry[] = q.projectEvents.all(proj.id, 120).map((e) => ({
+    key: `event-${e.id}`,
+    source: 'event',
+    kind: e.kind,
+    title: e.title,
+    from: e.from_name,
+    targets: parseTargets(e.targets),
+    text: e.content,
+    at: e.created_at,
+  }));
+
+  const sessionIds = memberRows.map((m) => m.session_id).filter((id): id is number => id !== null);
+  let mailEntries: ProjectTimelineEntry[] = [];
+  if (sessionIds.length) {
+    const placeholders = sessionIds.map(() => '?').join(',');
+    const mailRows = db
+      .prepare(
+        `select * from agent_mail
+         where from_id in (${placeholders}) or to_id in (${placeholders})
+         order by created_at desc, rowid desc limit 120`,
+      )
+      .all(...sessionIds, ...sessionIds) as MailRow[];
+    mailEntries = mailRows.map((m) => ({
+      key: `mail-${m.uid}`,
+      source: 'mail',
+      kind: 'mail',
+      title: '',
+      from: m.from_name,
+      fromId: m.from_id,
+      to: m.to_name,
+      toId: m.to_id,
+      text: m.text,
+      status: m.status,
+      ask: !!m.ask,
+      at: m.created_at,
+    }));
+  }
+
+  const timeline = [...eventEntries, ...mailEntries]
+    .sort((a, b) => (a.at !== b.at ? a.at - b.at : a.key.localeCompare(b.key)))
+    .slice(-120);
+
+  const { count } = projectBudgetUsage(proj, memberRows);
+  const budgetPaused = proj.status === 'paused' || (proj.max_rounds > 0 && count >= proj.max_rounds);
+
+  return {
+    ...summary,
+    members,
+    tasks,
+    kv,
+    timeline,
+    roundsUsed: count,
+    budgetPaused,
+  };
+}
+
+// ---------- docs rendering & host sync ----------
+
+export function renderProjectMd(proj: ProjectRow, members: (ProjectMemberRow & { sessionName?: string })[]): string {
+  const lines = [
+    `# 项目：${proj.name}`,
+    '',
+    `- **状态**：${proj.status}`,
+    `- **工作目录**：\`${proj.cwd}\``,
+    ...(proj.base_branch ? [`- **基准分支**：\`${proj.base_branch}\``] : []),
+    `- **协作熔断阈值**：${proj.max_rounds > 0 ? `连续 ${proj.max_rounds} 条消息` : '不限制'}`,
+    '',
+    '## 项目目标',
+    '',
+    proj.goal || '（暂未填写）',
+    '',
+    '## 团队成员',
+    '',
+    '| 角色 | 会话名 | Agent | 分支 | 职责 |',
+    '| --- | --- | --- | --- | --- |',
+  ];
+  for (const m of members) {
+    const sessName = m.sessionName ?? (m.session_id ? q.sessionById.get(m.session_id)?.name ?? '' : '');
+    const dutyOne = m.duty.replace(/[\r\n|]+/g, ' ').trim();
+    lines.push(`| ${m.role_title} (${m.role_key}) | \`${sessName || '-'}\` | ${m.agent} | ${m.worktree_branch ? `\`${m.worktree_branch}\`` : '-'} | ${dutyOne} |`);
+  }
+  lines.push(
+    '',
+    '## 协作工具（`~/.local/bin/tw`）',
+    '',
+    '- `tw team` — 查看团队成员、在线状态与待办数',
+    '- `tw send <会话名> "内容"` — 给指定队友发消息',
+    '- `tw ask <会话名> "问题"` — 提问并等待回复',
+    '- `tw task list | add | update | done` — 读写项目任务看板（自动同步 `.tw-project/BOARD.md`）',
+    '- `tw info list | get <key> | set <key> <val> | del <key>` — 读写项目持久信息库（自动同步 `.tw-project/VAULT.md`）',
+    '- `tw broadcast "内容"` — 全员广播（仅 PM / 架构师）',
+    '- `tw report --title "标题" "进展"` — 向用户发送重要进展汇报（直接弹窗提醒）',
+    '',
+  );
+  return lines.join('\n');
+}
+
+export function renderBoardMd(proj: ProjectRow, members: ProjectMemberRow[], tasks: ProjectTaskRow[]): string {
+  const titles = new Map(members.map((m) => [m.id, m.role_title]));
+  const counts: Record<ProjectTaskStatus, number> = { todo: 0, doing: 0, review: 0, blocked: 0, done: 0 };
+  for (const t of tasks) counts[t.status] = (counts[t.status] ?? 0) + 1;
+
+  const lines = [
+    `# 任务看板：${proj.name}`,
+    '',
+    `> 进行中 ${counts.doing} · 待验收 ${counts.review} · 阻塞 ${counts.blocked} · 待办 ${counts.todo} · 已完成 ${counts.done}`,
+    '',
+  ];
+
+  const order: ProjectTaskStatus[] = ['doing', 'review', 'blocked', 'todo', 'done'];
+  for (const st of order) {
+    const group = tasks.filter((t) => t.status === st);
+    lines.push(`## ${TASK_STATUS_ZH[st]} (${group.length})`, '');
+    if (!group.length) {
+      lines.push('_暂无_', '');
+      continue;
+    }
+    for (const t of group) {
+      const who = t.assignee_member_id ? titles.get(t.assignee_member_id) || `#${t.assignee_member_id}` : '未指派';
+      const br = t.branch ? ` · 分支 \`${t.branch}\`` : '';
+      const prio = TASK_PRIORITY_ZH[t.priority] ?? t.priority;
+      lines.push(`- **#${t.id}** [${prio}] ${t.title} — 负责人：${who}${br}`);
+      if (t.description) lines.push(`  - ${t.description.replace(/\r?\n/g, '\n    ')}`);
+    }
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+export function renderVaultMd(proj: ProjectRow, kvRows: ProjectKvRow[]): string {
+  const lines = [
+    `# 项目信息库 (VAULT)：${proj.name}`,
+    '',
+    '> **安全提示**：本文件由 tmux-web 自动维护，包含项目共享的 IP、端口、路径、API Key/Token 等持久化信息。`.tw-project/` 已自动加入 `.git/info/exclude`，**严禁**强制提交或推送到 Git 仓库。',
+    '',
+  ];
+  if (!kvRows.length) {
+    lines.push('_当前暂无持久化信息条目。使用 `tw info set <key> <value> [--category 类别] [--note 备注] [--secret]` 添加。_', '');
+  } else {
+    const byCat = new Map<string, ProjectKvRow[]>();
+    for (const r of kvRows) {
+      const cat = r.category || '通用';
+      byCat.set(cat, [...(byCat.get(cat) ?? []), r]);
+    }
+    for (const [cat, list] of byCat) {
+      lines.push(`## ${cat}`, '');
+      for (const r of list) {
+        const tag = r.sensitive ? ' `[敏感]`' : '';
+        const note = r.note ? ` — ${r.note}` : '';
+        if (r.value.includes('\n')) {
+          lines.push(`- **${r.key}**${tag}${note} *(更新：${r.updated_by})*`, '```', r.value, '```');
+        } else {
+          lines.push(`- **${r.key}**${tag}: \`${r.value}\`${note} *(更新：${r.updated_by})*`);
+        }
+      }
+      lines.push('');
+    }
+  }
+  lines.push(
+    '## 常用命令',
+    '',
+    '- `tw info list` — 查看所有信息条目（敏感值默认脱敏显示）',
+    '- `tw info get <key>` — 获取某个条目的完整原文值',
+    '- `tw info set <key> <value> [--category 类别] [--note 备注] [--secret]` — 新增或更新条目',
+    '- `tw info del <key>` — 删除条目',
+    '',
+  );
+  return lines.join('\n');
+}
+
+/**
+ * Best-effort sync of `.tw-project/{PROJECT.md,BOARD.md,VAULT.md}` on the project host.
+ * Ensures `.tw-project/` is excluded in `.git/info/exclude` and `VAULT.md` is chmod 600.
+ */
+export async function syncProjectDocs(projId: number): Promise<void> {
+  const proj = q.projectById.get(projId);
+  if (!proj) return;
+  const host = getHost(proj.host_id);
+  if (!host) return;
+
+  const members = q.projectMembers.all(proj.id);
+  const tasks = q.projectTasks.all(proj.id);
+  const kvRows = q.projectKv.all(proj.id);
+
+  const projB64 = Buffer.from(renderProjectMd(proj, members), 'utf8').toString('base64');
+  const boardB64 = Buffer.from(renderBoardMd(proj, members, tasks), 'utf8').toString('base64');
+  const vaultB64 = Buffer.from(renderVaultMd(proj, kvRows), 'utf8').toString('base64');
+
+  const script = [
+    'p=$1',
+    'case $p in "~") p=$HOME;; "~/"*) p="$HOME/${p#~/}";; esac',
+    'mkdir -p "$p/.tw-project" || exit 1',
+    'd="$p/.tw-project"',
+    'b64dec() { base64 -d 2>/dev/null || base64 -D; }',
+    'printf "%s" "$2" | b64dec > "$d/PROJECT.md.tmp" && mv -f "$d/PROJECT.md.tmp" "$d/PROJECT.md"',
+    'printf "%s" "$3" | b64dec > "$d/BOARD.md.tmp" && mv -f "$d/BOARD.md.tmp" "$d/BOARD.md"',
+    'umask 077',
+    'printf "%s" "$4" | b64dec > "$d/VAULT.md.tmp" && chmod 600 "$d/VAULT.md.tmp" && mv -f "$d/VAULT.md.tmp" "$d/VAULT.md"',
+    'gd=$(git -C "$p" rev-parse --git-common-dir 2>/dev/null || ([ -d "$p/.git" ] && printf "%s" "$p/.git"))',
+    'if [ -n "$gd" ]; then',
+    '  case "$gd" in /*) ;; *) gd="$p/$gd" ;; esac',
+    '  mkdir -p "$gd/info" 2>/dev/null || true',
+    '  ex="$gd/info/exclude"',
+    '  if [ -w "$gd/info" ] && ! grep -qxF ".tw-project/" "$ex" 2>/dev/null; then',
+    '    printf "\\n.tw-project/\\n" >> "$ex"',
+    '  fi',
+    'fi',
+  ].join('\n');
+
+  try {
+    await host.shText(script, [proj.cwd, projB64, boardB64, vaultB64]);
+  } catch {
+    /* host offline or unavailable: best-effort, never fail callers */
+  }
+}
+
+// ---------- onboarding prompt builder ----------
+
+function buildOnboardingPrompt(
+  proj: ProjectRow,
+  me: ProjectMemberRow & { sessionName: string },
+  roster: (ProjectMemberRow & { sessionName: string })[],
+): string {
+  const rosterLines = roster
+    .map((r) => {
+      const selfTag = r.id === me.id ? '（你自己）' : '';
+      const br = r.worktree_branch ? ` | 分支: ${r.worktree_branch}` : '';
+      const cmd = r.id === me.id ? '' : ` | 联系: ~/.local/bin/tw send ${shq(r.sessionName)} '内容'`;
+      return `- ${r.role_title}${selfTag} [${r.role_key}] -> 会话「${r.sessionName}」(${r.agent}${br})${cmd}`;
+    })
+    .join('\n');
+
+  const hasInfoAdmin = roster.some((r) => r.role_key === 'info');
+  const canBroadcast = me.role_key === 'pm' || me.role_key === 'architect';
+
+  const cmdLines = [
+    '- `~/.local/bin/tw team` — 查看团队成员、在线状态与待办任务数',
+    '- `~/.local/bin/tw send <会话名> "内容"` — 给指定队友发消息（异步送达）',
+    '- `~/.local/bin/tw ask <会话名> "问题"` — 向队友提问并等待回复',
+    '- `~/.local/bin/tw task list` / `add <标题> [--to 角色] [--priority high|medium|low] [--desc 说明]` / `update <id> --status doing|review|blocked|done` / `done <id>` — 维护任务看板',
+    '- `~/.local/bin/tw info list` / `get <key>` / `set <key> <value> [--category 类别] [--note 备注] [--secret]` / `del <key>` — 读写项目持久化信息库（IP、端口、密钥、路径等，/compact 或重启丢失上下文后随时查阅！）',
+    ...(canBroadcast ? ['- `~/.local/bin/tw broadcast "内容"` — 向全员广播（你的角色拥有广播权限）'] : []),
+    '- `~/.local/bin/tw report --title "标题" "进展内容"` — 向用户发送重要阶段汇报或决策请求（会弹窗提醒用户）',
+  ];
+
+  return [
+    `你已加入多 Agent 协作项目「${proj.name}」。`,
+    '',
+    `【项目目标】`,
+    proj.goal || '（暂未填写具体目标，请先听取 PM 或用户的进一步指示）',
+    '',
+    `【共享项目文档】`,
+    `- .tw-project/PROJECT.md（项目目标与团队分工）`,
+    `- .tw-project/BOARD.md（实时任务看板）`,
+    `- .tw-project/VAULT.md（项目持久信息库，已自动排除在 Git 外，严禁提交密钥到 Git）`,
+    '',
+    `【你的角色与职责】`,
+    `- 角色：${me.role_title} (${me.role_key})`,
+    ...(me.worktree_branch ? [`- 你的专属 Git Worktree 分支：${me.worktree_branch}`] : []),
+    `- 职责：${me.duty}`,
+    '',
+    `【团队花名册】`,
+    rosterLines,
+    '',
+    `【可用协作命令】`,
+    ...cmdLines,
+    ...(hasInfoAdmin
+      ? ['', '提示：团队内有「信息管理员」负责沉淀密钥/IP/环境配置到信息库。如 /compact 或重启后忘记配置，请优先运行 `tw info list` / `tw info get <key>` 或向信息管理员查询。']
+      : []),
+    '',
+    `【协作规范与边界】`,
+    '1. 严格围绕自身职责与任务看板推进，避免无意义的来回寒暄（系统设有连续消息熔断保护）。',
+    '2. 涉及高风险/不可逆操作或关键产品决策时，不要擅自拍板，请汇总方案后通过 PM 或 `tw report` 请用户确认。',
+    '3. 请先确认你已理解项目目标与职责，并查看工作目录现状；如果是 PM，请准备拆解任务并在看板建立初始任务。',
+  ].join('\n');
+}
+
+// ---------- project CRUD ----------
+
+export interface CreateProjectMemberInput {
+  roleKey?: ProjectRoleKey;
+  roleTitle?: string;
+  duty?: string;
+  agent?: 'agy' | 'claude' | 'codex';
+  args?: string;
+  useWorktree?: boolean;
+  worktreeBranch?: string;
+  autoContinue?: unknown;
+}
+
+export interface CreateProjectInput {
+  name: string;
+  goal?: string;
+  hostId: number;
+  cwd?: string;
+  baseBranch?: string;
+  maxRounds?: number;
+  pmHeartbeatMin?: number;
+  members: CreateProjectMemberInput[];
+}
+
+function normalizeMemberInput(m: CreateProjectMemberInput, idx: number, projId: number) {
+  const roleKey: ProjectRoleKey = VALID_ROLES.has(m.roleKey as ProjectRoleKey) ? (m.roleKey as ProjectRoleKey) : 'custom';
+  const preset = presetByKey.get(roleKey)!;
+  const roleTitle = String(m.roleTitle || preset.title).trim().slice(0, 40) || preset.title;
+  const duty = String(m.duty !== undefined ? m.duty : preset.duty).trim().slice(0, 2000);
+  const agent: 'agy' | 'claude' | 'codex' = VALID_AGENTS.has(m.agent as any) ? (m.agent as 'agy' | 'claude' | 'codex') : preset.defaultAgent;
+  const args = String(m.args || '').replace(/[\r\n]/g, ' ').trim().slice(0, 500);
+  const useWorktree = typeof m.useWorktree === 'boolean' ? m.useWorktree : preset.defaultWorktree;
+  const worktreeBranch = useWorktree ? String(m.worktreeBranch || '').trim().slice(0, 100) || `proj-${projId}-${branchSlug(roleKey, idx)}` : '';
+  return { roleKey, roleTitle, duty, agent, args, useWorktree, worktreeBranch, autoContinue: m.autoContinue };
+}
+
+export async function createProject(user: UserRow, input: CreateProjectInput): Promise<ProjectDetail> {
+  const name = String(input.name || '').trim().slice(0, 60);
+  if (!name) throw new HttpError(400, '项目名称不能为空');
+  const goal = String(input.goal || '').trim().slice(0, 4000);
+  const hostRow = q.hostById.get(Number(input.hostId));
+  if (!hostRow || !canUseHost(user, hostRow)) throw new HttpError(400, '主机无效');
+  if (!Array.isArray(input.members) || input.members.length === 0) throw new HttpError(400, '请至少添加一名团队成员');
+  if (input.members.length > 20) throw new HttpError(400, '团队成员最多 20 人');
+
+  const rawCwd = normalizeSessionCwd(typeof input.cwd === 'string' ? input.cwd : undefined);
+  const hostObj = getHost(hostRow.id);
+  const cwd = hostObj ? await sessionOps.resolveSessionCwd(hostObj, rawCwd).catch(() => rawCwd) : rawCwd;
+  const baseBranch = String(input.baseBranch || '').trim().slice(0, 100);
+  const maxRounds = Number.isFinite(Number(input.maxRounds)) ? Math.min(1000, Math.max(0, Math.round(Number(input.maxRounds)))) : 30;
+  const pmHeartbeatMin = Number.isFinite(Number(input.pmHeartbeatMin)) ? Math.min(1440, Math.max(0, Math.round(Number(input.pmHeartbeatMin)))) : 0;
+
+  const now = Date.now();
+  const folderPos = Math.max(0, ...q.foldersOf.all(user.id).map((f) => f.position + 1));
+  const folderName = `📁 ${name}`.slice(0, 40);
+  const folderId = Number(q.insertFolder.run(user.id, folderName, goal.slice(0, 120), folderPos, now).lastInsertRowid);
+
+  const projId = Number(
+    q.insertProject.run({
+      owner_id: user.id,
+      name,
+      goal,
+      host_id: hostRow.id,
+      cwd,
+      base_branch: baseBranch,
+      folder_id: folderId,
+      status: 'active',
+      max_rounds: maxRounds,
+      pm_heartbeat_min: pmHeartbeatMin,
+      pm_last_ping_at: now,
+      created_at: now,
+      updated_at: now,
+    }).lastInsertRowid,
+  );
+
+  const shortProj = sanitizeShortProj(name);
+  const createdSessions: { sessionId: number; removeWorktree: boolean }[] = [];
+  const roster: (ProjectMemberRow & { sessionName: string })[] = [];
+
+  try {
+    for (let i = 0; i < input.members.length; i++) {
+      const m = normalizeMemberInput(input.members[i], i, projId);
+      const sessName = freeName(user.id, `${shortProj}-${m.roleTitle}`.slice(0, 56));
+      const sess = await sessionOps.createSession(user, {
+        name: sessName,
+        agent: m.agent,
+        hostId: hostRow.id,
+        cwd,
+        args: m.args,
+        groupId: null,
+        share: 'none',
+        worktree: m.useWorktree ? { branch: m.worktreeBranch, base: baseBranch || undefined } : undefined,
+      });
+      createdSessions.push({ sessionId: sess.id, removeWorktree: m.useWorktree });
+
+      const note = `[${name}] ${m.roleTitle}`.slice(0, 500);
+      q.setNote.run(note, sess.id);
+      q.setAgentMail.run(1, sess.id);
+      q.assignFolder.run(user.id, sess.id, folderId);
+      const live = getLive(sess.id);
+      if (live) {
+        live.row.note = note;
+        live.row.agent_mail = 1;
+      }
+      if (m.autoContinue && typeof m.autoContinue === 'object') {
+        sessionOps.updateSessionAutoContinue(sess.id, m.autoContinue);
+      }
+
+      const memberId = Number(
+        q.insertProjectMember.run({
+          project_id: projId,
+          session_id: sess.id,
+          role_key: m.roleKey,
+          role_title: m.roleTitle,
+          duty: m.duty,
+          agent: m.agent,
+          args: m.args,
+          worktree_branch: m.worktreeBranch,
+          position: i,
+          created_at: now,
+        }).lastInsertRowid,
+      );
+      const memberRow = q.projectMemberById.get(memberId)!;
+      roster.push({ ...memberRow, sessionName: sess.name });
+    }
+  } catch (e: any) {
+    // Roll back partially created sessions, folder, and project row.
+    for (const s of createdSessions) {
+      await sessionOps.deleteSession(s.sessionId, { removeWorktree: s.removeWorktree }).catch(() => {});
+    }
+    q.deleteProject.run(projId);
+    q.deleteFolder.run(folderId);
+    throw new HttpError(500, `创建项目成员失败：${e?.message || e}`);
+  }
+
+  const proj = q.projectById.get(projId)!;
+  q.insertProjectEvent.run({
+    project_id: projId,
+    kind: 'system',
+    title: '项目创建',
+    content: `已创建项目「${name}」，共 ${roster.length} 名成员：${roster.map((r) => `${r.role_title}(${r.sessionName})`).join('、')}`,
+    from_name: '系统',
+    targets: JSON.stringify(roster.map((r) => r.sessionName)),
+    created_at: now,
+  });
+
+  // Best-effort docs sync & async onboarding messages (never block HTTP response).
+  void syncProjectDocs(projId);
+  for (const member of roster) {
+    try {
+      const prompt = buildOnboardingPrompt(proj, member, roster);
+      const mail = sendMail({ ownerId: user.id, row: null, label: `项目「${proj.name}」` }, member.sessionName, prompt);
+      void dispatch(mail);
+    } catch {
+      /* ignore onboarding mail failure */
+    }
+  }
+
+  hub.emit('list');
+  return getProjectDetail(user, projId);
+}
+
+export function updateProject(
+  user: UserRow,
+  projectId: number,
+  patch: {
+    name?: string;
+    goal?: string;
+    baseBranch?: string;
+    status?: ProjectStatus;
+    maxRounds?: number;
+    pmHeartbeatMin?: number;
+  },
+): ProjectDetail {
+  const proj = projectFor(user, projectId);
+  const name = typeof patch.name === 'string' && patch.name.trim() ? patch.name.trim().slice(0, 60) : proj.name;
+  const goal = typeof patch.goal === 'string' ? patch.goal.trim().slice(0, 4000) : proj.goal;
+  const baseBranch = typeof patch.baseBranch === 'string' ? patch.baseBranch.trim().slice(0, 100) : proj.base_branch;
+  const status: ProjectStatus = VALID_STATUSES.has(patch.status as ProjectStatus) ? (patch.status as ProjectStatus) : proj.status;
+  const maxRounds =
+    patch.maxRounds !== undefined && Number.isFinite(Number(patch.maxRounds))
+      ? Math.min(1000, Math.max(0, Math.round(Number(patch.maxRounds))))
+      : proj.max_rounds;
+  const pmHeartbeatMin =
+    patch.pmHeartbeatMin !== undefined && Number.isFinite(Number(patch.pmHeartbeatMin))
+      ? Math.min(1440, Math.max(0, Math.round(Number(patch.pmHeartbeatMin))))
+      : proj.pm_heartbeat_min;
+
+  const now = Date.now();
+  q.updateProject.run({
+    id: proj.id,
+    name,
+    goal,
+    base_branch: baseBranch,
+    status,
+    max_rounds: maxRounds,
+    pm_heartbeat_min: pmHeartbeatMin,
+    updated_at: now,
+  });
+
+  if (proj.folder_id && (name !== proj.name || goal !== proj.goal)) {
+    const f = q.folderById.get(proj.folder_id);
+    if (f) q.updateFolder.run(`📁 ${name}`.slice(0, 40), goal.slice(0, 120), f.position, f.id);
+  }
+
+  void syncProjectDocs(proj.id);
+  hub.emit('list');
+  return getProjectDetail(user, proj.id);
+}
+
+export async function deleteProject(user: UserRow, projectId: number, deleteSessions = false): Promise<{ ok: true }> {
+  const proj = projectFor(user, projectId);
+  const members = q.projectMembers.all(proj.id);
+
+  if (deleteSessions) {
+    for (const m of members) {
+      if (!m.session_id) continue;
+      const sess = q.sessionById.get(m.session_id);
+      if (sess && canManageSession(user, sess)) {
+        await sessionOps.deleteSession(m.session_id, { removeWorktree: !!m.worktree_branch }).catch(() => {});
+      }
+    }
+    if (proj.folder_id) {
+      const f = q.folderById.get(proj.folder_id);
+      if (f && f.owner_id === proj.owner_id) q.deleteFolder.run(f.id);
+    }
+  }
+
+  q.deleteProject.run(proj.id);
+  budgetNotified.delete(proj.id);
+  hub.emit('list');
+  return { ok: true };
+}
+
+// ---------- member management ----------
+
+export interface AddMemberInput extends CreateProjectMemberInput {
+  sessionId?: number;
+}
+
+export async function addProjectMember(user: UserRow, projectId: number, input: AddMemberInput): Promise<ProjectDetail> {
+  const proj = projectFor(user, projectId);
+  const existingMembers = q.projectMembers.all(proj.id);
+  if (existingMembers.length >= 20) throw new HttpError(400, '团队成员已达上限（20 人）');
+  const nextPos = existingMembers.length ? Math.max(...existingMembers.map((m) => m.position)) + 1 : 0;
+  const now = Date.now();
+
+  let sess: SessionRow;
+  let roleKey: ProjectRoleKey;
+  let roleTitle: string;
+  let duty: string;
+  let agent: 'agy' | 'claude' | 'codex';
+  let args: string;
+  let worktreeBranch: string;
+
+  if (input.sessionId) {
+    const found = q.sessionById.get(Number(input.sessionId));
+    if (!found || accessOf(user, found) !== 'control') throw new HttpError(404, '会话不存在或无控制权限');
+    if (found.agent === 'bash') throw new HttpError(400, '普通终端会话不能加入项目团队');
+    const bound = q.projectMemberBySession.get(found.id);
+    if (bound) {
+      throw new HttpError(409, bound.project_id === proj.id ? '该会话已在当前项目团队中' : '该会话已属于其他项目');
+    }
+    const m = normalizeMemberInput({ ...input, agent: found.agent, useWorktree: false }, nextPos, proj.id);
+    sess = found;
+    roleKey = m.roleKey;
+    roleTitle = m.roleTitle;
+    duty = m.duty;
+    agent = found.agent;
+    args = found.args;
+    worktreeBranch = String(input.worktreeBranch || '').trim().slice(0, 100);
+
+    q.setAgentMail.run(1, sess.id);
+    if (proj.folder_id) q.assignFolder.run(proj.owner_id, sess.id, proj.folder_id);
+    const live = getLive(sess.id);
+    if (live) live.row.agent_mail = 1;
+  } else {
+    const m = normalizeMemberInput(input, nextPos, proj.id);
+    const shortProj = sanitizeShortProj(proj.name);
+    const sessName = freeName(proj.owner_id, `${shortProj}-${m.roleTitle}`.slice(0, 56));
+    const owner = q.userById.get(proj.owner_id) ?? user;
+    try {
+      sess = await sessionOps.createSession(owner, {
+        name: sessName,
+        agent: m.agent,
+        hostId: proj.host_id,
+        cwd: proj.cwd,
+        args: m.args,
+        groupId: null,
+        share: 'none',
+        worktree: m.useWorktree ? { branch: m.worktreeBranch, base: proj.base_branch || undefined } : undefined,
+      });
+    } catch (e: any) {
+      throw new HttpError(500, `创建成员会话失败：${e?.message || e}`);
+    }
+    const note = `[${proj.name}] ${m.roleTitle}`.slice(0, 500);
+    q.setNote.run(note, sess.id);
+    q.setAgentMail.run(1, sess.id);
+    if (proj.folder_id) q.assignFolder.run(proj.owner_id, sess.id, proj.folder_id);
+    const live = getLive(sess.id);
+    if (live) {
+      live.row.note = note;
+      live.row.agent_mail = 1;
+    }
+    if (m.autoContinue && typeof m.autoContinue === 'object') {
+      sessionOps.updateSessionAutoContinue(sess.id, m.autoContinue);
+    }
+    roleKey = m.roleKey;
+    roleTitle = m.roleTitle;
+    duty = m.duty;
+    agent = m.agent;
+    args = m.args;
+    worktreeBranch = m.worktreeBranch;
+  }
+
+  const memberId = Number(
+    q.insertProjectMember.run({
+      project_id: proj.id,
+      session_id: sess.id,
+      role_key: roleKey,
+      role_title: roleTitle,
+      duty,
+      agent,
+      args,
+      worktree_branch: worktreeBranch,
+      position: nextPos,
+      created_at: now,
+    }).lastInsertRowid,
+  );
+  q.touchProject.run(now, proj.id);
+  q.insertProjectEvent.run({
+    project_id: proj.id,
+    kind: 'system',
+    title: '新增成员',
+    content: `新成员 ${roleTitle}（${sess.name}）已加入项目`,
+    from_name: '系统',
+    targets: JSON.stringify([sess.name]),
+    created_at: now,
+  });
+
+  const allRoster = q.projectMembers.all(proj.id).map((r) => ({
+    ...r,
+    sessionName: r.session_id ? (q.sessionById.get(r.session_id)?.name ?? '') : '',
+  }));
+  const added = allRoster.find((r) => r.id === memberId);
+  if (added) {
+    try {
+      const mail = sendMail(
+        { ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` },
+        sess.name,
+        buildOnboardingPrompt(proj, added, allRoster),
+      );
+      void dispatch(mail);
+    } catch {
+      /* best-effort onboarding */
+    }
+  }
+
+  void syncProjectDocs(proj.id);
+  hub.emit('list');
+  return getProjectDetail(user, proj.id);
+}
+
+export function updateProjectMember(
+  user: UserRow,
+  projectId: number,
+  memberId: number,
+  patch: { roleKey?: ProjectRoleKey; roleTitle?: string; duty?: string; worktreeBranch?: string },
+): ProjectDetail {
+  const proj = projectFor(user, projectId);
+  const member = q.projectMemberById.get(memberId);
+  if (!member || member.project_id !== proj.id) throw new HttpError(404, '成员不存在');
+
+  const roleKey: ProjectRoleKey = VALID_ROLES.has(patch.roleKey as ProjectRoleKey) ? (patch.roleKey as ProjectRoleKey) : member.role_key;
+  const roleTitle = typeof patch.roleTitle === 'string' && patch.roleTitle.trim() ? patch.roleTitle.trim().slice(0, 40) : member.role_title;
+  const duty = typeof patch.duty === 'string' ? patch.duty.trim().slice(0, 2000) : member.duty;
+  const worktreeBranch = typeof patch.worktreeBranch === 'string' ? patch.worktreeBranch.trim().slice(0, 100) : member.worktree_branch;
+
+  q.updateProjectMember.run({
+    id: member.id,
+    role_key: roleKey,
+    role_title: roleTitle,
+    duty,
+    worktree_branch: worktreeBranch,
+  });
+
+  if (member.session_id && roleTitle !== member.role_title) {
+    const note = `[${proj.name}] ${roleTitle}`.slice(0, 500);
+    q.setNote.run(note, member.session_id);
+    const live = getLive(member.session_id);
+    if (live) live.row.note = note;
+  }
+
+  q.touchProject.run(Date.now(), proj.id);
+  void syncProjectDocs(proj.id);
+  hub.emit('list');
+  return getProjectDetail(user, proj.id);
+}
+
+export async function removeProjectMember(user: UserRow, projectId: number, memberId: number, deleteSess = false): Promise<ProjectDetail> {
+  const proj = projectFor(user, projectId);
+  const member = q.projectMemberById.get(memberId);
+  if (!member || member.project_id !== proj.id) throw new HttpError(404, '成员不存在');
+
+  const sess = member.session_id ? q.sessionById.get(member.session_id) : undefined;
+  q.deleteProjectMember.run(member.id);
+
+  if (deleteSess && member.session_id && sess && canManageSession(user, sess)) {
+    await sessionOps.deleteSession(member.session_id, { removeWorktree: !!member.worktree_branch }).catch(() => {});
+  }
+
+  const now = Date.now();
+  q.touchProject.run(now, proj.id);
+  q.insertProjectEvent.run({
+    project_id: proj.id,
+    kind: 'system',
+    title: '移除成员',
+    content: `已将 ${member.role_title}${sess ? `（${sess.name}）` : ''} 移出项目`,
+    from_name: '系统',
+    targets: JSON.stringify(sess ? [sess.name] : []),
+    created_at: now,
+  });
+
+  void syncProjectDocs(proj.id);
+  hub.emit('list');
+  return getProjectDetail(user, proj.id);
+}
+
+// ---------- broadcast / meeting / status / sync-pm ----------
+
+export async function broadcastProject(
+  user: UserRow,
+  projectId: number,
+  input: { mode?: 'meeting' | 'broadcast'; title?: string; text: string; memberIds?: number[]; urgent?: boolean },
+): Promise<{ ok: true; sent: number; event: ProjectEvent; detail: ProjectDetail }> {
+  const proj = projectFor(user, projectId);
+  const mode: 'meeting' | 'broadcast' = input.mode === 'meeting' ? 'meeting' : 'broadcast';
+  const title = String(input.title || '').trim().slice(0, 100);
+  const text = String(input.text || '').trim().slice(0, 10_000);
+  if (!text) throw new HttpError(400, '内容不能为空');
+
+  const members = q.projectMembers.all(proj.id);
+  const idFilter = Array.isArray(input.memberIds) && input.memberIds.length > 0 ? new Set(input.memberIds.map(Number)) : null;
+  const targets = members
+    .filter((m) => m.session_id !== null && (!idFilter || idFilter.has(m.id)))
+    .map((m) => ({ member: m, sess: q.sessionById.get(m.session_id!) }))
+    .filter((x): x is { member: ProjectMemberRow; sess: SessionRow } => !!x.sess);
+
+  if (!targets.length) throw new HttpError(400, '没有可发送的目标成员会话');
+
+  const now = Date.now();
+  for (const { sess } of targets) {
+    q.setHuman.run(now, sess.id);
+    hub.emit('human', sess.id);
+  }
+  if (proj.status === 'paused') {
+    q.setProjectStatus.run('active', now, proj.id);
+    budgetNotified.delete(proj.id);
+  } else {
+    q.touchProject.run(now, proj.id);
+  }
+
+  const formatted =
+    mode === 'meeting'
+      ? `【项目圆桌会议：${title || '专题讨论'}】\n议题：${text}\n\n（请结合各自职责发表意见；请 PM 汇总共识、形成会议纪要并拆解任务到看板，最终通过 tw report 向用户汇报）`
+      : `【项目全员通知${title ? `：${title}` : ''}】\n${text}`;
+
+  const targetNames = targets.map((t) => t.sess.name);
+  const evId = Number(
+    q.insertProjectEvent.run({
+      project_id: proj.id,
+      kind: mode,
+      title: title || (mode === 'meeting' ? '圆桌会议' : '全员广播'),
+      content: text,
+      from_name: '用户',
+      targets: JSON.stringify(targetNames),
+      created_at: now,
+    }).lastInsertRowid,
+  );
+  const evRow = db.prepare<[number], ProjectEventRow>('select * from project_events where id = ?').get(evId)!;
+
+  let sent = 0;
+  for (const { sess } of targets) {
+    if (!sess.agent_mail) continue;
+    try {
+      const mail = sendMail(
+        { ownerId: proj.owner_id, row: null, label: mode === 'meeting' ? `项目会议「${proj.name}」` : `项目通知「${proj.name}」` },
+        sess.name,
+        formatted,
+        { urgent: !!input.urgent },
+      );
+      void dispatch(mail);
+      sent++;
+    } catch {
+      /* continue delivering to other members */
+    }
+  }
+
+  hub.emit('list');
+  return { ok: true, sent, event: formatEvent(evRow), detail: getProjectDetail(user, proj.id) };
+}
+
+export async function setProjectStatus(user: UserRow, projectId: number, status: ProjectStatus): Promise<ProjectDetail> {
+  if (!VALID_STATUSES.has(status)) throw new HttpError(400, '无效的项目状态');
+  const proj = projectFor(user, projectId);
+  const members = q.projectMembers.all(proj.id);
+  const memberSessionIds = new Set(members.map((m) => m.session_id).filter((id): id is number => id !== null));
+  const now = Date.now();
+
+  if (status === 'paused') {
+    q.setProjectStatus.run('paused', now, proj.id);
+    for (const sid of memberSessionIds) {
+      for (const m of q.mailQueued.all(sid)) {
+        if (m.from_id !== null && memberSessionIds.has(m.from_id)) {
+          q.cancelMail.run(m.uid, sid);
+        }
+      }
+    }
+    await Promise.allSettled(
+      [...memberSessionIds].map(async (sid) => {
+        const live = getLive(sid);
+        if (live?.alive && (live.status === 'busy' || live.status === 'waiting')) {
+          await backend.keys(live.target, ['Escape']);
+        }
+      }),
+    );
+    q.insertProjectEvent.run({
+      project_id: proj.id,
+      kind: 'system',
+      title: '项目已暂停',
+      content: '用户暂停了项目协作：已取消排队中的内部消息，并向运行中的成员发送 Escape 中断信号。',
+      from_name: '用户',
+      targets: JSON.stringify([]),
+      created_at: now,
+    });
+  } else if (status === 'active') {
+    q.setProjectStatus.run('active', now, proj.id);
+    budgetNotified.delete(proj.id);
+    for (const sid of memberSessionIds) {
+      q.setHuman.run(now, sid);
+    }
+    q.insertProjectEvent.run({
+      project_id: proj.id,
+      kind: 'system',
+      title: '项目已恢复',
+      content: '用户已恢复项目协作并重置连续轮次计数。',
+      from_name: '用户',
+      targets: JSON.stringify([]),
+      created_at: now,
+    });
+    for (const sid of memberSessionIds) {
+      if (q.mailQueued.all(sid).length) void pump(sid);
+    }
+  } else {
+    q.setProjectStatus.run('archived', now, proj.id);
+    q.insertProjectEvent.run({
+      project_id: proj.id,
+      kind: 'system',
+      title: '项目已归档',
+      content: '项目状态已设为已归档。',
+      from_name: '用户',
+      targets: JSON.stringify([]),
+      created_at: now,
+    });
+  }
+
+  void syncProjectDocs(proj.id);
+  hub.emit('list');
+  return getProjectDetail(user, proj.id);
+}
+
+export async function syncToPm(
+  user: UserRow,
+  projectId: number,
+  input: { fromSessionId?: number | null; text: string },
+): Promise<{ ok: true; pmSessionId: number; pmSessionName: string; detail: ProjectDetail }> {
+  const proj = projectFor(user, projectId);
+  const text = String(input.text || '').trim().slice(0, 10_000);
+  if (!text) throw new HttpError(400, '同步内容不能为空');
+
+  const members = q.projectMembers.all(proj.id);
+  const withSess = members
+    .filter((m) => m.session_id !== null)
+    .map((m) => ({ member: m, sess: q.sessionById.get(m.session_id!) }))
+    .filter((x): x is { member: ProjectMemberRow; sess: SessionRow } => !!x.sess);
+
+  const pm = withSess.find((x) => x.member.role_key === 'pm') ?? withSess[0];
+  if (!pm) throw new HttpError(400, '项目中没有可用的 PM 或成员会话');
+
+  let fromLabel = '';
+  if (input.fromSessionId) {
+    const fm = withSess.find((x) => x.sess.id === Number(input.fromSessionId));
+    if (fm) fromLabel = `${fm.member.role_title}(${fm.sess.name})`;
+    else {
+      const s = q.sessionById.get(Number(input.fromSessionId));
+      if (s) fromLabel = s.name;
+    }
+  }
+
+  const msg = [
+    '【用户 1v1 决策同步】',
+    ...(fromLabel ? [`来源：用户与「${fromLabel}」的 1v1 沟通`] : ['来源：用户直接同步']),
+    `决议内容：\n${text}`,
+    '',
+    '（请 PM 同步更新项目计划与任务看板，必要时通过 tw send / tw broadcast 通知相关成员）',
+  ].join('\n');
+
+  const now = Date.now();
+  q.setHuman.run(now, pm.sess.id);
+  const mail = sendMail({ ownerId: proj.owner_id, row: null, label: `项目决策「${proj.name}」` }, pm.sess.name, msg);
+  void dispatch(mail);
+
+  q.insertProjectEvent.run({
+    project_id: proj.id,
+    kind: 'decision',
+    title: '1v1 决策同步给 PM',
+    content: text,
+    from_name: fromLabel ? `用户（来自 ${fromLabel}）` : '用户',
+    targets: JSON.stringify([pm.sess.name]),
+    created_at: now,
+  });
+  q.touchProject.run(now, proj.id);
+  hub.emit('list');
+
+  return {
+    ok: true,
+    pmSessionId: pm.sess.id,
+    pmSessionName: pm.sess.name,
+    detail: getProjectDetail(user, proj.id),
+  };
+}
+
+// ---------- task CRUD ----------
+
+export function createTask(
+  user: UserRow,
+  projectId: number,
+  input: {
+    title: string;
+    description?: string;
+    status?: ProjectTaskStatus;
+    priority?: ProjectTaskPriority;
+    assigneeMemberId?: number | null;
+    branch?: string;
+    createdBy?: string;
+  },
+): ProjectTask {
+  const proj = projectFor(user, projectId);
+  const title = String(input.title || '').trim().slice(0, 200);
+  if (!title) throw new HttpError(400, '任务标题不能为空');
+  const description = String(input.description || '').trim().slice(0, 4000);
+  const status: ProjectTaskStatus = VALID_TASK_STATUSES.has(input.status as ProjectTaskStatus) ? (input.status as ProjectTaskStatus) : 'todo';
+  const priority: ProjectTaskPriority = VALID_TASK_PRIORITIES.has(input.priority as ProjectTaskPriority) ? (input.priority as ProjectTaskPriority) : 'medium';
+
+  const members = q.projectMembers.all(proj.id);
+  let assigneeMemberId: number | null = null;
+  let assignee: ProjectMemberRow | undefined;
+  if (input.assigneeMemberId !== undefined && input.assigneeMemberId !== null && input.assigneeMemberId !== ('' as any)) {
+    assignee = members.find((m) => m.id === Number(input.assigneeMemberId));
+    if (!assignee) throw new HttpError(400, '指派的成员不存在');
+    assigneeMemberId = assignee.id;
+  }
+  const branch = String(input.branch || assignee?.worktree_branch || '').trim().slice(0, 100);
+  const createdBy = String(input.createdBy || user.username || 'user').trim().slice(0, 60);
+  const now = Date.now();
+
+  const id = Number(
+    q.insertProjectTask.run({
+      project_id: proj.id,
+      title,
+      description,
+      status,
+      priority,
+      assignee_member_id: assigneeMemberId,
+      branch,
+      created_by: createdBy,
+      created_at: now,
+      updated_at: now,
+    }).lastInsertRowid,
+  );
+  q.touchProject.run(now, proj.id);
+  void syncProjectDocs(proj.id);
+  hub.emit('list');
+
+  const row = q.projectTaskById.get(id)!;
+  return formatTask(row, new Map(members.map((m) => [m.id, m.role_title])));
+}
+
+export function updateTask(
+  user: UserRow,
+  projectId: number,
+  taskId: number,
+  patch: {
+    title?: string;
+    description?: string;
+    status?: ProjectTaskStatus;
+    priority?: ProjectTaskPriority;
+    assigneeMemberId?: number | null;
+    branch?: string;
+  },
+): ProjectTask {
+  const proj = projectFor(user, projectId);
+  const task = q.projectTaskById.get(taskId);
+  if (!task || task.project_id !== proj.id) throw new HttpError(404, '任务不存在');
+
+  const members = q.projectMembers.all(proj.id);
+  const title = typeof patch.title === 'string' && patch.title.trim() ? patch.title.trim().slice(0, 200) : task.title;
+  const description = typeof patch.description === 'string' ? patch.description.trim().slice(0, 4000) : task.description;
+  const status: ProjectTaskStatus = VALID_TASK_STATUSES.has(patch.status as ProjectTaskStatus) ? (patch.status as ProjectTaskStatus) : task.status;
+  const priority: ProjectTaskPriority = VALID_TASK_PRIORITIES.has(patch.priority as ProjectTaskPriority) ? (patch.priority as ProjectTaskPriority) : task.priority;
+
+  let assigneeMemberId = task.assignee_member_id;
+  if (patch.assigneeMemberId !== undefined) {
+    if (patch.assigneeMemberId === null || patch.assigneeMemberId === ('' as any)) {
+      assigneeMemberId = null;
+    } else {
+      const m = members.find((x) => x.id === Number(patch.assigneeMemberId));
+      if (!m) throw new HttpError(400, '指派的成员不存在');
+      assigneeMemberId = m.id;
+    }
+  }
+  const branch = typeof patch.branch === 'string' ? patch.branch.trim().slice(0, 100) : task.branch;
+  const now = Date.now();
+
+  q.updateProjectTask.run({
+    id: task.id,
+    title,
+    description,
+    status,
+    priority,
+    assignee_member_id: assigneeMemberId,
+    branch,
+    updated_at: now,
+  });
+  q.touchProject.run(now, proj.id);
+  void syncProjectDocs(proj.id);
+  hub.emit('list');
+
+  return formatTask(q.projectTaskById.get(task.id)!, new Map(members.map((m) => [m.id, m.role_title])));
+}
+
+export function deleteTask(user: UserRow, projectId: number, taskId: number): { ok: true } {
+  const proj = projectFor(user, projectId);
+  const task = q.projectTaskById.get(taskId);
+  if (!task || task.project_id !== proj.id) throw new HttpError(404, '任务不存在');
+  q.deleteProjectTask.run(task.id);
+  q.touchProject.run(Date.now(), proj.id);
+  void syncProjectDocs(proj.id);
+  hub.emit('list');
+  return { ok: true };
+}
+
+// ---------- project KV vault CRUD ----------
+
+export function upsertProjectKv(
+  user: UserRow,
+  projectId: number,
+  input: { key: string; value: string; category?: string; note?: string; sensitive?: boolean },
+): ProjectKvEntry {
+  const proj = projectFor(user, projectId);
+  const rawKey = String(input.key || '').trim().slice(0, 120);
+  if (!rawKey) throw new HttpError(400, '信息键名（key）不能为空');
+  if (typeof input.value !== 'string') throw new HttpError(400, '信息值（value）无效');
+  const value = input.value.slice(0, 20_000);
+  const category = String(input.category || '通用').trim().slice(0, 40) || '通用';
+  const note = String(input.note || '').trim().slice(0, 500);
+  const sensitive = input.sensitive ? 1 : 0;
+
+  const existing = q.projectKvByKey.get(proj.id, rawKey);
+  const canonicalKey = existing ? existing.key : rawKey;
+  const now = Date.now();
+
+  q.upsertProjectKv.run({
+    project_id: proj.id,
+    key: canonicalKey,
+    value,
+    category,
+    note,
+    sensitive,
+    updated_by: user.username || 'user',
+    updated_at: now,
+  });
+  q.touchProject.run(now, proj.id);
+  void syncProjectDocs(proj.id);
+  hub.emit('list');
+  return formatKv(q.projectKvByKey.get(proj.id, canonicalKey)!);
+}
+
+export function deleteProjectKv(user: UserRow, projectId: number, kvId: number): { ok: true } {
+  const proj = projectFor(user, projectId);
+  const row = q.projectKvById.get(kvId);
+  if (!row || row.project_id !== proj.id) throw new HttpError(404, '信息条目不存在');
+  q.deleteProjectKv.run(kvId, proj.id);
+  q.touchProject.run(Date.now(), proj.id);
+  void syncProjectDocs(proj.id);
+  hub.emit('list');
+  return { ok: true };
+}
+
+// ---------- agent CLI handlers (`tw team/broadcast/report/task/info`) ----------
+
+function requireSenderProject(senderRow: SessionRow): { proj: ProjectRow; me: ProjectMemberRow } {
+  const me = q.projectMemberBySession.get(senderRow.id);
+  if (!me) throw new HttpError(404, '当前会话不属于任何项目团队');
+  const proj = q.projectById.get(me.project_id);
+  if (!proj) throw new HttpError(404, '项目不存在');
+  return { proj, me };
+}
+
+export function agentTeam(senderRow: SessionRow) {
+  const { proj, me } = requireSenderProject(senderRow);
+  const members = q.projectMembers.all(proj.id);
+  const tasks = q.projectTasks.all(proj.id);
+
+  const items = members.map((m) => {
+    const sess = m.session_id ? q.sessionById.get(m.session_id) : undefined;
+    const status = memberStatus(m.session_id);
+    const openTasks = tasks.filter((t) => t.assignee_member_id === m.id && t.status !== 'done').length;
+    return {
+      id: m.id,
+      roleKey: m.role_key,
+      roleTitle: m.role_title,
+      sessionId: m.session_id,
+      sessionName: sess?.name ?? '',
+      agent: m.agent,
+      status,
+      branch: m.worktree_branch,
+      openTasks,
+      self: m.id === me.id,
+    };
+  });
+
+  const lines = [
+    `项目：${proj.name}（状态：${proj.status}）`,
+    ...(proj.goal ? [`目标：${proj.goal.replace(/\s+/g, ' ').slice(0, 160)}`] : []),
+    '角色\t会话名\tAgent\t状态\t分支\t待办数',
+    ...items.map(
+      (i) =>
+        `${i.roleTitle}${i.self ? '（你自己）' : ''}\t${i.sessionName || '-'}\t${i.agent}\t${STATUS_ZH[i.status] ?? i.status}\t${i.branch || '-'}\t${i.openTasks}`,
+    ),
+  ];
+
+  return {
+    project: { id: proj.id, name: proj.name, goal: proj.goal, status: proj.status, cwd: proj.cwd, baseBranch: proj.base_branch },
+    members: items,
+    text: lines.join('\n'),
+  };
+}
+
+export function agentBroadcast(senderRow: SessionRow, text: string, urgent = false) {
+  const { proj, me } = requireSenderProject(senderRow);
+  if (me.role_key !== 'pm' && me.role_key !== 'architect') {
+    throw new HttpError(403, '只有项目经理（PM）或架构师可以发起全员广播；请使用 tw send 私聊队友或联系 PM 广播');
+  }
+  const body = String(text || '').trim().slice(0, 10_000);
+  if (!body) throw new HttpError(400, '广播内容不能为空');
+  if (proj.status === 'paused') throw new HttpError(409, '项目已暂停，暂不允许全员广播');
+
+  const members = q.projectMembers.all(proj.id);
+  const targets = members
+    .filter((m) => m.session_id !== null && m.session_id !== senderRow.id)
+    .map((m) => ({ member: m, sess: q.sessionById.get(m.session_id!) }))
+    .filter((x): x is { member: ProjectMemberRow; sess: SessionRow } => !!x.sess && !!x.sess.agent_mail);
+
+  if (!targets.length) throw new HttpError(400, '项目中没有其他可接收广播的成员');
+
+  const now = Date.now();
+  const targetNames: string[] = [];
+  for (const { sess } of targets) {
+    const mail = sendMail(
+      { ownerId: senderRow.owner_id, row: senderRow, label: senderRow.name },
+      sess.name,
+      `【来自 ${me.role_title} 的项目广播】\n${body}`,
+      { urgent },
+    );
+    void dispatch(mail);
+    targetNames.push(sess.name);
+  }
+
+  q.insertProjectEvent.run({
+    project_id: proj.id,
+    kind: 'broadcast',
+    title: `${me.role_title} 广播`,
+    content: body,
+    from_name: `${me.role_title}(${senderRow.name})`,
+    targets: JSON.stringify(targetNames),
+    created_at: now,
+  });
+  q.touchProject.run(now, proj.id);
+  hub.emit('list');
+
+  return {
+    ok: true,
+    sent: targetNames.length,
+    targets: targetNames,
+    text: `已向 ${targetNames.length} 名队友广播（${targetNames.join('、')}）`,
+  };
+}
+
+export function agentReport(senderRow: SessionRow, text: string, title?: string) {
+  const { proj, me } = requireSenderProject(senderRow);
+  const body = String(text || '').trim().slice(0, 10_000);
+  if (!body) throw new HttpError(400, '汇报内容不能为空');
+  const reportTitle = String(title || '').trim().slice(0, 100) || `项目「${proj.name}」进展汇报`;
+  const now = Date.now();
+
+  q.insertProjectEvent.run({
+    project_id: proj.id,
+    kind: 'report',
+    title: reportTitle,
+    content: body,
+    from_name: `${me.role_title}(${senderRow.name})`,
+    targets: JSON.stringify(['用户']),
+    created_at: now,
+  });
+  q.touchProject.run(now, proj.id);
+
+  const notice = push({
+    sessionId: senderRow.id,
+    projectId: proj.id,
+    kind: 'report',
+    title: reportTitle,
+    text: body.slice(0, 220),
+  });
+  hub.emit('list');
+
+  return {
+    ok: true,
+    notice,
+    text: `已向用户推送汇报「${reportTitle}」`,
+  };
+}
+
+function resolveMemberRef(members: ProjectMemberRow[], ref: string): ProjectMemberRow | null {
+  const s = ref.trim();
+  if (!s || s === '-' || s.toLowerCase() === 'none') return null;
+  const num = Number(s);
+  if (Number.isInteger(num) && num > 0) {
+    const byId = members.find((m) => m.id === num);
+    if (byId) return byId;
+  }
+  const lower = s.toLowerCase();
+  const withSess = members.map((m) => ({
+    m,
+    sessName: m.session_id ? (q.sessionById.get(m.session_id)?.name ?? '') : '',
+  }));
+  const exact =
+    withSess.find((x) => x.m.role_title.toLowerCase() === lower) ??
+    withSess.find((x) => x.sessName.toLowerCase() === lower) ??
+    withSess.find((x) => x.m.role_key.toLowerCase() === lower);
+  if (exact) return exact.m;
+
+  const partial = withSess.filter(
+    (x) => x.m.role_title.toLowerCase().includes(lower) || x.sessName.toLowerCase().includes(lower),
+  );
+  if (partial.length === 1) return partial[0].m;
+  throw new HttpError(404, `未找到匹配的成员「${s}」，运行 tw team 查看成员列表`);
+}
+
+export function agentTasks(senderRow: SessionRow, action: string, payload: Record<string, unknown> = {}) {
+  const { proj, me } = requireSenderProject(senderRow);
+  const members = q.projectMembers.all(proj.id);
+  const titles = new Map(members.map((m) => [m.id, m.role_title]));
+  const act = (action || 'list').trim().toLowerCase();
+
+  if (act === 'list' || act === 'ls') {
+    const tasks = q.projectTasks.all(proj.id).map((t) => formatTask(t, titles));
+    const lines = tasks.length
+      ? [
+          `ID\t状态\t优先级\t负责人\t分支\t标题`,
+          ...tasks.map(
+            (t) => `#${t.id}\t${t.status}\t${t.priority}\t${t.assigneeTitle || '-'}\t${t.branch || '-'}\t${t.title}`,
+          ),
+        ]
+      : ['当前项目看板暂无任务'];
+    return { tasks, text: lines.join('\n') };
+  }
+
+  if (act === 'add') {
+    const title = String(payload.title || '').trim().slice(0, 200);
+    if (!title) throw new HttpError(400, '请提供任务标题');
+    const description = String(payload.description ?? payload.desc ?? '').trim().slice(0, 4000);
+    const rawStatus = String(payload.status || '').trim() as ProjectTaskStatus;
+    const status: ProjectTaskStatus = rawStatus ? (VALID_TASK_STATUSES.has(rawStatus) ? rawStatus : (() => { throw new HttpError(400, `无效状态：${rawStatus}`); })()) : 'todo';
+    const rawPrio = String(payload.priority || '').trim() as ProjectTaskPriority;
+    const priority: ProjectTaskPriority = rawPrio ? (VALID_TASK_PRIORITIES.has(rawPrio) ? rawPrio : (() => { throw new HttpError(400, `无效优先级：${rawPrio}`); })()) : 'medium';
+    const toRaw = String(payload.to ?? payload.assignee ?? '').trim();
+    const assignee = toRaw ? resolveMemberRef(members, toRaw) : null;
+    const branch = String(payload.branch || assignee?.worktree_branch || '').trim().slice(0, 100);
+    const now = Date.now();
+
+    const id = Number(
+      q.insertProjectTask.run({
+        project_id: proj.id,
+        title,
+        description,
+        status,
+        priority,
+        assignee_member_id: assignee?.id ?? null,
+        branch,
+        created_by: `${me.role_title}(${senderRow.name})`,
+        created_at: now,
+        updated_at: now,
+      }).lastInsertRowid,
+    );
+    q.touchProject.run(now, proj.id);
+    void syncProjectDocs(proj.id);
+    hub.emit('list');
+    const task = formatTask(q.projectTaskById.get(id)!, titles);
+    return {
+      task,
+      text: `已创建任务 #${task.id} [${task.status}/${task.priority}] ${task.title}${task.assigneeTitle ? `（负责人：${task.assigneeTitle}）` : ''}`,
+    };
+  }
+
+  if (act === 'update' || act === 'done') {
+    const id = Number(payload.id);
+    const existing = q.projectTaskById.get(id);
+    if (!existing || existing.project_id !== proj.id) throw new HttpError(404, `任务 #${payload.id ?? ''} 不存在`);
+
+    let status: ProjectTaskStatus = act === 'done' ? 'done' : existing.status;
+    if (act === 'update' && payload.status !== undefined && String(payload.status).trim()) {
+      const s = String(payload.status).trim() as ProjectTaskStatus;
+      if (!VALID_TASK_STATUSES.has(s)) throw new HttpError(400, `无效状态：${s}（可选 todo/doing/review/blocked/done）`);
+      status = s;
+    }
+
+    let priority: ProjectTaskPriority = existing.priority;
+    if (act === 'update' && payload.priority !== undefined && String(payload.priority).trim()) {
+      const p = String(payload.priority).trim() as ProjectTaskPriority;
+      if (!VALID_TASK_PRIORITIES.has(p)) throw new HttpError(400, `无效优先级：${p}（可选 high/medium/low）`);
+      priority = p;
+    }
+
+    let assigneeMemberId = existing.assignee_member_id;
+    let assigneeBranch = existing.branch;
+    const toVal = payload.to ?? payload.assignee;
+    if (act === 'update' && toVal !== undefined && String(toVal).trim() !== '') {
+      const resolved = resolveMemberRef(members, String(toVal));
+      assigneeMemberId = resolved?.id ?? null;
+      if (!payload.branch && resolved?.worktree_branch) assigneeBranch = resolved.worktree_branch;
+    }
+
+    const title = act === 'update' && typeof payload.title === 'string' && payload.title.trim() ? payload.title.trim().slice(0, 200) : existing.title;
+    const rawDesc = payload.description ?? payload.desc;
+    const description = act === 'update' && typeof rawDesc === 'string' && rawDesc !== '' ? rawDesc.trim().slice(0, 4000) : existing.description;
+    const branch = act === 'update' && typeof payload.branch === 'string' && payload.branch.trim() ? payload.branch.trim().slice(0, 100) : assigneeBranch;
+    const now = Date.now();
+
+    q.updateProjectTask.run({
+      id: existing.id,
+      title,
+      description,
+      status,
+      priority,
+      assignee_member_id: assigneeMemberId,
+      branch,
+      updated_at: now,
+    });
+    q.touchProject.run(now, proj.id);
+    void syncProjectDocs(proj.id);
+    hub.emit('list');
+    const task = formatTask(q.projectTaskById.get(existing.id)!, titles);
+    return {
+      task,
+      text: act === 'done' ? `已完成任务 #${task.id}：${task.title}` : `已更新任务 #${task.id} [${task.status}] ${task.title}${task.assigneeTitle ? `（负责人：${task.assigneeTitle}）` : ''}`,
+    };
+  }
+
+  throw new HttpError(400, '不支持的 task 操作，请使用 list / add / update / done');
+}
+
+export function agentInfo(senderRow: SessionRow, action: string, payload: Record<string, unknown> = {}) {
+  const { proj, me } = requireSenderProject(senderRow);
+  const act = (action || 'list').trim().toLowerCase();
+
+  if (act === 'list' || act === 'ls') {
+    const rows = q.projectKv.all(proj.id);
+    const items = rows.map(formatKv);
+    if (!rows.length) {
+      return { items, text: '项目信息库暂无条目。可使用 tw info set <key> <value> [--category 类别] [--note 备注] [--secret] 添加。' };
+    }
+    const lines = [
+      '键名\t分类\t值\t备注\t更新者',
+      ...rows.map((r) => {
+        const displayVal = r.sensitive ? `${maskSecret(r.value)}（敏感，用 tw info get ${r.key} 查看）` : r.value.replace(/[\r\n\t]+/g, ' ').slice(0, 120);
+        return `${r.key}\t${r.category}\t${displayVal}\t${r.note || '-'}\t${r.updated_by}`;
+      }),
+    ];
+    return { items, text: lines.join('\n') };
+  }
+
+  if (act === 'get') {
+    const key = String(payload.key || '').trim();
+    if (!key) throw new HttpError(400, '请指定要查询的 key');
+    const row = q.projectKvByKey.get(proj.id, key);
+    if (!row) throw new HttpError(404, `信息库中没有「${key}」，运行 tw info list 查看已有条目`);
+    const entry = formatKv(row);
+    const header = [
+      `key: ${row.key}`,
+      `category: ${row.category}`,
+      ...(row.note ? [`note: ${row.note}`] : []),
+      ...(row.sensitive ? ['sensitive: true'] : []),
+      row.value.includes('\n') ? `value:\n${row.value}` : `value: ${row.value}`,
+    ];
+    return { item: entry, text: header.join('\n') };
+  }
+
+  if (act === 'set') {
+    const rawKey = String(payload.key || '').trim().slice(0, 120);
+    if (!rawKey) throw new HttpError(400, '请提供键名（key）');
+    if (payload.value === undefined || payload.value === null) throw new HttpError(400, '请提供值（value）');
+    const value = String(payload.value).slice(0, 20_000);
+    const existing = q.projectKvByKey.get(proj.id, rawKey);
+    const canonicalKey = existing ? existing.key : rawKey;
+    const category = String(payload.category || existing?.category || '通用').trim().slice(0, 40) || '通用';
+    const note = payload.note !== undefined && String(payload.note).trim() !== '' ? String(payload.note).trim().slice(0, 500) : existing?.note ?? '';
+    const sensitive =
+      payload.sensitive === true || payload.sensitive === '1' || payload.secret === true || payload.secret === '1'
+        ? 1
+        : payload.sensitive === false || payload.sensitive === '0'
+          ? 0
+          : existing?.sensitive ?? 0;
+    const now = Date.now();
+    const updatedBy = `${me.role_title}(${senderRow.name})`;
+
+    q.upsertProjectKv.run({
+      project_id: proj.id,
+      key: canonicalKey,
+      value,
+      category,
+      note,
+      sensitive,
+      updated_by: updatedBy,
+      updated_at: now,
+    });
+    q.touchProject.run(now, proj.id);
+    void syncProjectDocs(proj.id);
+    hub.emit('list');
+    const saved = formatKv(q.projectKvByKey.get(proj.id, canonicalKey)!);
+    return {
+      item: saved,
+      text: `已保存信息「${saved.key}」[${saved.category}]${saved.sensitive ? '（敏感）' : ''}`,
+    };
+  }
+
+  if (act === 'del' || act === 'delete' || act === 'rm') {
+    const key = String(payload.key || '').trim();
+    if (!key) throw new HttpError(400, '请指定要删除的 key');
+    const existing = q.projectKvByKey.get(proj.id, key);
+    if (!existing) throw new HttpError(404, `信息库中没有「${key}」`);
+    q.deleteProjectKvByKey.run(proj.id, key);
+    q.touchProject.run(Date.now(), proj.id);
+    void syncProjectDocs(proj.id);
+    hub.emit('list');
+    return { ok: true, key: existing.key, text: `已删除信息「${existing.key}」` };
+  }
+
+  throw new HttpError(400, '不支持的 info 操作，请使用 list / get / set / del');
+}
+
+// ---------- PM heartbeat ----------
+
+let heartbeatTimer: NodeJS.Timeout | null = null;
+
+export function runProjectHeartbeatTick(now = Date.now()): number {
+  let pinged = 0;
+  for (const proj of q.projectsAll.all()) {
+    if (proj.status !== 'active' || proj.pm_heartbeat_min <= 0) continue;
+    const lastPing = proj.pm_last_ping_at || proj.created_at;
+    if (now - lastPing < proj.pm_heartbeat_min * 60_000) continue;
+
+    const tasks = q.projectTasks.all(proj.id);
+    const open = tasks.filter((t) => t.status !== 'done');
+    if (!open.length) continue;
+
+    const members = q.projectMembers.all(proj.id);
+    const pm = members.find((m) => m.role_key === 'pm' && m.session_id !== null);
+    if (!pm?.session_id) continue;
+
+    const live = getLive(pm.session_id);
+    if (!live || live.status !== 'idle') continue;
+    const pmSess = q.sessionById.get(pm.session_id);
+    if (!pmSess || !pmSess.agent_mail) continue;
+
+    q.setProjectPmPing.run(now, proj.id);
+    const titles = new Map(members.map((m) => [m.id, m.role_title]));
+    const memberLines = members.map((m) => {
+      const s = m.session_id ? q.sessionById.get(m.session_id)?.name ?? '-' : '-';
+      const st = memberStatus(m.session_id);
+      return `- ${m.role_title}（${s}）：${STATUS_ZH[st] ?? st}`;
+    });
+    const taskLines = open.slice(0, 20).map((t) => {
+      const who = t.assignee_member_id ? titles.get(t.assignee_member_id) || '未指派' : '未指派';
+      return `- #${t.id} [${TASK_STATUS_ZH[t.status]}/${TASK_PRIORITY_ZH[t.priority]}] ${t.title}（${who}）`;
+    });
+
+    const prompt = [
+      `【项目定时巡检：${proj.name}】`,
+      `当前仍有 ${open.length} 项未完成任务，请检查团队进度：`,
+      '',
+      '成员状态：',
+      ...memberLines,
+      '',
+      '未完成任务：',
+      ...taskLines,
+      '',
+      '请跟进阻塞或停滞的任务；如达成阶段性成果或需要用户拍板，请通过 `tw report` 向用户汇报。若一切正常推进中，简短确认即可。',
+    ].join('\n');
+
+    try {
+      const mail = sendMail({ ownerId: proj.owner_id, row: null, label: `项目巡检「${proj.name}」` }, pmSess.name, prompt);
+      void dispatch(mail);
+      pinged++;
+    } catch {
+      /* ignore */
+    }
+  }
+  return pinged;
+}
+
+export function startProjectHeartbeat() {
+  if (heartbeatTimer) return;
+  heartbeatTimer = setInterval(() => {
+    try {
+      runProjectHeartbeatTick();
+    } catch (e: any) {
+      console.error('project heartbeat error:', e?.message || e);
+    }
+  }, 60_000).unref();
+}

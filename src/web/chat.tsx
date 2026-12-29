@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { api, resolveJumpItemId, type AgySubagent, type AutoContinueConfig, type AutoContinueState, type ChatItem, type JumpTarget, type Page, type SessionInfo, type Status, type WaitingMail } from './api';
+import { api, resolveJumpItemId, type AgySubagent, type AutoContinueConfig, type AutoContinueState, type ChatItem, type JumpTarget, type Page, type ProjectRoleKey, type SessionInfo, type Status, type WaitingMail } from './api';
 import { downloadUrl, mediaKind, renderMarkdown, shown, splitImages } from './markdown';
 import { markdownForUpload, parseAttachments, withoutLeadingImageBang } from './attachment';
 import { ChatAttachments } from './attachments';
@@ -1227,6 +1227,129 @@ function useHighlight(root: { current: HTMLElement | null }, q: string, deps: un
   }, [q, ...deps]);
 }
 
+export interface ProjectChatCtx {
+  projectId: number;
+  projectName: string;
+  roleTitle: string;
+  roleKey: ProjectRoleKey;
+  hasPm: boolean;
+}
+
+function ProjectChatBar({
+  sessionId,
+  canControl,
+  ctx,
+  onOpenProject,
+}: {
+  sessionId: number;
+  canControl: boolean;
+  ctx: ProjectChatCtx;
+  onOpenProject?: (projectId: number) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [status, setStatus] = useState<'idle' | 'sending' | 'done'>('idle');
+  const [err, setErr] = useState('');
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setOpen(false);
+    setText('');
+    setStatus('idle');
+    setErr('');
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, [sessionId, ctx.projectId]);
+
+  const canSync = ctx.roleKey !== 'pm' && ctx.hasPm && canControl;
+
+  const submit = async (e: Event) => {
+    e.preventDefault();
+    const msg = text.trim();
+    if (!msg || status === 'sending') return;
+    setStatus('sending');
+    setErr('');
+    try {
+      await api('POST', `/_tw/api/projects/${ctx.projectId}/sync-pm`, { fromSessionId: sessionId, text: msg });
+      setText('');
+      setOpen(false);
+      setStatus('done');
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setStatus('idle'), 3000);
+    } catch (e: any) {
+      setErr(e.message || '同步失败');
+      setStatus('idle');
+    }
+  };
+
+  return (
+    <div class="proj-chat-bar">
+      <div class="proj-chat-left">
+        <button
+          type="button"
+          class="proj-chat-back"
+          onClick={() => onOpenProject?.(ctx.projectId)}
+          title={`返回项目「${ctx.projectName}」`}
+        >
+          ← 项目：{ctx.projectName}
+        </button>
+        <span class={`proj-chat-role tag role-${ctx.roleKey}`}>{ctx.roleTitle}</span>
+      </div>
+      {canSync && (
+        <div class="proj-chat-right">
+          {open ? (
+            <form class="proj-sync-form" onSubmit={submit}>
+              <input
+                class="proj-sync-input"
+                value={text}
+                onInput={(e) => setText((e.target as HTMLInputElement).value)}
+                placeholder="输入一句话结论同步给 PM…"
+                disabled={status === 'sending'}
+                autoFocus={!coarsePointer}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setOpen(false);
+                    setErr('');
+                  }
+                }}
+              />
+              <button type="submit" class="primary small-btn" disabled={!text.trim() || status === 'sending'}>
+                {status === 'sending' ? '同步中…' : '发送'}
+              </button>
+              <button
+                type="button"
+                class="small-btn"
+                disabled={status === 'sending'}
+                onClick={() => {
+                  setOpen(false);
+                  setErr('');
+                }}
+              >
+                取消
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              class={`proj-sync-btn small-btn${status === 'done' ? ' done' : ''}`}
+              onClick={() => {
+                setErr('');
+                setOpen(true);
+              }}
+              title="把当前进展或结论发送给项目经理（PM）"
+            >
+              {status === 'done' ? '✓ 已同步' : '同步结论给 PM'}
+            </button>
+          )}
+          {err && <span class="error small">{err}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ChatView({
   session,
   onOpenTerminal,
@@ -1234,6 +1357,8 @@ export function ChatView({
   onSearchClose,
   jump: jumpReq = null,
   onJumpHandled,
+  projectCtx = null,
+  onOpenProject,
 }: {
   session: SessionInfo;
   onOpenTerminal: () => void;
@@ -1241,6 +1366,8 @@ export function ChatView({
   onSearchClose?: () => void;
   jump?: JumpTarget | null;
   onJumpHandled?: () => void;
+  projectCtx?: ProjectChatCtx | null;
+  onOpenProject?: (projectId: number) => void;
 }) {
   // a cache that is behind is still shown at once, then brought up to date
   const cached = useMemo(() => chatCache.get(session.id), [session.id]);
@@ -1957,6 +2084,14 @@ export function ChatView({
           restart={restart}
           onOpen={() => setPanel(true)}
           onRestart={session.access === 'control' && !isCodex ? restartClaude : undefined}
+        />
+      )}
+      {projectCtx && (
+        <ProjectChatBar
+          sessionId={id}
+          canControl={session.access === 'control'}
+          ctx={projectCtx}
+          onOpenProject={onOpenProject}
         />
       )}
       {hasSubs && (

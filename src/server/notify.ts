@@ -15,9 +15,11 @@ export interface Notice {
   at: number;
   sessionId: number;
   session: string;
-  kind: 'waiting' | 'done' | 'offline' | 'ended' | 'auto';
+  kind: 'waiting' | 'done' | 'offline' | 'ended' | 'auto' | 'report';
   title: string;
   text: string;
+  /** Project ID when this notice is a team report or project alert (clicks straight into ProjectView). */
+  projectId?: number;
   /** Exact ChatItem id (e.g. "12345:0") to jump to when clicked, if known. */
   messageId?: string;
   /** Transcript byte offset fallback for jumping when messageId is not yet resolved. */
