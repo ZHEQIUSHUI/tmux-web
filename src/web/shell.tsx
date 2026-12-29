@@ -204,6 +204,10 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [modal, setModal] = useState<'new' | 'new-project' | 'admin' | 'password' | 'menu' | 'tokens' | 'stats' | 'quick' | 'feed' | 'mail' | 'docs' | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>(() => openProjects(me.id));
   const [currentProject, setCurrentProject] = useState<number | null>(null);
+  // a member's session opened from its project: the project stays under it, and "back" goes there
+  const [under, setUnderState] = useState<number | null>(null);
+  const underRef = useRef<number | null>(null);
+  const setUnder = (pid: number | null) => ((underRef.current = pid), setUnderState(pid));
   const loadProjects = useCallback(async () => {
     try {
       const list = await api<ProjectSummary[]>('GET', '/_tw/api/projects');
@@ -389,18 +393,25 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
   useEffect(() => {
     const onHash = () => {
       if (/^#\/(s\/|m\/|files)/.test(location.hash)) setCurrentProject(null);
+      else if (underRef.current !== null) {
+        setCurrentProject(underRef.current);
+        setUnder(null);
+      }
     };
     addEventListener('hashchange', onHash);
     return () => removeEventListener('hashchange', onHash);
   }, []);
   const openProject = (pid: number) => {
+    setUnder(null);
     if (current !== null) setCurrent(null);
     if (viewId !== null) setViewId(null);
     if (filesOpen) setFilesOpen(false);
     setCurrentProject(pid);
   };
-  const pick = (id: number, loc?: { messageId?: string; offset?: number }) => {
-    fromList.current = current === null && !filesOpen && currentProject === null;
+  const pick = (id: number, loc?: { messageId?: string; offset?: number }, from: number | null = null) => {
+    // (a project has no address of its own: a step back from here is the page it is on)
+    fromList.current = current === null && !filesOpen && (currentProject === null || from !== null);
+    setUnder(from);
     setCurrentProject(null);
     setCurrent(id);
     if (loc && (loc.messageId || loc.offset !== undefined)) {
@@ -409,12 +420,16 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
   };
   const clearJump = (sid: number) => setJumpTarget((cur) => (cur && cur.sessionId === sid ? null : cur));
   const openFiles = () => {
+    setUnder(null);
     fromList.current = current === null && !filesOpen && currentProject === null;
     setCurrentProject(null);
     setFilesOpen(true);
   };
   const pickView = (id: string | null) => {
-    if (id) setCurrentProject(null);
+    if (id) {
+      setUnder(null);
+      setCurrentProject(null);
+    }
     setViewId(id);
   };
   const back = () => {
@@ -431,7 +446,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
       else setCurrent(null);
     };
     // phones: slide the session view out first, like the swipe does
-    const pushed = document.querySelector<HTMLElement>('.m-push');
+    const pushed = [...document.querySelectorAll<HTMLElement>('.m-push')].pop(); // the one on top
     if (!pushed || matchMedia('(prefers-reduced-motion: reduce)').matches) return go();
     pushed.style.transition = 'transform 0.18s ease-in';
     pushed.style.transform = `translateX(${pushed.clientWidth}px)`;
@@ -454,6 +469,8 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           : 'tmux-web';
     document.title = missed ? `(${missed}) ${base}` : base;
   }, [session?.name, session?.status, activeProject?.name, filePreview?.path, missed]);
+
+  const shownProject = currentProject ?? under;
 
   if (filePreview)
     return (
@@ -487,17 +504,17 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             onEditFolder={setEditFolder}
             unread={unread}
           />
-          {currentProject !== null && (
-            <SwipeBack onBack={() => setCurrentProject(null)}>
+          {shownProject !== null && (
+            <SwipeBack key="project" onBack={() => setCurrentProject(null)}>
               <Safe>
               <ProjectView
                 me={me}
-                projectId={currentProject}
-                summary={projects.find((p) => p.id === currentProject)}
+                projectId={shownProject}
+                summary={projects.find((p) => p.id === shownProject)}
                 sessions={sessions || []}
                 narrow
                 onBack={() => setCurrentProject(null)}
-                onOpenSession={(sid: number) => pick(sid)}
+                onOpenSession={(sid: number) => pick(sid, undefined, currentProject)}
                 onDeleted={() => {
                   setCurrentProject(null);
                   void loadProjects();
@@ -508,7 +525,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             </SwipeBack>
           )}
           {currentProject === null && session && (
-            <SwipeBack onBack={back}>
+            <SwipeBack key="session" onBack={back}>
               <SessionPane
                 me={me}
                 session={session}
@@ -573,7 +590,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
               summary={projects.find((p) => p.id === currentProject)}
               sessions={sessions || []}
               onBack={() => setCurrentProject(null)}
-              onOpenSession={(sid: number) => pick(sid)}
+              onOpenSession={(sid: number) => pick(sid, undefined, currentProject)}
               onDeleted={() => {
                 setCurrentProject(null);
                 void loadProjects();

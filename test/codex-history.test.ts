@@ -170,3 +170,20 @@ test('codex: parses model, effort, permission/sandbox policy and context usage f
   });
   assert.equal(parseCodexState(planLog).permissionMode, 'plan');
 });
+
+test('codex plan limits: read with a ChatGPT login, none over an API', async () => {
+  const { parseCodexState } = await import('../src/server/transcript.js');
+  const line = (rate_limits: any, info: any = null) => JSON.stringify({ timestamp: '2026-12-29T01:00:00.000Z', type: 'event_msg', payload: { type: 'token_count', info, rate_limits } });
+  const st = parseCodexState(
+    [
+      line({ primary: { used_percent: 12.5, window_minutes: 300, resets_at: 1798509600 }, secondary: { used_percent: 40, window_minutes: 10080, resets_in_seconds: 3600 } }),
+      line({ primary: null, secondary: null }, { last_token_usage: { input_tokens: 5 }, model_context_window: 100 }),
+    ].join('\n'),
+  );
+  assert.deepEqual(st.limits, [
+    { pct: 12.5, minutes: 300, resetsAt: new Date(1798509600000).toISOString() },
+    { pct: 40, minutes: 10080, resetsAt: '2026-12-29T02:00:00.000Z' },
+  ]);
+  assert.equal(st.contextTokens, 5);
+  assert.equal(parseCodexState(line({ primary: null, secondary: null })).limits, undefined);
+});

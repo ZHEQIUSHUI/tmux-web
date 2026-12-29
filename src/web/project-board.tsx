@@ -2,14 +2,12 @@ import { useMemo, useState } from 'preact/hooks';
 import type { ProjectDetail, ProjectMemberInfo, ProjectSummary, ProjectTaskStatus } from './api';
 import { Markdown } from './chat';
 import { ago } from './lib';
-import { countTasks, Face, TASK_STATES, TaskBar, TaskColumns, TaskEdit, type TaskPatch } from './project-parts';
-import { store } from './storage';
+import { countTasks, Face, TASK_STATES, TaskBar, TaskColumns, TaskEdit, type TaskPatch, useKept } from './project-parts';
 import { Chevron, Icon } from './ui';
 
 /** One board of a project: a card with its name, what it is up to and its buttons. On a phone it folds. */
-export function BoardCard({ name, note, ops, fold, children, class: cls }: { name: string; note?: any; ops?: any; fold: boolean; children: any; class?: string }) {
-  const key = `tw:board-shut:${name}`;
-  const [shut, setShut] = useState(() => store.get(key) === '1');
+export function BoardCard({ project, name, note, ops, fold, children, class: cls }: { project: number; name: string; note?: any; ops?: any; fold: boolean; children: any; class?: string }) {
+  const [shut, setShut] = useKept<'' | '1'>(`${project}:shut:${name}`, '');
   const open = !fold || !shut;
   const title = (
     <>
@@ -21,7 +19,7 @@ export function BoardCard({ name, note, ops, fold, children, class: cls }: { nam
     <section class={`board ${cls ?? ''}`} aria-label={name}>
       <header>
         {fold ? (
-          <button type="button" class="board-title" aria-expanded={open} onClick={() => (store.set(key, shut ? null : '1'), setShut(!shut))}>
+          <button type="button" class="board-title" aria-expanded={open} onClick={() => setShut(shut ? '' : '1')}>
             <Chevron open={open} />
             {title}
           </button>
@@ -134,6 +132,7 @@ export function ProjectBoard({
 
   return (
     <BoardCard
+      project={detail.id}
       name="项目看板"
       fold={fold}
       note={b?.at ? `${b.by}更新于${ago(b.at)}` : ''}

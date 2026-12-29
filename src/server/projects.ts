@@ -513,7 +513,7 @@ function ensureLead(projectId: number) {
 
 /** What a member may take on; not another manager. */
 const HIREABLE: ProjectRoleKey[] = ['dev', 'ui', 'qa', 'ops', 'research', 'info', 'architect', 'release'];
-const ROLE_WORDS: Record<string, ProjectRoleKey> = { 前端: 'ui', 信息: 'info', 信息管理员: 'info', 架构师: 'architect', 开发员: 'dev', 开发人员: 'dev', 监控: 'ops', 发布管理员: 'release', 发布管理: 'release', 设计: 'ui', 后端: 'dev', 算法: 'dev', 验证: 'qa' };
+const ROLE_WORDS: Record<string, ProjectRoleKey> = { 前端: 'ui', 信息: 'info', 信息管理员: 'info', 架构师: 'architect', 开发员: 'dev', 开发人员: 'dev', 监控: 'ops', 发布管理员: 'release', 发布管理: 'release', 发布工作: 'release', 信息管理工作: 'info', 设计: 'ui', 后端: 'dev', 算法: 'dev', 验证: 'qa' };
 /** Adds or changes a duty of the person's own. */
 export const saveOwnRole = (user: UserRow, b: Record<string, unknown>, id?: unknown) =>
   presetOfOwn(saveRole(user, b, (n) => VALID_ROLES.has(n.toLowerCase()) || Object.values(DUTY_ZH).includes(n), id));
@@ -1097,27 +1097,34 @@ function permsText(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMember
           `- 看板放哪些内容由你按项目决定，挑用户最该看到的，不要什么都放：\`~/.local/bin/tw board set --show "概况,任务"\` 选择显示哪几块和先后，自带的有概况、任务、甘特图；还可以自己加一块：\`~/.local/bin/tw board add "测速结果" "内容"\`（可用 Markdown 的表格、列表，再次 add 就是更新，\`tw board del "测速结果"\` 拿掉）。甘特图不是必要的，有明确工期、多项任务并行时才放；放了就给任务排日期并跟着实际改：\`~/.local/bin/tw task update <id> --start 01-05 --due 01-08\``,
         ] : []),
     ...(keeper?.id === m.id
-      ? ['- 信息看板由你维护，用户随时会看：把地址、端口、账号、路径、接口约定、踩过的坑用 `~/.local/bin/tw info set <名称> <内容> --category 类别 --note 用途` 记进去，密钥加 --secret；归好类、写清用途，合并重复的，过期的改掉或删掉。只记查证过的，不清楚就在备注里写明']
+      ? [KEEPS_INFO]
       : keeper
         ? [`- 信息看板由「${keeper.role_title}」维护：得到新的地址、账号、约定时直接用 tw info set 记下，不用专门发消息告诉它；要查先看 tw info list`]
         : !lead || lead.id === m.id
           ? ['- 现在没有信息管理员：重要的地址、账号、约定由你用 tw info set 记进信息看板']
           : []),
     ...(releaser?.id === m.id || rolesOf(m).includes('release')
-      ? ['- 发布由你负责：测试通过才能发；写清版本号和更新说明；发完确认真的能用，并记下怎么退回上一版。对外公开发布、更新正在使用的服务之前，先用 tw report 征得用户同意']
+      ? [RELEASES]
       : releaser && lead?.id === m.id
         ? [`- 发布由「${releaser.role_title}」负责：要发布时把已验证的提交号和改动告诉它，不用自己发`]
         : []),
+    '- 职责有变化要登记，用户在设置里看的就是它：用户让你兼任或不再担任某项职责时，用 `~/.local/bin/tw role "成员名" --add 发布`（去掉用 --del）'+(m.can_staff ? '；用户让你安排别人兼任时也用它，只口头告诉对方不算' : ''),
     ...(m.patrol_min > 0 ? [`- 定时巡检：有未完成的任务时，每 ${m.patrol_min} 分钟提醒你检查一次`] : []),
     ...(m.can_staff ? [`- 可以增减人员：${staffingRule(devLimitOf(proj), ownRoles(proj.owner_id))}`] : []),
     ...(m.can_broadcast ? ['- 可以全员广播：`~/.local/bin/tw broadcast "内容"`，每人都要花一份额度，少用'] : []),
   ];
 }
 
+/** What goes with a duty, told to whoever has it. */
+const KEEPS_INFO =
+  '- 信息看板由你维护，用户随时会看：把地址、端口、账号、路径、接口约定、踩过的坑用 `~/.local/bin/tw info set <名称> <内容> --category 类别 --note 用途` 记进去，密钥加 --secret；归好类、写清用途，合并重复的，过期的改掉或删掉。只记查证过的，不清楚就在备注里写明';
+const RELEASES = '- 发布由你负责：测试通过才能发；写清版本号和更新说明；发完确认真的能用，并记下怎么退回上一版。对外公开发布、更新正在使用的服务之前，先用 tw report 征得用户同意';
+
 /** What a member is told when it may size the team. */
 const staffingRule = (limit: number, own: OwnRole[]) =>
   `团队由你组建，名字和职责你来定，不用问用户。用户说要加哪种人（如「加个信息管理」）就照做；没说就自己判断：任务能拆成互不依赖的几块、现有的人忙不过来，或缺某种能力时才加，简单任务自己或一个人做完，每个人都会多花额度。自己加的人同时最多 ${limit} 个。
   加人：\`~/.local/bin/tw hire "短名字" --role 开发 --duty "具体负责什么、交付什么" --why "原因"\`。--role 可选 ${HIREABLE.map((k) => DUTY_ZH[k]).join('、')}，可以用逗号写几个；前端选界面，算法选开发并在 --duty 里写清。用哪种 agent 用 --agent claude、codex 或 agy 指定，每个人可以不同：用户说了（如「信息管理用 codex，开发用 claude」）就照做，没说可以按任务挑，不写就和做同类事的队友一样；没安装的会提示你换。${own.length ? `\n  --role 还可选用户自己定的职责，合适时优先用：${own.map((r) => `${r.name}（${r.duty.replace(/\s+/g, ' ').slice(0, 60)}）`).join('、')}。` : ''}会改代码的人有自己的分支，做完由你验证并安排合并。
+  兼任：不一定要加人，现有的人能兼就用 \`~/.local/bin/tw role "名字" --add 发布 --duty "补充说明"\` 登记，会自动通知它。
   裁人：你加的人做完、改动已提交后及时 \`~/.local/bin/tw dismiss "名字"\`，只移出团队，会话和代码保留。要超过上限，先用 tw report 征得用户同意。`;
 
 function buildOnboardingPrompt(
@@ -1801,17 +1808,57 @@ function requireStaffing(senderRow: SessionRow): { proj: ProjectRow; me: Project
   return { proj, me, owner };
 }
 
+/** The duties an agent names, by the words people use for them. */
+function dutiesNamed(ownerId: number, words: unknown, option: string): ProjectRoleKey[] {
+  const own = ownRoles(ownerId);
+  const keys = String(words || '')
+    .split(/[,，、+\s]+/)
+    .filter(Boolean)
+    .map((w) => own.find((r) => r.name.toLowerCase() === w.toLowerCase())?.name ?? HIREABLE.find((k) => k === w.toLowerCase() || DUTY_ZH[k] === w) ?? ROLE_WORDS[w]);
+  if (keys.some((k) => !k)) throw new HttpError(400, `${option} 只能选：${[...HIREABLE.map((k) => `${DUTY_ZH[k]}(${k})`), ...own.map((r) => r.name)].join('、')}，可以用逗号写几个`);
+  return [...new Set(keys)] as ProjectRoleKey[];
+}
+
+/** A member takes on a duty or gives one up: its own, or anyone's for who may size the team. Its permissions stay. */
+export function agentRole(senderRow: SessionRow, input: { member?: unknown; add?: unknown; del?: unknown; duty?: unknown }) {
+  const { proj, me } = requireSenderProject(senderRow);
+  const owner = q.userById.get(proj.owner_id);
+  if (!owner) throw new HttpError(404, '项目不存在');
+  const members = q.projectMembers.all(proj.id);
+  const ref = String(input.member || '').trim();
+  const m = ref ? resolveMemberRef(members, ref) : me;
+  if (!m) throw new HttpError(404, `团队里没有「${ref}」，用 tw team 看有谁`);
+  if (m.id !== me.id && !me.can_staff) throw new HttpError(403, `只能改自己的职责；别人的请「${leadOf(members)?.role_title ?? '主联系人'}」或用户来改`);
+  const add = dutiesNamed(proj.owner_id, input.add, '--add');
+  const del = dutiesNamed(proj.owner_id, input.del, '--del');
+  const more = String(input.duty || '').trim();
+  if (!add.length && !del.length && !more) throw new HttpError(400, '请用 --add 或 --del 写明职责，或用 --duty 补充具体负责什么');
+  const had = rolesOf(m);
+  const keys = [...new Set([...had, ...add])].filter((k) => !del.includes(k));
+  const duty = more && !m.duty.includes(more) ? [m.duty, more].filter(Boolean).join('\n') : m.duty;
+  if (duty.length > 2000) throw new HttpError(400, '职责说明太长，请写短一点');
+  updateProjectMember(owner, proj.id, m.id, { roleKeys: keys.length ? keys : ['custom'], duty });
+  const now = q.projectMemberById.get(m.id)!;
+  const what = rolesOf(now).map((k) => DUTY_ZH[k] ?? k).join('、');
+  if (rolesOf(now).join() !== had.join())
+    q.insertProjectEvent.run({ project_id: proj.id, kind: 'system', title: '调整职责', content: `「${m.role_title}」的职责现在是：${what}${m.id === me.id ? '' : `，由「${me.role_title}」调整`}`, from_name: '系统', targets: '[]', created_at: Date.now() });
+  const fresh = add.filter((k) => !had.includes(k));
+  const rules = [...(fresh.includes('info') ? [KEEPS_INFO] : []), ...(fresh.includes('release') ? [RELEASES] : [])];
+  const sess = m.session_id ? q.sessionById.get(m.session_id) : undefined;
+  const tell = m.id !== me.id && !!sess;
+  if (tell) void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` }, sess!.name, [`「${me.role_title}」调整了你的职责，现在是：${what}。${more ? `具体：${more}` : ''}不用回复。`, ...rules].join('\n')));
+  return { ok: true, text: [`已登记：「${m.role_title}」的职责现在是 ${what}${tell ? '，已通知它' : ''}`, ...(m.id === me.id ? rules : [])].join('\n') };
+}
+
 export async function agentHire(senderRow: SessionRow, input: { title?: unknown; role?: unknown; duty?: unknown; why?: unknown; agent?: unknown }) {
   const { proj, me, owner } = requireStaffing(senderRow);
   if (proj.status !== 'active') throw new HttpError(409, '项目已暂停，暂时不能增员');
   const why = String(input.why || '').replace(/\s+/g, ' ').trim().slice(0, 300);
   if (!why) throw new HttpError(400, '请用 --why 写明为什么要加人，用户会看到');
 
-  const asked = String(input.role || '').split(/[,，、+\s]+/).filter(Boolean);
   const own = ownRoles(proj.owner_id);
   const label = (k: string) => DUTY_ZH[k] ?? k;
-  const roleKeys = [...new Set(asked.map((w) => own.find((r) => r.name.toLowerCase() === w.toLowerCase())?.name ?? HIREABLE.find((k) => k === w.toLowerCase() || DUTY_ZH[k] === w) ?? ROLE_WORDS[w]))];
-  if (roleKeys.some((k) => !k)) throw new HttpError(400, `--role 只能选：${[...HIREABLE.map((k) => `${DUTY_ZH[k]}(${k})`), ...own.map((r) => r.name)].join('、')}，可以用逗号写几个`);
+  const roleKeys = dutiesNamed(proj.owner_id, input.role, '--role');
   if (!roleKeys.length) roleKeys.push('dev');
 
   const members = q.projectMembers.all(proj.id);

@@ -1356,7 +1356,19 @@ export function parseCodexState(text: string, args = '', skipFirstLine = false):
         if (typeof p.sandbox_policy === 'string' && p.sandbox_policy) sandbox = p.sandbox_policy;
         else if (typeof p.sandbox_policy?.type === 'string' && p.sandbox_policy.type) sandbox = p.sandbox_policy.type;
         if (typeof p.collaboration_mode?.mode === 'string') collab = p.collaboration_mode.mode;
-      } else if (o.type === 'event_msg' && p.type === 'token_count' && p.info) {
+      } else if (o.type === 'event_msg' && p.type === 'token_count') {
+        const at = Date.parse(o.timestamp) || 0;
+        const limits = [p.rate_limits?.primary, p.rate_limits?.secondary]
+          .filter((w) => typeof w?.used_percent === 'number' && Number(w.window_minutes) > 0)
+          .map((w) => {
+            const end = Number(w.resets_at) ? Number(w.resets_at) * 1000 : Number(w.resets_in_seconds) && at ? at + Number(w.resets_in_seconds) * 1000 : 0;
+            return { pct: w.used_percent as number, minutes: Number(w.window_minutes), resetsAt: end ? new Date(end).toISOString() : null };
+          });
+        if (limits.length) {
+          st.limits = limits;
+          st.limitsAt = at;
+        }
+        if (!p.info) continue;
         const u = p.info.last_token_usage ?? p.info.total_token_usage;
         const used = Number(u?.input_tokens) || Number(u?.total_tokens) || 0;
         if (used > 0) st.contextTokens = used;
@@ -1397,6 +1409,9 @@ export interface ClaudeState {
   sandboxPolicy?: string;
   /** Codex model_provider (e.g. openai/axera/zai) */
   provider?: string;
+  /** Codex with a ChatGPT login: its plan limits (percent used) and when they were noted; none over an API */
+  limits?: { pct: number; minutes: number; resetsAt: string | null }[];
+  limitsAt?: number;
 }
 
 /**

@@ -6325,6 +6325,7 @@ button,
 .deck {
   flex: 1;
   min-height: 0;
+  overflow-x: hidden; /* pulled sideways it would no longer be swiped away */
   overflow-y: auto;
   overscroll-behavior: contain;
   display: grid;
@@ -6854,6 +6855,8 @@ button.danger-link {
 }
 .kv-what {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 1px;
 }
 .kv-val {
@@ -6956,6 +6959,87 @@ button.danger-link {
 .crew-row .icon-btn.on {
   color: var(--accent);
   opacity: 1;
+}
+/* what is left of the plans they run on */
+.quota {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 11px;
+  border-top: 1px solid var(--line);
+}
+.quota > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.quota h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.quota-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 4px 14px;
+  font-size: 13px;
+}
+.quota-row > b {
+  font-weight: 500;
+}
+.quota-row small {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--dim);
+}
+.quota-note {
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.quota-limits {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+}
+.quota-limits > div {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  --tone: var(--idle);
+}
+.quota-limits > .mid {
+  --tone: var(--busy);
+}
+.quota-limits > .hi {
+  --tone: var(--danger);
+}
+.quota-limits span {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--dim);
+}
+.quota-limits strong {
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.quota-limits .hi strong {
+  color: var(--danger);
+}
+.quota-limits div > i {
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.quota-limits i > i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--tone);
 }
 .mem-body {
   display: grid;

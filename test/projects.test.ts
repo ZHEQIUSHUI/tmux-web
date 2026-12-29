@@ -15,7 +15,7 @@ import {
   setBoardParts,
   agentBroadcast,
   agentDismiss,
-  agentHire,
+  agentHire, agentRole,
   argsWithSubagents,
   agentInfo,
   agentReport,
@@ -545,7 +545,7 @@ test('TW_SCRIPT passes bash -n and documents team/broadcast/report/task/info com
     assert.equal(check.status, 0, check.stderr);
     const help = spawnSync('bash', [f, '--help'], { encoding: 'utf8' });
     assert.equal(help.status, 0);
-    for (const kw of ['tw team', 'tw broadcast', 'tw report', 'tw hire', 'tw dismiss', 'tw board', 'tw task', 'tw info']) {
+    for (const kw of ['tw team', 'tw broadcast', 'tw report', 'tw hire', 'tw dismiss', 'tw role', 'tw board', 'tw task', 'tw info']) {
       assert.ok(help.stdout.includes(kw), `help missing ${kw}`);
     }
   } finally {
@@ -882,6 +882,19 @@ test('a team of one lead: it takes on whom it needs, as asked or on its own, no 
     assert.match(told(rel.sessionId), /发布由你负责/);
     await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [d.members[0].id] });
     assert.match(told(lead.id), /发布由「发布」负责/);
+
+    // a duty more for one who is there: it shows in the settings, and it is told what goes with it
+    const roles = (id: number) => getProjectDetail(user, d.id).members.find((m) => m.id === id)!;
+    const infoWas = roles(info.id);
+    agentRole(q.sessionById.get(lead.id)!, { member: '信息管理', add: '发布工作', duty: '每周五发一次' });
+    assert.deepEqual(roles(info.id).roleKeys, ['info', 'release']);
+    assert.match(roles(info.id).duty, /每周五发一次$/);
+    assert.deepEqual([roles(info.id).canStaff, roles(info.id).subagents], [infoWas.canStaff, infoWas.subagents]);
+    assert.match(told(info.sessionId), /现在是：信息管理、发布[^]*发布由你负责/);
+    assert.throws(() => agentRole(q.sessionById.get(info.sessionId!)!, { member: '开发', add: '发布' }), /只能改自己的/);
+    assert.throws(() => agentRole(q.sessionById.get(info.sessionId!)!, { add: '负责人' }), /只能选/);
+    agentRole(q.sessionById.get(info.sessionId!)!, { del: '发布' });
+    assert.deepEqual(roles(info.id).roleKeys, ['info']);
 
     // the board: the lead keeps it, everybody may look
     const at = (id: number) => q.sessionById.get(id)!;

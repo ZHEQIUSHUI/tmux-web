@@ -292,6 +292,15 @@ export function MemberRow({
   );
 }
 
+/** How a part of a board was left (folded, what it shows), for the next time it is opened. */
+export function useKept<T extends string>(key: string, first: T): [T, (v: T) => void] {
+  const k = `tw:board:${key}`;
+  const [kept, set] = useState<{ k: string; v: T }>(() => ({ k, v: (store.get(k) as T) ?? first }));
+  // another project in the same place: how that one was left
+  const v = kept.k === k ? kept.v : ((store.get(k) as T) ?? first);
+  return [v, (v) => (store.set(k, v || null), set({ k, v }))];
+}
+
 // ---------- the tasks ----------
 
 const PRIORITY: Record<ProjectTaskPriority, string> = { high: '高', medium: '中', low: '低' };
@@ -312,10 +321,10 @@ export function TaskColumns({
   const [open, setOpen] = useState<number | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
   const [over, setOver] = useState<ProjectTaskStatus | null>(null);
-  const [allDone, setAllDone] = useState(false);
-  const [shown, setShown] = useState<ProjectTaskStatus | null>(null);
+  const [allDone, setAllDone] = useKept<'' | '1'>(`${detail.id}:done`, '');
+  const [shown, setShown] = useKept<ProjectTaskStatus | ''>(`${detail.id}:tasks`, '');
   // what needs a look first
-  const at = shown ?? (['blocked', 'review', 'doing', 'todo', 'done'] as const).find((k) => counts[k] > 0) ?? 'todo';
+  const at = shown || ((['blocked', 'review', 'doing', 'todo', 'done'] as const).find((k) => counts[k] > 0) ?? 'todo');
   const drop = (status: ProjectTaskStatus) => {
     const t = detail.tasks.find((x) => x.id === drag);
     if (t && t.status !== status) onUpdate(t.id, { status });
@@ -370,7 +379,7 @@ export function TaskColumns({
               />
             ))}
             {all.length > items.length && (
-              <button type="button" class="link small kan-more" onClick={() => setAllDone(true)}>
+              <button type="button" class="link small kan-more" onClick={() => setAllDone('1')}>
                 还有 {all.length - items.length} 项
               </button>
             )}

@@ -22,6 +22,7 @@ import {
   type Status,
 } from './api';
 import { useHosts } from './dialogs';
+import { Quota } from './quota';
 import { AGENT_LABEL, STATUS_LABEL, ago, relTime, shortPath } from './lib';
 import { CopyBtn, Icon, Modal } from './ui';
 
@@ -2354,6 +2355,7 @@ export function ProjectView({
             onDelete={deleteTask}
           />
           <BoardCard
+            project={projectId}
             name="成员看板"
             fold={!!narrow}
             note={crewLine}
@@ -2390,8 +2392,10 @@ export function ProjectView({
                   })
                 )}
             </div>
+            <Quota detail={detail} sessions={sessions} />
           </BoardCard>
           <BoardCard
+            project={projectId}
             name="信息看板"
             fold={!!narrow}
             note={kvList.length ? `${kvList.length} 条` : ''}

@@ -323,6 +323,9 @@ export interface ClaudeState {
   sandboxPolicy?: string;
   /** Codex model_provider */
   provider?: string;
+  /** Codex with a ChatGPT login: its plan limits (percent used) and when they were noted */
+  limits?: { pct: number; minutes: number; resetsAt: string | null }[];
+  limitsAt?: number;
 }
 
 /** Plan limits, see server/claude-usage.ts */
@@ -356,7 +359,7 @@ export interface AgyUsage {
 const usageLevel = (pct: number) => (pct >= 90 ? 'hi' : pct >= 70 ? 'mid' : 'lo');
 
 /** "3 天后（11/4 周二 20:00）" / "2 小时 10 分后（20:00）" */
-function resetText(iso: string | null): string {
+export function resetText(iso: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
   const ms = d.getTime() - Date.now();

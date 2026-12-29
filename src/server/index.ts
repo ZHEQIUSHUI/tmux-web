@@ -57,6 +57,7 @@ import {
   agentBoard,
   agentDismiss,
   agentHire,
+  agentRole,
   broadcastProject,
   createProject,
   createTask,
@@ -1128,6 +1129,15 @@ route('POST', '/_tw/api/agent/hire', (req, res) =>
     const me = await mailSender(req);
     if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw hire');
     const out = await agentHire(me.row, await readFormOrJson(req));
+    mailAnswer(req, res, 200, out.text, out);
+  }),
+);
+
+route('POST', '/_tw/api/agent/role', (req, res) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw role');
+    const out = agentRole(me.row, await readFormOrJson(req));
     mailAnswer(req, res, 200, out.text, out);
   }),
 );
