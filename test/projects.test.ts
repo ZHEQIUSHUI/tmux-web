@@ -614,3 +614,48 @@ test('subagents: by role unless said otherwise, enforced by start options, chang
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 });
+
+test('messages to the team: one member can be asked to report, and in a group only one answers the person', async () => {
+  installMockSessions();
+  const user = makeUser();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-msg-'));
+  try {
+    const d = await createProject(user, {
+      name: '汇报',
+      hostId: localHostId,
+      cwd: workDir,
+      members: [
+        { roleKey: 'dev', roleTitle: '开发', agent: 'claude', useWorktree: false },
+        { roleKey: 'pm', roleTitle: '经理', agent: 'claude' },
+        { roleKey: 'qa', roleTitle: '测试', agent: 'codex' },
+      ],
+    });
+    const [dev, pm, qa] = d.members;
+    const last = (m: typeof dev) => (db.prepare('select text from agent_mail where to_id = ? order by rowid desc limit 1').get(m.sessionId) as { text: string }).text;
+    const count = (m: typeof dev) => (db.prepare('select count(*) n from agent_mail where to_id = ?').get(m.sessionId) as { n: number }).n;
+
+    const before = [pm, qa].map(count);
+    const rep = await broadcastProject(user, d.id, { mode: 'report', text: '', memberIds: [dev.id] });
+    assert.equal(rep.sent, 1);
+    assert.equal(rep.event.title, '请「开发」汇报');
+    assert.match(last(dev), /单独汇报[^]*tw report/);
+    assert.deepEqual([pm, qa].map(count), before, 'nobody else is woken');
+    await assert.rejects(() => broadcastProject(user, d.id, { mode: 'report', text: '' }), /只找一个/);
+    await assert.rejects(() => broadcastProject(user, d.id, { text: '', memberIds: [dev.id] }), /不能为空/);
+    // the report itself goes to the person only
+    const all = [dev, pm, qa].map(count);
+    agentReport(q.sessionById.get(dev.sessionId!)!, '做完了');
+    assert.deepEqual([dev, pm, qa].map(count), all);
+
+    await broadcastProject(user, d.id, { mode: 'meeting', text: '选哪个方案' });
+    assert.match(last(pm), /由你汇总：其他 2 人/);
+    for (const m of [dev, qa]) assert.ok(last(m).includes(`给经理（会话「${pm.sessionName}」）`) && last(m).includes('不用自己向用户汇报'));
+    await broadcastProject(user, d.id, { text: '接口改了', memberIds: [dev.id, qa.id] });
+    assert.match(last(dev), /由你一个人统一汇报/, 'without the PM, the first one');
+    assert.match(last(qa), /只告诉开发/);
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});

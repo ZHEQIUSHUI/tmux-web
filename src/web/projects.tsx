@@ -1321,10 +1321,11 @@ export function ProjectView({
 
   // Timeline & composer
   const [tlFilter, setTlFilter] = useState<'all' | 'report' | 'event' | 'mail'>('all');
-  const [composeMode, setComposeMode] = useState<'broadcast' | 'meeting'>('broadcast');
+  const [composeMode, setComposeMode] = useState<'broadcast' | 'report' | 'meeting'>('broadcast');
   const [meetingTitle, setMeetingTitle] = useState('');
   const [composeText, setComposeText] = useState('');
-  const [selectedMemberIds, setSelectedMemberIds] = useState<number[]>([]);
+  // null: whoever this kind of message usually goes to. Each one it goes to spends a turn on it.
+  const [picked, setPicked] = useState<'all' | number[] | null>(null);
   const [urgent, setUrgent] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendErr, setSendErr] = useState('');
@@ -1408,7 +1409,7 @@ export function ProjectView({
     settingsInitIdRef.current = null;
     prevTlLenRef.current = 0;
     setDetail(null);
-    setSelectedMemberIds([]);
+    setPicked(null);
     setRevealedKvIds([]);
     setKvEditingKey('');
     setKvFormOpen(false);
@@ -1487,14 +1488,6 @@ export function ProjectView({
     }
   }, [detail?.timeline?.length, tab]);
 
-  useEffect(() => {
-    if (!detail) return;
-    const valid = new Set(detail.members.map((m) => m.id));
-    setSelectedMemberIds((prev) => {
-      const next = prev.filter((id) => valid.has(id));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [detail]);
 
   const togglePause = async () => {
     if (!detail || statusBusy) return;
@@ -1514,15 +1507,29 @@ export function ProjectView({
     }
   };
 
+  const recipients = useMemo(() => {
+    const all = detail?.members ?? [];
+    const chosen = Array.isArray(picked) ? all.filter((m) => picked.includes(m.id)) : [];
+    if (chosen.length) return chosen.map((m) => m.id);
+    if (picked === 'all' || composeMode === 'meeting') return all.map((m) => m.id);
+    const lead = all.find((m) => m.roleKey === 'pm' && m.sessionId !== null) ?? all.find((m) => m.sessionId !== null);
+    return lead ? [lead.id] : [];
+  }, [detail?.members, picked, composeMode]);
+  const chooseMode = (mode: 'broadcast' | 'report' | 'meeting') => {
+    setComposeMode(mode);
+    setPicked(null);
+  };
   const toggleRecipient = (memberId: number) => {
-    setSelectedMemberIds((prev) => (prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId]));
+    if (composeMode === 'report') return setPicked([memberId]);
+    const next = !Array.isArray(picked) ? [memberId] : recipients.includes(memberId) ? recipients.filter((id) => id !== memberId) : [...recipients, memberId];
+    setPicked(next.length ? next : null);
   };
 
   const sendBroadcast = async (e?: Event) => {
     e?.preventDefault();
     if (!detail || sending) return;
     const text = composeText.trim();
-    if (!text) return;
+    if ((!text && composeMode !== 'report') || !recipients.length) return;
     setSending(true);
     setSendErr('');
     try {
@@ -1533,7 +1540,7 @@ export function ProjectView({
           mode: composeMode,
           title: composeMode === 'meeting' && meetingTitle.trim() ? meetingTitle.trim() : undefined,
           text,
-          memberIds: selectedMemberIds.length > 0 ? selectedMemberIds : undefined,
+          memberIds: recipients,
           urgent: urgent || undefined,
         },
       );
@@ -1542,6 +1549,7 @@ export function ProjectView({
       setComposeText('');
       if (composeMode === 'meeting') setMeetingTitle('');
       setUrgent(false);
+      setPicked((p) => (p === 'all' ? null : p)); // everybody only when asked for, each time
       onChanged?.();
       requestAnimationFrame(() => tlEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }));
     } catch (e: any) {
@@ -1824,7 +1832,8 @@ export function ProjectView({
   });
 
   const reportCount = detail.timeline.filter((e) => e.kind === 'report').length;
-  const targetCount = selectedMemberIds.length > 0 ? selectedMemberIds.length : detail.members.length;
+  const targetCount = recipients.length;
+  const toAll = targetCount === detail.members.length;
 
   return (
     <div class="proj-view">
@@ -1999,19 +2008,24 @@ export function ProjectView({
           <form class="proj-composer" onSubmit={sendBroadcast}>
             <div class="proj-composer-bar">
               <div class="proj-seg compact" role="group" aria-label="发送模式">
-                <button type="button" class={composeMode === 'broadcast' ? 'on' : ''} onClick={() => setComposeMode('broadcast')}>
+                <button type="button" class={composeMode === 'broadcast' ? 'on' : ''} onClick={() => chooseMode('broadcast')}>
                   通知
                 </button>
-                <button type="button" class={composeMode === 'meeting' ? 'on' : ''} onClick={() => setComposeMode('meeting')}>
+                <button type="button" class={composeMode === 'report' ? 'on' : ''} title="只让一个成员汇报，不惊动其他人" onClick={() => chooseMode('report')}>
+                  要汇报
+                </button>
+                <button type="button" class={composeMode === 'meeting' ? 'on' : ''} onClick={() => chooseMode('meeting')}>
                   圆桌会议
                 </button>
               </div>
               <div class="proj-rcpt-rail" aria-label="接收成员">
-                <button type="button" class={`proj-rcpt ${selectedMemberIds.length === 0 ? 'on' : ''}`} onClick={() => setSelectedMemberIds([])}>
-                  全体
-                </button>
+                {composeMode !== 'report' && (
+                  <button type="button" class={`proj-rcpt ${toAll ? 'on' : ''}`} title="每个成员都会处理一遍，消耗也按人数算" onClick={() => setPicked('all')}>
+                    全体
+                  </button>
+                )}
                 {detail.members.map((m) => {
-                  const on = selectedMemberIds.includes(m.id);
+                  const on = recipients.includes(m.id) && (!toAll || targetCount === 1);
                   return (
                     <button type="button" key={m.id} class={`proj-rcpt ${on ? 'on' : ''}`} onClick={() => toggleRecipient(m.id)}>
                       @{m.roleTitle}
@@ -2045,7 +2059,9 @@ export function ProjectView({
                 placeholder={
                   composeMode === 'meeting'
                     ? '描述会议背景、要讨论的问题和期望结论（⌘/Ctrl + Enter 发起）'
-                    : '输入要同步给团队的消息或指令（⌘/Ctrl + Enter 发送）'
+                    : composeMode === 'report'
+                      ? '想听什么？留空就是汇报目前进展'
+                      : '输入消息或指令，默认只发给负责人（⌘/Ctrl + Enter 发送）'
                 }
               />
               {sendErr && <p class="error small proj-composer-err">{sendErr}</p>}
@@ -2057,13 +2073,15 @@ export function ProjectView({
                 <button
                   type="submit"
                   class="primary small-btn"
-                  disabled={sending || !composeText.trim() || detail.members.length === 0}
+                  disabled={sending || (!composeText.trim() && composeMode !== 'report') || targetCount === 0}
                 >
                   {sending
                     ? '发送中…'
                     : composeMode === 'meeting'
                       ? `发起会议（${targetCount}人）`
-                      : `发送给 ${selectedMemberIds.length === 0 ? `全体 ${targetCount} 人` : `${targetCount} 人`}`}
+                      : composeMode === 'report'
+                        ? '让它汇报'
+                        : `发送给 ${toAll && targetCount > 1 ? `全体 ${targetCount} 人` : targetCount === 1 ? detail.members.find((m) => m.id === recipients[0])?.roleTitle : `${targetCount} 人`}`}
                 </button>
               </div>
             </div>
@@ -2668,7 +2686,7 @@ function TimelineCard({
   const meta: Record<string, { label: string; icon: () => any }> = {
     report: { label: '项目汇报', icon: Svg.report },
     meeting: { label: '圆桌会议', icon: Svg.meeting },
-    broadcast: { label: '全员通知', icon: Svg.broadcast },
+    broadcast: { label: '通知', icon: Svg.broadcast },
     decision: { label: '决策同步', icon: Svg.pin },
   };
   const info = meta[entry.kind] ?? { label: entry.kind, icon: Svg.broadcast };

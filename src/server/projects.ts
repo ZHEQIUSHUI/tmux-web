@@ -1004,6 +1004,7 @@ function buildOnboardingPrompt(
     `【协作规范与边界】`,
     '1. 严格围绕自身职责与任务看板推进，避免无意义的来回寒暄（系统设有连续消息熔断保护）。',
     '2. 涉及高风险/不可逆操作或关键产品决策时，不要擅自拍板，请汇总方案后通过 PM 或 `tw report` 请用户确认。',
+    '   日常进展只由负责人（PM）向用户汇报；其他成员更新看板、把结果发给负责人即可，用户点名要你汇报时除外。消息只发给需要的人，每条都会消耗对方的额度。',
     '3. 请先确认你已理解项目目标与职责，并查看工作目录现状；如果是 PM，请准备拆解任务并在看板建立初始任务。',
   ].join('\n');
 }
@@ -1479,13 +1480,15 @@ export async function removeProjectMember(user: UserRow, projectId: number, memb
 export async function broadcastProject(
   user: UserRow,
   projectId: number,
-  input: { mode?: 'meeting' | 'broadcast'; title?: string; text: string; memberIds?: number[]; urgent?: boolean },
+  input: { mode?: 'meeting' | 'broadcast' | 'report'; title?: string; text: string; memberIds?: number[]; urgent?: boolean },
 ): Promise<{ ok: true; sent: number; event: ProjectEvent; detail: ProjectDetail }> {
   const proj = projectFor(user, projectId);
+  // 'report': one member reports to the person, nobody else is woken
+  const wantReport = input.mode === 'report';
   const mode: 'meeting' | 'broadcast' = input.mode === 'meeting' ? 'meeting' : 'broadcast';
   const title = String(input.title || '').trim().slice(0, 100);
   const text = String(input.text || '').trim().slice(0, 10_000);
-  if (!text) throw new HttpError(400, '内容不能为空');
+  if (!text && !wantReport) throw new HttpError(400, '内容不能为空');
 
   const members = q.projectMembers.all(proj.id);
   const idFilter = Array.isArray(input.memberIds) && input.memberIds.length > 0 ? new Set(input.memberIds.map(Number)) : null;
@@ -1495,6 +1498,8 @@ export async function broadcastProject(
     .filter((x): x is { member: ProjectMemberRow; sess: SessionRow } => !!x.sess);
 
   if (!targets.length) throw new HttpError(400, '没有可发送的目标成员会话');
+  if (wantReport && targets.length !== 1) throw new HttpError(400, '汇报只找一个成员');
+  if (wantReport && !targets[0].sess.agent_mail) throw new HttpError(400, `「${targets[0].member.role_title}」关闭了接收消息，没法让它汇报`);
 
   const now = Date.now();
   for (const { sess } of targets) {
@@ -1508,18 +1513,40 @@ export async function broadcastProject(
     q.touchProject.run(now, proj.id);
   }
 
-  const formatted =
-    mode === 'meeting'
-      ? `【项目圆桌会议：${title || '专题讨论'}】\n议题：${text}\n\n（请结合各自职责发表意见；请 PM 汇总共识、形成会议纪要并拆解任务到看板，最终通过 tw report 向用户汇报）`
-      : `【项目全员通知${title ? `：${title}` : ''}】\n${text}`;
+  // Every message costs its reader a turn, so each says who answers whom: one collects, the others stay quiet.
+  const reached = targets.filter((t) => t.sess.agent_mail);
+  const chair = reached.find((t) => t.member.role_key === 'pm') ?? reached[0];
+  if (!chair) throw new HttpError(400, '选中的成员都关闭了接收消息');
+  const chairName = `${chair.member.role_title}（会话「${chair.sess.name}」）`;
+  const formatFor = (t: (typeof targets)[number]): string => {
+    if (wantReport)
+      return [
+        '【请你单独汇报】',
+        text || '说说目前的进展。',
+        '',
+        '（只有你收到这条。根据任务看板和你已经知道的情况写，不要为此去问队友或广播；不清楚的直接写不清楚。用 tw report 发给用户：先结论，再依据、问题和下一步，简短。）',
+      ].join('\n');
+    if (mode === 'meeting') {
+      const how =
+        reached.length === 1
+          ? '用 tw report 把你的意见发给用户。'
+          : t === chair
+            ? `由你汇总：其他 ${reached.length - 1} 人会各发一条意见给你，收齐后形成结论、把任务拆到看板，只由你用 tw report 向用户汇报一次。不要转发或广播每个人的意见。`
+            : `结合你的职责，用 tw send 发一条简短意见给${chairName}，由它汇总后汇报。不要发给其他人，也不用自己向用户汇报。`;
+      return `【项目圆桌会议：${title || '专题讨论'}】\n议题：${text}\n\n（${how}）`;
+    }
+    const head = `【项目通知${title ? `：${title}` : ''}】\n${text}`;
+    if (reached.length === 1) return `${head}\n\n（只发给了你。需要答复用户时用 tw report。）`;
+    return `${head}\n\n（${t === chair ? '需要向用户汇报时，由你一个人统一汇报。' : `不用回复确认，也不用各自向用户汇报；有结果或问题只告诉${chairName}。`}）`;
+  };
 
   const targetNames = targets.map((t) => t.sess.name);
   const evId = Number(
     q.insertProjectEvent.run({
       project_id: proj.id,
       kind: mode,
-      title: title || (mode === 'meeting' ? '圆桌会议' : '全员广播'),
-      content: text,
+      title: title || (wantReport ? `请「${targets[0].member.role_title}」汇报` : mode === 'meeting' ? '圆桌会议' : targets.length === members.length ? '全员通知' : '通知'),
+      content: text || '说说目前的进展。',
       from_name: '用户',
       targets: JSON.stringify(targetNames),
       created_at: now,
@@ -1528,13 +1555,14 @@ export async function broadcastProject(
   const evRow = db.prepare<[number], ProjectEventRow>('select * from project_events where id = ?').get(evId)!;
 
   let sent = 0;
-  for (const { sess } of targets) {
+  for (const t of targets) {
+    const { sess } = t;
     if (!sess.agent_mail) continue;
     try {
       const mail = sendMail(
         { ownerId: proj.owner_id, row: null, label: mode === 'meeting' ? `项目会议「${proj.name}」` : `项目通知「${proj.name}」` },
         sess.name,
-        formatted,
+        formatFor(t),
         { urgent: !!input.urgent },
       );
       void dispatch(mail);
@@ -1918,7 +1946,7 @@ export function agentBroadcast(senderRow: SessionRow, text: string, urgent = fal
     const mail = sendMail(
       { ownerId: senderRow.owner_id, row: senderRow, label: senderRow.name },
       sess.name,
-      `【来自 ${me.role_title} 的项目广播】\n${body}`,
+      `【来自 ${me.role_title} 的项目广播】\n${body}\n\n（不用回复确认；有结果或问题只告诉 ${me.role_title}。）`,
       { urgent },
     );
     void dispatch(mail);
