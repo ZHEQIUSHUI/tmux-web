@@ -1725,7 +1725,7 @@ export function ChatView({
       if (manual) setSubRefreshing(true);
       return api<{ subagents: AgySubagent[] }>('GET', `/_tw/api/sessions/${id}/subagents${subFull.current ? `?full=${encodeURIComponent(subFull.current)}` : ''}`)
         .then((res) => {
-          const list = Array.isArray(res?.subagents) ? res.subagents : [];
+          const list = (Array.isArray(res?.subagents) ? res.subagents : []).filter((s) => s.status !== 'killed');
           setSubagents(list); // never opens the panel by itself: it covers the conversation
         })
         .catch(() => {})

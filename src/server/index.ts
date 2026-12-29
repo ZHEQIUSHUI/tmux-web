@@ -649,7 +649,7 @@ route('GET', '/_tw/api/sessions/:id/subagents', async (req, res, [id]) => {
   const file = await live.transcriptPath().catch(() => null);
   if (!file) return sendJson(req, res, 200, { subagents: [], at: Date.now() });
   try {
-    const list = await (row.agent === 'agy' ? agySubagents : claudeSubagents)(live.host, file);
+    const list = (await (row.agent === 'agy' ? agySubagents : claudeSubagents)(live.host, file)).filter((s) => s.status !== 'killed');
     const full = new URL(req.url ?? '/', 'http://x').searchParams.get('full') ?? '';
     sendJson(req, res, 200, { subagents: trimSubagents(list, full), at: Date.now() });
   } catch (e: any) {

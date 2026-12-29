@@ -1116,7 +1116,7 @@ export async function agySubagents(host: Host, parentFile: string): Promise<AgyS
   const parsed = parseAgySubagents(data.toString('utf8'), data.length < size);
   if (!parsed.length) return [];
 
-  const toInspect = parsed.filter((s) => UUID_RE.test(s.id)).slice(0, 12);
+  const toInspect = parsed.filter((s) => s.status !== 'killed' && UUID_RE.test(s.id)).slice(0, 12);
   if (!toInspect.length) return parsed;
 
   const out = await host
