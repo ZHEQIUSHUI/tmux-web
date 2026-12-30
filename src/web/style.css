@@ -894,6 +894,7 @@ label select {
 }
 .md th,
 .md td {
+  box-sizing: content-box; /* its min-width is that of the words */
   border: 1px solid var(--line);
   padding: 4px 8px;
 }
@@ -5536,6 +5537,7 @@ button,
 
 /* ---------------- ProjectView ---------------- */
 .proj-view {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -6359,6 +6361,10 @@ button,
   background: var(--panel);
   padding: 0 18px 16px;
 }
+/* folded: just its name */
+.board:not(:has(> :nth-child(2))) {
+  padding-bottom: 0;
+}
 .board > header {
   display: flex;
   align-items: center;
@@ -6930,29 +6936,102 @@ button.danger-link {
 .doc-form-foot {
   justify-content: flex-end;
 }
-.modal.doc-read {
-  width: min(860px, 100%);
-  overflow-x: hidden;
+.doc-page {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
 }
-.doc-read .modal-head h2 {
+.doc-page > .team-head > .icon-btn:first-child {
+  margin-left: -10px;
+}
+.doc-page > .team-head .link {
+  flex: none;
+}
+.doc-head {
+  flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
+  padding: 7px 0;
+}
+.doc-head h2 {
+  margin: 0;
+  font-size: 15.5px;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .doc-from {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 4px 0 14px;
+  gap: 6px;
   color: var(--dim);
-  font-size: 12.5px;
+  font-size: 12px;
 }
-.doc-from > span {
+.doc-from > .mono {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.doc-from .link {
-  flex: none;
-  margin-left: auto;
+.doc-body {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px 28px calc(28px + env(safe-area-inset-bottom));
+  outline: none;
+}
+/* words stay readable, tables and code take all there is */
+.doc-body > .md {
+  --cell: 10em;
+}
+.doc-body > .md > :not(table, pre, hr, .mermaid-block) {
+  max-width: 52em;
+}
+.doc-body th {
+  text-align: left;
+  background: var(--code);
+}
+.doc-body th[align='right'] {
+  text-align: right;
+}
+.doc-body th[align='center'] {
+  text-align: center;
+}
+.doc-body :is(th, td) {
+  padding: 7px 11px;
+  vertical-align: top;
+  border-width: 0 1px 1px 0;
+}
+/* scrolled sideways or down, what a row and a column is stays in sight, and so does the scroll bar */
+.doc-body table {
+  width: fit-content;
+  max-width: 100%;
+  max-height: calc(100vh - 110px);
+  overflow: auto;
+  border: solid var(--line);
+  border-width: 1px 0 0 1px;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.doc-body th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.doc-body :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+}
+.doc-body td:first-child {
+  background: var(--panel);
+}
+.doc-body th:first-child {
+  z-index: 2;
 }
 .doc-plain {
   overflow-x: auto;
@@ -7443,8 +7522,14 @@ button.danger-link {
   .board {
     padding: 0 14px 12px;
   }
-  .board:not(:has(> :nth-child(2))) {
-    padding-bottom: 0;
+  .doc-body {
+    padding: 14px 14px calc(20px + env(safe-area-inset-bottom));
+  }
+  .doc-body table {
+    max-height: none; /* one scroll within another is a trap for a finger */
+  }
+  .doc-body :is(th, td):first-child {
+    --cell: 6.5em;
   }
   .team-head {
     gap: 4px;

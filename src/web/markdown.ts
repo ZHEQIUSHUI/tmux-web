@@ -7,6 +7,12 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const COPY_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg>';
 const CHECK_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></svg>';
 
+/** How wide the longest line of a cell is, in em. */
+const cellWidth = (s: string) => {
+  const lines = s.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*|__|~~|`/g, '').split(/<br\s*\/?>/i);
+  return Math.ceil(Math.max(...lines.map((l) => [...l.trim()].reduce((n, c) => n + (c > '\u2e7f' ? 1 : 0.62), 0))) * 10) / 10;
+};
+
 const safeHref = (href: string) => (/^(https?:|mailto:|#|\/)/i.test(href.trim()) ? href : '#');
 
 /** Where the images of one chat item come from: its session and log line. */
@@ -118,6 +124,11 @@ const md = new Marked({
   gfm: true,
   breaks: true,
   renderer: {
+    // a column is as wide as its words need, up to a limit: squeezed, Chinese goes down to one character a line
+    tablecell(t: Tokens.TableCell) {
+      const tag = t.header ? 'th' : 'td';
+      return `<${tag}${t.align ? ` align="${t.align}"` : ''} style="min-width:min(${cellWidth(t.text)}em,var(--cell,8em))">${this.parser.parseInline(t.tokens)}</${tag}>\n`;
+    },
     html({ text }: Tokens.HTML | Tokens.Tag) {
       // the one kind of HTML that becomes something: an <audio>/<video> of a file (as ![](x.mp4) does);
       // a lone closing tag left over from an inline one goes with it. Everything else stays text.

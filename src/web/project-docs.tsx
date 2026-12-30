@@ -3,14 +3,14 @@ import { api, type ProjectDetail, type ProjectDoc } from './api';
 import { Markdown } from './chat';
 import { ago } from './lib';
 import { BoardCard } from './project-board';
-import { CopyBtn, Icon, Modal } from './ui';
+import { CopyBtn, Icon } from './ui';
 
 /** as last seen: there at once when the project is opened again */
 const seen = new Map<number, ProjectDoc[]>();
 const FEW = 6;
 const EVERY = 15_000;
 
-export function DocBoard({ detail, fold, back, ops }: { detail: ProjectDetail; fold: boolean; back?: { current: (() => void) | null }; ops?: any }) {
+export function DocBoard({ detail, back, ops }: { detail: ProjectDetail; back?: { current: (() => void) | null }; ops?: any }) {
   const id = detail.id;
   const [docs, setDocs] = useState<ProjectDoc[] | null>(() => seen.get(id) ?? null);
   const [err, setErr] = useState('');
@@ -74,7 +74,6 @@ export function DocBoard({ detail, fold, back, ops }: { detail: ProjectDetail; f
         project={id}
         name="文档看板"
         class="board-docs"
-        fold={fold}
         note={docs?.length ? `${docs.length} 个` : ''}
         ops={
           <>
@@ -137,6 +136,7 @@ export function DocBoard({ detail, fold, back, ops }: { detail: ProjectDetail; f
   );
 }
 
+/** Takes the whole page of the project: tables need the room. */
 function Reader({ project, sid, doc, onClose, onTakeOff }: { project: number; sid: number; doc: ProjectDoc; onClose: () => void; onTakeOff?: () => void }) {
   const [got, setGot] = useState<{ text: string; cut: boolean } | null>(null);
   const [err, setErr] = useState('');
@@ -146,19 +146,38 @@ function Reader({ project, sid, doc, onClose, onTakeOff }: { project: number; si
     return () => void (gone = true);
   }, [project, doc.path]);
   const md = /\.(md|markdown)$/i.test(doc.path);
+  const body = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    body.current?.focus({ preventScroll: true }); // the arrow keys scroll it
+    const on = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('.overlay') && close.current();
+    addEventListener('keydown', on);
+    return () => removeEventListener('keydown', on);
+  }, []);
   return (
-    <Modal title={doc.title} onClose={onClose} class="doc-read">
-      <p class="doc-from">
-        <span class="mono">{doc.where}</span>
-        <CopyBtn text={doc.path} title="复制完整路径" />
+    <section class="doc-page" role="dialog" aria-label={doc.title}>
+      <header class="team-head">
+        <button type="button" class="icon-btn" onClick={onClose} aria-label="返回看板" title="返回看板 (Esc)">
+          <Icon.back />
+        </button>
+        <div class="doc-head">
+          <h2>{doc.title}</h2>
+          <span class="doc-from">
+            <span class="mono" title={doc.path}>{doc.where}</span>
+            <CopyBtn text={doc.path} title="复制完整路径" />
+          </span>
+        </div>
         {onTakeOff && (
           <button type="button" class="link small" onClick={onTakeOff}>
             从看板拿掉
           </button>
         )}
-      </p>
-      {err ? <p class="error">{err}</p> : !got ? <p class="dim">读取中…</p> : md ? <Markdown sid={sid} id={`doc${project}:${doc.path}:${doc.updatedAt}`} text={got.text} /> : <pre class="doc-plain">{got.text}</pre>}
-      {got?.cut && <p class="dim small">文件很长，只显示了前 512 KB。</p>}
-    </Modal>
+      </header>
+      <div class="doc-body" ref={body} tabIndex={-1}>
+        {err ? <p class="error">{err}</p> : !got ? <p class="dim">读取中…</p> : md ? <Markdown sid={sid} id={`doc${project}:${doc.path}:${doc.updatedAt}`} text={got.text} /> : <pre class="doc-plain">{got.text}</pre>}
+        {got?.cut && <p class="dim small">文件很长，只显示了前 512 KB。</p>}
+      </div>
+    </section>
   );
 }

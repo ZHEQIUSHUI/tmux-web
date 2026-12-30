@@ -2421,7 +2421,6 @@ const missed = tell.length - res.sent - res.same;
           <ProjectBoard
             detail={detail}
             wide={wide}
-            fold={!!narrow}
             asking={asked.includes('board')}
             onAsk={(lead) => ask('board', lead)}
             onArrange={async (change) => setDetail(await api<ProjectDetail>('PUT', `/_tw/api/projects/${projectId}/board`, change))}
@@ -2432,7 +2431,6 @@ const missed = tell.length - res.sent - res.same;
           <BoardCard
             project={projectId}
             name="成员看板"
-            fold={!!narrow}
             note={crewLine}
             ops={
               <button type="button" class="icon-btn" onClick={() => setAddMemberOpen(true)} aria-label="添加成员" title="添加成员">
@@ -2473,7 +2471,6 @@ const missed = tell.length - res.sent - res.same;
           <BoardCard
             project={projectId}
             name="信息看板"
-            fold={!!narrow}
             note={kvList.length ? `${kvList.length} 条` : ''}
             ops={
               <>
@@ -2605,7 +2602,6 @@ const missed = tell.length - res.sent - res.same;
           <DocBoard
             key={projectId}
             detail={detail}
-            fold={!!narrow}
             back={innerBack}
             ops={
               (keeper ?? lead) && (

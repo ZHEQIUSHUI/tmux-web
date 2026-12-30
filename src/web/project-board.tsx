@@ -5,27 +5,18 @@ import { ago } from './lib';
 import { countTasks, Face, TASK_STATES, TaskBar, TaskColumns, TaskEdit, type TaskPatch, useKept } from './project-parts';
 import { Chevron, Icon } from './ui';
 
-/** One board of a project: a card with its name, what it is up to and its buttons. On a phone it folds. */
-export function BoardCard({ project, name, note, ops, fold, children, class: cls }: { project: number; name: string; note?: any; ops?: any; fold: boolean; children: any; class?: string }) {
+/** One board of a project: a card with its name, what it is up to and its buttons. It folds. */
+export function BoardCard({ project, name, note, ops, children, class: cls }: { project: number; name: string; note?: any; ops?: any; children: any; class?: string }) {
   const [shut, setShut] = useKept<'' | '1'>(`${project}:shut:${name}`, '');
-  const open = !fold || !shut;
-  const title = (
-    <>
-      <h3>{name}</h3>
-      {note && <span class="board-note">{note}</span>}
-    </>
-  );
+  const open = !shut;
   return (
     <section class={`board ${cls ?? ''}`} aria-label={name}>
       <header>
-        {fold ? (
-          <button type="button" class="board-title" aria-expanded={open} onClick={() => setShut(shut ? '' : '1')}>
-            <Chevron open={open} />
-            {title}
-          </button>
-        ) : (
-          <div class="board-title">{title}</div>
-        )}
+        <button type="button" class="board-title" aria-expanded={open} onClick={() => setShut(shut ? '' : '1')}>
+          <Chevron open={open} />
+          <h3>{name}</h3>
+          {note && <span class="board-note">{note}</span>}
+        </button>
         {open && ops}
       </header>
       {open && children}
@@ -41,7 +32,6 @@ type Block = { name: string; text: string };
 export function ProjectBoard({
   detail,
   wide,
-  fold,
   asking,
   onAsk,
   onArrange,
@@ -51,7 +41,6 @@ export function ProjectBoard({
 }: {
   detail: ProjectDetail;
   wide: boolean;
-  fold: boolean;
   asking: boolean;
   onAsk: (lead: ProjectMemberInfo) => void;
   onArrange: (change: { show?: string[]; was?: string[]; block?: Block & { was?: string }; drop?: string }) => Promise<void>;
@@ -130,7 +119,6 @@ export function ProjectBoard({
     <BoardCard
       project={detail.id}
       name="项目看板"
-      fold={fold}
       note={b?.at ? `${b.by}更新于${ago(b.at)}` : ''}
       class="board-project"
       ops={
