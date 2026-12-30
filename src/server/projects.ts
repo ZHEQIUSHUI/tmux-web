@@ -84,7 +84,6 @@ export interface ProjectMemberInfo {
   /** the name of the member that took it on; '' if the person did */
   hiredBy: string;
   lead: boolean;
-  patrolMin: number;
   canStaff: boolean;
   canBroadcast: boolean;
   status: AgentStatus;
@@ -548,7 +547,6 @@ export const saveOwnRole = (user: UserRow, b: Record<string, unknown>, id?: unkn
   presetOfOwn(saveRole(user, b, (n) => VALID_ROLES.has(n.toLowerCase()) || Object.values(DUTY_ZH).includes(n), id));
 /** How many the members may have taken on at a time, in the whole team. */
 const devLimitOf = (proj: ProjectRow) => proj.dev_limit || 5;
-const minutes = (v: unknown, was: number) => (v !== undefined && Number.isFinite(Number(v)) ? Math.min(1440, Math.max(0, Math.round(Number(v)))) : was);
 
 /** These coordinate and keep records rather than build: no subagents unless the person allows it. */
 const COORDINATORS = new Set<ProjectRoleKey>(['pm', 'info', 'release']);
@@ -614,7 +612,7 @@ function parseTargets(raw: string): string[] {
   }
 }
 
-function memberStatus(sessionId: number | null): AgentStatus {
+export function memberStatus(sessionId: number | null): AgentStatus {
   if (!sessionId) return 'dead';
   return getLive(sessionId)?.status ?? 'dead';
 }
@@ -852,7 +850,6 @@ export function getProjectDetail(user: UserRow, projectId: number): ProjectDetai
       subagents: maySpawn(m, sess),
       hiredBy: m.by_pm ? memberTitles.get(m.hired_by) || '已离队的成员' : '',
       lead: !!m.is_lead,
-      patrolMin: m.patrol_min,
       canStaff: !!m.can_staff,
       canBroadcast: !!m.can_broadcast,
       status: live?.status ?? 'dead',
@@ -893,7 +890,7 @@ export function getProjectDetail(user: UserRow, projectId: number): ProjectDetai
       title: '',
       from: m.from_name,
       fromId: m.from_id,
-      system: m.from_id === null && /^项目(通知|会议|决策|巡检|闹钟)?「/.test(m.from_name),
+      system: m.from_id === null && /^项目(通知|会议|决策|巡检|闹钟|定时)?「/.test(m.from_name),
       to: m.to_name,
       toId: m.to_id,
       text: m.text,
@@ -1135,7 +1132,7 @@ function permsOf(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRo
           ['parts', `- 看板放哪些内容由你按项目决定，挑用户最该看到的，不要什么都放：\`~/.local/bin/tw board set --show "概况,任务"\` 选择显示哪几块和先后，自带的有概况、任务、甘特图；还可以自己加一块：\`~/.local/bin/tw board add "测速结果" "内容"\`（可用 Markdown 的表格、列表，再次 add 就是更新，\`tw board del "测速结果"\` 拿掉）。甘特图不是必要的，有明确工期、多项任务并行时才放；放了就给任务排日期并跟着实际改：\`~/.local/bin/tw task update <id> --start 01-05 --due 01-08\``],
         ] as [string, string][])
       : []),
-    ...(!lead || lead.id === m.id ? [['alarm', ALARMS] as [string, string]] : []),
+    ...(!lead || lead.id === m.id ? ([['alarm', ALARMS], ['every', EVERY]] as [string, string][]) : []),
     ...(keeper?.id === m.id
       ? [['info', KEEPS_INFO] as [string, string]]
       : keeper
@@ -1153,7 +1150,6 @@ function permsOf(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRo
       'role',
       `- 职责有变化要登记，用户在设置里看的就是它：用户让你兼任或不再担任某项职责时，用 \`~/.local/bin/tw role "成员名" --add 发布\`（去掉用 --del）${m.can_staff ? '；用户让你安排别人兼任时也用它，只口头告诉对方不算' : ''}`,
     ],
-    ...(m.patrol_min > 0 ? [['patrol', `- 定时巡检：有未完成的任务时，每 ${m.patrol_min} 分钟提醒你检查一次`] as [string, string]] : []),
     ...(m.can_staff ? [['staff', `- 可以增减人员：${staffingRule(devLimitOf(proj), ownRoles(proj.owner_id))}`] as [string, string]] : []),
     ...(m.can_broadcast ? [['broadcast', '- 可以全员广播：`~/.local/bin/tw broadcast "内容"`，每人都要花一份额度，少用'] as [string, string]] : []),
   ];
@@ -1195,7 +1191,6 @@ const NO_LONGER: Record<string, string> = {
   docs: '- 文档看板不用你维护了',
   release: '- 发布不用你负责了',
   alarm: '- 不用你给别人定闹钟了，给自己定还可以',
-  patrol: '- 不再定时提醒你巡检',
   staff: '- 你不能再增减人员了',
   broadcast: '- 你不能再全员广播了',
 };
@@ -1225,6 +1220,8 @@ function changesFor(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMembe
 
 const ALARMS =
   '- 可以定闹钟，到时间会自动发消息给你或指定的成员：`~/.local/bin/tw alarm add 07:00 "要做什么" [--to 成员名] [--daily|--weekdays]`，时间按你这台机器的钟；用户让你到某个时间再做、每天做，或要等限速、限额过去时就用它，不要自己等着或反复查看';
+const EVERY =
+  '- 闹钟和定时巡查现在是同一种「定时任务」，都用 tw alarm，用户在「定时看板」里看。每隔一段时间重复：`~/.local/bin/tw alarm add --every 30m "要做什么"`；定时巡查进度：加 `--patrol`（`tw alarm add --every 30m --patrol`），会附上成员状态和未完成的任务，没有未完成的就不发。每次都花额度，间隔别太短，不需要了就删掉';
 
 /** What goes with a duty, told to whoever has it. */
 const KEEPS_INFO =
@@ -1267,7 +1264,7 @@ function buildOnboardingPrompt(
     '- `~/.local/bin/tw task list` / `add <标题> [--to 角色] [--priority high|medium|low] [--desc 说明] [--start 日期 --due 日期]` / `update <id> --status doing|review|blocked|done` / `done <id>` — 维护任务看板',
     '- `~/.local/bin/tw info list` / `get <key>` / `set <key> <value> [--category 类别] [--note 备注] [--secret]` / `del <key>` — 读写项目持久化信息库（IP、端口、密钥、路径等，/compact 或重启丢失上下文后随时查阅！）',
     '- `~/.local/bin/tw doc list` / `add <文件> [--title 标题] [--note 用途]` / `del <文件>` — 文档看板：写好了给用户看的文档就放上去',
-    '- `~/.local/bin/tw alarm` / `add <时间> "要做什么" [--daily|--weekdays|--days 1,3,5]` / `del <编号>` — 闹钟：到时间自动给你发消息',
+    '- `~/.local/bin/tw alarm` / `add <时间> "要做什么" [--daily|--weekdays|--days 1,3,5]` / `add --every 30m "要做什么"` / `del <编号>` — 定时任务：到时间自动给你发消息',
     '- `~/.local/bin/tw report --title "标题" "进展内容"` — 向用户发送重要阶段汇报或决策请求（会弹窗提醒用户）',
   ];
 
@@ -1314,7 +1311,6 @@ export interface CreateProjectMemberInput {
   roleKeys?: ProjectRoleKey[];
   /** the one the person talks to by default; without any, whoever manages the project */
   lead?: boolean;
-  patrolMin?: number;
   canStaff?: boolean;
   /** left out: as the role has it (a PM or architect may) */
   canBroadcast?: boolean;
@@ -1363,8 +1359,6 @@ function normalizeMemberInput(ownerId: number, m: CreateProjectMemberInput, idx:
   const worktreeBranch = useWorktree ? String(m.worktreeBranch || '').trim().slice(0, 100) || `proj-${projId}-${branchSlug(roleKey, idx)}` : '';
   const perms = {
     role_keys: roleKeys.join(','),
-    patrol_min: minutes(m.patrolMin, 0),
-    patrol_at: Date.now(),
     can_staff: Number(m.canStaff === true),
     can_broadcast: Number(typeof m.canBroadcast === 'boolean' ? m.canBroadcast : roleKeys.includes('pm') || roleKeys.includes('architect')),
   };
@@ -1726,7 +1720,7 @@ export function updateProjectMember(
   user: UserRow,
   projectId: number,
   memberId: number,
-  patch: { roleKey?: ProjectRoleKey; roleKeys?: ProjectRoleKey[]; roleTitle?: string; duty?: string; worktreeBranch?: string; lead?: boolean; patrolMin?: number; canStaff?: boolean; canBroadcast?: boolean },
+  patch: { roleKey?: ProjectRoleKey; roleKeys?: ProjectRoleKey[]; roleTitle?: string; duty?: string; worktreeBranch?: string; lead?: boolean; canStaff?: boolean; canBroadcast?: boolean },
 ): ProjectDetail {
   const proj = projectFor(user, projectId);
   const member = q.projectMemberById.get(memberId);
@@ -1738,8 +1732,6 @@ export function updateProjectMember(
   const duty = typeof patch.duty === 'string' ? patch.duty.trim().slice(0, 2000) : member.duty;
   const worktreeBranch = typeof patch.worktreeBranch === 'string' ? patch.worktreeBranch.trim().slice(0, 100) : member.worktree_branch;
 
-  const patrolMin = minutes(patch.patrolMin, member.patrol_min);
-
   q.updateProjectMember.run({
     id: member.id,
     role_key: roleKeys[0],
@@ -1747,8 +1739,6 @@ export function updateProjectMember(
     role_title: roleTitle,
     duty,
     worktree_branch: worktreeBranch,
-    patrol_min: patrolMin,
-    patrol_at: patrolMin !== member.patrol_min ? Date.now() : member.patrol_at, // from now, not at once
     can_staff: typeof patch.canStaff === 'boolean' ? Number(patch.canStaff) : member.can_staff,
     can_broadcast: typeof patch.canBroadcast === 'boolean' ? Number(patch.canBroadcast) : member.can_broadcast,
   });
@@ -2089,7 +2079,7 @@ export async function recallMember(user: UserRow, projectId: number, sessionId: 
       worktreeBranch: was?.worktree_branch,
       subagents: was ? !!was.subagents : undefined,
       // what the person allowed it comes back only when the person calls it back
-      ...(was && !by ? { patrolMin: was.patrol_min, canStaff: !!was.can_staff } : {}),
+      ...(was && !by ? { canStaff: !!was.can_staff } : {}),
       canBroadcast: was ? !by && !!was.can_broadcast : undefined,
     },
     by && { by, why: '' },
@@ -2204,7 +2194,7 @@ export function tellTidying() {
   }
 }
 
-/** Leads from before there were alarms hear of them, once. */
+/** Leads from before there were alarms, or some kind of them, hear of it, once. */
 export function tellAlarms() {
   for (const proj of q.projectsAll.all()) {
     if (proj.status !== 'active') continue;
@@ -2213,10 +2203,11 @@ export function tellAlarms() {
     const sess = lead?.session_id ? q.sessionById.get(lead.session_id) : undefined;
     if (!lead || !sess) continue;
     const was = toldTo(lead, briefOf(proj, lead, members));
-    if (was.alarm === ALARMS) continue;
+    const news = Object.entries({ alarm: ALARMS, every: EVERY }).filter(([k, v]) => was[k] !== v);
+    if (!news.length) continue;
     try {
-      void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` }, sess.name, `新功能，知道就行，不用回复：\n${ALARMS}`));
-      q.setMemberTold.run(JSON.stringify({ ...was, alarm: ALARMS }), lead.id);
+      void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` }, sess.name, `新功能，知道就行，不用回复：\n${news.map(([, v]) => v).join('\n')}`));
+      q.setMemberTold.run(JSON.stringify({ ...was, ...Object.fromEntries(news) }), lead.id);
     } catch {
       /* it takes no messages */
     }
@@ -3222,65 +3213,26 @@ export function agentInfo(senderRow: SessionRow, action: string, payload: Record
 
 // ---------- patrols ----------
 
-let heartbeatTimer: NodeJS.Timeout | null = null;
-
-export function runProjectHeartbeatTick(now = Date.now()): number {
-  let pinged = 0;
-  for (const proj of q.projectsAll.all()) {
-    if (proj.status !== 'active') continue;
-    const members = q.projectMembers.all(proj.id);
-    const due = members.filter((m) => m.patrol_min > 0 && now - (m.patrol_at || m.created_at) >= m.patrol_min * 60_000);
-    if (!due.length) continue;
-    const open = q.projectTasks.all(proj.id).filter((t) => t.status !== 'done');
-    if (!open.length) continue;
-
-    const titles = new Map(members.map((m) => [m.id, m.role_title]));
-    const memberLines = members.map((m) => {
-      const st = memberStatus(m.session_id);
-      return `- ${m.role_title}：${STATUS_ZH[st] ?? st}`;
-    });
-    const taskLines = open.slice(0, 20).map((t) => {
-      const who = t.assignee_member_id ? titles.get(t.assignee_member_id) || '未指派' : '未指派';
-      return `- #${t.id} [${TASK_STATUS_ZH[t.status]}/${TASK_PRIORITY_ZH[t.priority]}] ${t.title}（${who}）`;
-    });
-    const lead = leadOf(members);
-
-    for (const m of due) {
-      if (!m.session_id || memberStatus(m.session_id) !== 'idle') continue;
-      const sess = q.sessionById.get(m.session_id);
-      if (!sess?.agent_mail) continue;
-      q.setMemberPatrolled.run(now, m.id);
-      const prompt = [
-        `【项目定时巡检：${proj.name}】`,
-        `当前仍有 ${open.length} 项未完成任务，请检查团队进度：`,
-        '',
-        '成员状态：',
-        ...memberLines,
-        '',
-        '未完成任务：',
-        ...taskLines,
-        '',
-        ...(m.can_staff ? [`成员自己加的 ${members.filter((x) => x.by_pm).length}/${devLimitOf(proj)} 人：忙不过来或缺哪种人就 tw hire，你增加的人做完了就 tw dismiss。${formerOf(proj).length ? `已离队 ${formerOf(proj).length} 人，确定不再需要的用 tw dismiss "名字" --delete 清掉。` : ''}`] : []),
-        `请跟进阻塞或停滞的任务；${lead?.id === m.id ? '看板与实际不符就更新（tw task、tw board set），看看大家做的事有没有偏离总体方向；如达成阶段性成果或需要用户拍板，请通过 `tw report` 向用户汇报' : `有结果或问题告诉主联系人「${lead?.role_title}」`}。若一切正常推进中，简短确认即可。`,
-      ].join('\n');
-      try {
-        void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目巡检「${proj.name}」` }, sess.name, prompt));
-        pinged++;
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-  return pinged;
-}
-
-export function startProjectHeartbeat() {
-  if (heartbeatTimer) return;
-  heartbeatTimer = setInterval(() => {
-    try {
-      runProjectHeartbeatTick();
-    } catch (e: any) {
-      console.error('project heartbeat error:', e?.message || e);
-    }
-  }, 60_000).unref();
+/** What goes with a reminder to look after the team (see project-alarms.ts); null while no task is open. */
+export function patrolNote(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]): string | null {
+  const open = q.projectTasks.all(proj.id).filter((t) => t.status !== 'done');
+  if (!open.length) return null;
+  const titles = new Map(members.map((x) => [x.id, x.role_title]));
+  const lead = leadOf(members);
+  return [
+    `还有 ${open.length} 项任务没完成，请检查团队进度。`,
+    '',
+    '成员状态：',
+    ...members.map((x) => {
+      const st = memberStatus(x.session_id);
+      return `- ${x.role_title}：${STATUS_ZH[st] ?? st}`;
+    }),
+    '',
+    '未完成任务：',
+    ...open.slice(0, 20).map((t) => `- #${t.id} [${TASK_STATUS_ZH[t.status]}/${TASK_PRIORITY_ZH[t.priority]}] ${t.title}（${(t.assignee_member_id && titles.get(t.assignee_member_id)) || '未指派'}）`),
+    ...(open.length > 20 ? [`- 另有 ${open.length - 20} 项，用 tw task 查看`] : []),
+    '',
+    ...(m.can_staff ? [`成员自己加的 ${members.filter((x) => x.by_pm).length}/${devLimitOf(proj)} 人：忙不过来或缺哪种人就 tw hire，你增加的人做完了就 tw dismiss。${formerOf(proj).length ? `已离队 ${formerOf(proj).length} 人，确定不再需要的用 tw dismiss "名字" --delete 清掉。` : ''}`] : []),
+    `请跟进阻塞或停滞的任务；${lead?.id === m.id ? '看板与实际不符就更新（tw task、tw board set），看看大家做的事有没有偏离总体方向；如达成阶段性成果或需要用户拍板，请通过 `tw report` 向用户汇报' : `有结果或问题告诉主联系人「${lead?.role_title}」`}。若一切正常推进中，简短确认即可。`,
+  ].join('\n');
 }

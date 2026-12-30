@@ -52,7 +52,6 @@ import {
   setProjectSessionOpsForTest,
   setProjectStatus,
   successor,
-  runProjectHeartbeatTick,
   teammate,
   syncProjectDocs,
   syncToPm,
@@ -896,21 +895,21 @@ test('duties, permissions and the lead are set per member; teammates are written
       cwd: workDir,
       members: [
         { roleKeys: ['dev', 'qa'], roleTitle: '小王', agent: 'claude', useWorktree: false },
-        { roleKeys: ['pm', 'info'], roleTitle: '小李', agent: 'claude', patrolMin: 30 },
+        { roleKeys: ['pm', 'info'], roleTitle: '小李', agent: 'claude' },
         { roleKey: 'dev', roleTitle: '小王', agent: 'codex', useWorktree: false },
       ],
     });
     const [wang, li, wang2] = d.members;
-    assert.deepEqual(d.members.map((m) => [m.roleTitle, m.roleKeys.join(), m.lead, m.patrolMin, m.canStaff, m.canBroadcast, m.subagents]), [
-      ['小王', 'dev,qa', false, 0, false, false, true],
-      ['小李', 'pm,info', true, 30, false, true, false],
-      ['小王 2', 'dev', false, 0, false, false, true],
+    assert.deepEqual(d.members.map((m) => [m.roleTitle, m.roleKeys.join(), m.lead, m.canStaff, m.canBroadcast, m.subagents]), [
+      ['小王', 'dev,qa', false, false, false, true],
+      ['小李', 'pm,info', true, false, true, false],
+      ['小王 2', 'dev', false, false, false, true],
     ]);
     assert.match(wang.duty, /\n/, 'without a text of its own: that of both duties');
     const sess = (id: number) => q.sessionById.get(getProjectDetail(user, d.id).members.find((m) => m.id === id)!.sessionId!)!;
     const last = (id: number) => (db.prepare('select text from agent_mail where to_id = ? order by rowid desc limit 1').get(sess(id).id) as { text: string }).text;
     assert.match(last(wang.id), /主联系人（PM）是「小李」/);
-    assert.match(last(li.id), /你是主联系人[^]*每 30 分钟/);
+    assert.match(last(li.id), /你是主联系人[^]*tw alarm add --every/);
 
     // by name, but only inside the team
     assert.equal(teammate(sess(wang.id), '小李'), li.sessionName);
@@ -931,9 +930,7 @@ test('duties, permissions and the lead are set per member; teammates are written
     await removeProjectMember(user, d.id, wang.id);
     assert.deepEqual(leads(), ['小李'], 'who manages the project is next');
 
-    assert.equal(updateProjectMember(user, d.id, li.id, { patrolMin: 15 }).members.find((m) => m.id === li.id)!.canBroadcast, true, 'the rest stays');
-    createTask(user, d.id, { title: '活' });
-    assert.equal(runProjectHeartbeatTick(Date.now() + 3_600_000), 0, 'not while its session is not idle');
+    assert.equal(updateProjectMember(user, d.id, li.id, { duty: '管进度' }).members.find((m) => m.id === li.id)!.canBroadcast, true, 'the rest stays');
   } finally {
     setProjectSessionOpsForTest();
     await docsSettled();
@@ -1183,7 +1180,7 @@ test('alarms: the lead sets them for anybody, others for themselves; each goes o
     const row = (t: string) => q.sessionById.get(mem(t).sessionId!)!;
     db.prepare('update sessions set agent_mail = 1 where owner_id = ?').run(user.id);
     const [boss, dev] = [row('经理'), row('开发')];
-    const got = (id: number) => (db.prepare("select text from agent_mail where to_id = ? and text like '【闹钟】%' order by rowid").all(id) as { text: string }[]).map((x) => x.text);
+    const got = (id: number) => (db.prepare("select text from agent_mail where to_id = ? and text like '【定时任务】%' order by rowid").all(id) as { text: string }[]).map((x) => x.text);
     const list = async () => (await listProjectAlarms(user, d.id)).alarms;
 
     assert.match((await agentAlarm(boss, 'add', { when: '07:00', text: '开始下载', to: '开发', days: 'daily' })).text, /每天 07:00.*「开发」/);
@@ -1219,7 +1216,7 @@ test('alarms: the lead sets them for anybody, others for themselves; each goes o
     // off and on, changed; its member gone, the lead gets it
     await updateProjectAlarm(user, d.id, daily.id, { on: false });
     assert.equal((await list()).find((a) => a.id === daily.id)!.on, false);
-    await assert.rejects(() => agentAlarm(dev, 'del', { id: '999' }), /没有闹钟/);
+    await assert.rejects(() => agentAlarm(dev, 'del', { id: '999' }), /没有定时任务/);
     const ed = (await updateProjectAlarm(user, d.id, daily.id, { when: '08:30', days: '1,3', text: '改了' })).alarms.find((a) => a.id === daily.id)!;
     assert.deepEqual([ed.on, ed.time, ed.days, ed.text], [true, '08:30', '13', '改了']);
     await removeProjectMember(user, d.id, mem('开发').id);
@@ -1230,6 +1227,31 @@ test('alarms: the lead sets them for anybody, others for themselves; each goes o
     await agentAlarm(boss, 'off', { id: `#${daily.id}` });
     await removeProjectAlarm(user, d.id, daily.id);
     assert.ok(!(await list()).some((a) => a.id === daily.id));
+
+    // every so often: only when its member is idle, and not all at once afterwards
+    const idle = () => 'idle' as const;
+    const every = (await addProjectAlarm(user, d.id, { every: 30, patrol: true })).alarms.find((a) => a.every)!;
+    assert.deepEqual([every.to, every.every, every.patrol, every.time, every.days], ['经理', 30, true, '', '']);
+    const t0 = every.nextAt + 1000;
+    const sent = got(boss.id).length;
+    assert.equal(runAlarms(t0, idle), 0, 'no open task');
+    assert.match((await list()).find((a) => a.id === every.id)!.lastErr, /没有未完成/);
+    createTask(user, d.id, { title: '活' });
+    const t1 = t0 + 31 * 60_000;
+    assert.equal(runAlarms(t1, () => 'busy'), 0);
+    assert.equal(runAlarms(t1 + 14 * 3600_000, idle), 1, 'never too late');
+    assert.equal((await list()).find((a) => a.id === every.id)!.nextAt, t1 + 14 * 3600_000 + 30 * 60_000);
+    assert.equal(got(boss.id).length, sent + 1);
+    assert.match(got(boss.id).at(-1)!, /每 30 分钟一次，巡查进度：\n还有 1 项[^]*经理：[^]*活（未指派）[^]*tw alarm del/);
+    const was = (await list()).find((a) => a.id === every.id)!.nextAt;
+    assert.equal((await updateProjectAlarm(user, d.id, every.id, { every: 30, patrol: true, text: '看测试' })).alarms.find((a) => a.id === every.id)!.nextAt, was, 'keeps its pace');
+    await assert.rejects(() => updateProjectAlarm(user, d.id, every.id, { patrol: false, text: '' }), /要做什么/);
+    const daily2 = (await updateProjectAlarm(user, d.id, every.id, { every: 0, when: '09:00', days: 'daily', patrol: true })).alarms.find((a) => a.id === every.id)!;
+    assert.deepEqual([daily2.every, daily2.time, daily2.days, daily2.patrol], [0, '09:00', '1234567', true]);
+    await assert.rejects(() => agentAlarm(boss, 'add', { every: '1m', text: 'x' }), /5 分钟/);
+    await assert.rejects(() => agentAlarm(boss, 'add', { every: '30m', when: '07:00', text: 'x' }), /不用再写/);
+    assert.match((await agentAlarm(boss, 'add', { every: '2h', patrol: '1' })).text, /每 2 小时，下次.*巡查进度/);
+    assert.match((await agentAlarm(boss, 'list')).text, /每 2 小时\t给 经理\t下次.*巡查进度/);
 
     // a lead from before hears of it once
     const told = () => (db.prepare("select count(*) n from agent_mail where to_id = ? and text like '新功能%'").get(boss.id) as { n: number }).n;

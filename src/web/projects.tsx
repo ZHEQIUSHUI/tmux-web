@@ -175,13 +175,6 @@ const KV_CATEGORIES = ['服务器/IP', '密钥/Token', '账号密码', '环境�
 
 
 
-const HEARTBEAT_OPTIONS = [
-  { value: 0, label: '关闭' },
-  { value: 15, label: '每 15 分钟' },
-  { value: 30, label: '每 30 分钟' },
-  { value: 60, label: '每 60 分钟' },
-];
-
 // Uniform stroke vector icons (no emojis as structural chrome)
 const Svg = {
   branch: () => (
@@ -370,19 +363,17 @@ const DUTIES: { key: ProjectRoleKey; label: string }[] = [
 /** What a member may do. */
 interface Perms {
   lead: boolean;
-  patrolMin: number;
   canStaff: boolean;
   canBroadcast: boolean;
   subagents: boolean;
 }
 const defaultPerms = (keys: ProjectRoleKey[]): Perms => ({
   lead: false,
-  patrolMin: 0,
   canStaff: keys.includes('pm'), // who runs the project puts the team together
   canBroadcast: keys.includes('pm') || keys.includes('architect'),
   subagents: roleSpawns(keys),
 });
-const permsOf = (m: Perms): Perms => ({ lead: m.lead, patrolMin: m.patrolMin, canStaff: m.canStaff, canBroadcast: m.canBroadcast, subagents: m.subagents });
+const permsOf = (m: Perms): Perms => ({ lead: m.lead, canStaff: m.canStaff, canBroadcast: m.canBroadcast, subagents: m.subagents });
 
 /** Its duties, any number of them. The text under it follows: each one brings its own part, and takes it away again. */
 function DutyFields({ keys, duty, roles, onChange }: { keys: ProjectRoleKey[]; duty: string; roles: ProjectRolePreset[]; onChange: (keys: ProjectRoleKey[], duty: string) => void }) {
@@ -558,22 +549,10 @@ function PermFields({ perms, agent, leadFixed, onChange }: { perms: Perms; agent
       <span>权限</span>
       <div class="proj-perms">
         {check('lead', '主联系人', leadFixed ? '你的消息默认发给它，由它统一汇报。要换人，就在另一个成员那里勾上' : '你的消息默认发给它，由它统一汇报。每个团队只有一个', leadFixed)}
-        <label class="proj-perm">
-          <select aria-label="定时巡检" value={String(perms.patrolMin)} onChange={(e) => onChange({ patrolMin: Number((e.target as HTMLSelectElement).value) })}>
-            {[...HEARTBEAT_OPTIONS, ...(HEARTBEAT_OPTIONS.some((o) => o.value === perms.patrolMin) ? [] : [{ value: perms.patrolMin, label: `每 ${perms.patrolMin} 分钟` }])].map((o) => (
-              <option key={o.value} value={String(o.value)}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-          <span>
-            定时巡检
-            <small class="dim">有没完成的任务时提醒它去检查。每次都花额度，一个团队开一个人就够</small>
-          </span>
-        </label>
         {check('canStaff', '增减人员', '你跟它说「加个测试」，或由它自己判断；做完裁掉，只能裁它自己加的，人数有上限')}
         {check('canBroadcast', '全员广播', '每广播一次，每个成员都要处理一遍')}
         {agent && check('subagents', '开子 Agent', perms.subagents || agent !== 'agy' ? subagentNote(agent) : 'AGY 关不掉，只能写进要求里，不能强制')}
+        <p class="dim small proj-perm-more">定时提醒和巡查进度，在项目的「定时看板」里设。</p>
       </div>
     </div>
   );
@@ -1250,7 +1229,7 @@ function AddMemberModal({
     setDuty(text);
     if (keys === roleKeys) return;
     setRoleKeys(keys);
-    setPerms((p) => ({ ...defaultPerms(keys), lead: p.lead, patrolMin: p.patrolMin, canStaff: p.canStaff }));
+    setPerms((p) => ({ ...defaultPerms(keys), lead: p.lead, canStaff: p.canStaff }));
     const preset = presetOf(keys[0]);
     if (keys[0] === roleKeys[0] || !preset) return;
     // the first duty says what kind of member it is
@@ -1474,7 +1453,6 @@ function MemberEditRow({
         roleTitle: roleTitle.trim(),
         duty: duty.trim(),
         worktreeBranch: branch.trim(),
-        patrolMin: perms.patrolMin,
         canStaff: perms.canStaff,
         canBroadcast: perms.canBroadcast,
         ...(perms.lead && !member.lead ? { lead: true } : {}),
@@ -2097,7 +2075,7 @@ export function ProjectView({
     const updated = await api<ProjectDetail>('PATCH', `/_tw/api/projects/${projectId}/members/${memberId}`, patch);
     const was = detail?.members.find((m) => m.id === memberId);
     const is = updated.members.find((m) => m.id === memberId);
-    const told = (m: ProjectMemberInfo) => JSON.stringify([m.roleKeys, m.roleTitle, m.duty, m.patrolMin, m.canStaff, m.canBroadcast]);
+    const told = (m: ProjectMemberInfo) => JSON.stringify([m.roleKeys, m.roleTitle, m.duty, m.canStaff, m.canBroadcast]);
     if (was && is && (told(was) !== told(is) || was.lead !== is.lead)) {
       // a new lead concerns everybody: it is whom they report to
       setTell((t) => [...new Set([...t, ...(was.lead !== is.lead ? updated.members.map((m) => m.id) : [memberId])])]);
@@ -2376,7 +2354,7 @@ const missed = tell.length - res.sent - res.same;
             class={`small-btn team-pause${isPaused ? ' primary' : ''}`}
             disabled={statusBusy}
             onClick={togglePause}
-            title={isPaused ? '恢复成员间协作与定时巡检' : '暂停成员间自动消息派发与定时巡检'}
+            title={isPaused ? '恢复成员间协作与定时任务' : '暂停成员间自动消息派发与定时任务'}
           >
             {isPaused ? <Svg.play /> : <Svg.pause />}
             <span>{statusBusy ? '处理中' : isPaused ? '恢复' : '暂停'}</span>
@@ -2408,7 +2386,7 @@ const missed = tell.length - res.sent - res.same;
               </>
             ) : (
               <>
-                <b>项目协作已暂停</b>：已停止成员间自动派发与定时巡检，你仍可以跟每个成员对话。
+                <b>项目协作已暂停</b>：已停止成员间自动派发与定时任务，你仍可以跟每个成员对话。
               </>
             )}
           </div>
@@ -2769,7 +2747,7 @@ const missed = tell.length - res.sent - res.same;
                 <div class="proj-danger-row">
                   <div>
                     <h3 class="proj-card-h">{isPaused ? '协作已暂停' : '暂停协作'}</h3>
-                    <p class="dim small">成员之间不再自动发消息，也不再定时巡检；你仍可以跟每个成员对话。</p>
+                    <p class="dim small">成员之间不再自动发消息，定时任务也停下；你仍可以跟每个成员对话。</p>
                   </div>
                   <button type="button" class="small-btn" disabled={statusBusy} onClick={togglePause}>
                     {isPaused ? '恢复' : '暂停'}

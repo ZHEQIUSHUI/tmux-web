@@ -166,9 +166,6 @@ export interface ProjectMemberRow {
   role_keys: string;
   /** 1: the one the person talks to by default and hears from; one per project */
   is_lead: number;
-  /** minutes between reminders to look after the open tasks; 0: none */
-  patrol_min: number;
-  patrol_at: number;
   can_staff: number;
   can_broadcast: number;
   /** names of the sessions that had this place before, one per line */
@@ -216,8 +213,12 @@ export interface ProjectAlarmRow {
   text: string;
   /** HH:MM */
   time: string;
-  /** weekdays, 1 = Monday; empty: once */
+  /** weekdays, 1 = Monday; empty: once, or every so often */
   days: string;
+  /** minutes between two of them, instead of a time of day; 0: at `time` */
+  every_min: number;
+  /** 1: with the state of the team and its open tasks; not sent while there are none */
+  patrol: number;
   /** minutes ahead of UTC of the clock that is meant; null: this server's */
   utc_offset: number | null;
   next_at: number;
@@ -550,6 +551,16 @@ db.transaction(() => {
     db.prepare('update project_members set hired_by = ? where project_id = ? and by_pm = 1 and hired_by = 0').run(lead.id, p.id);
   }
 })();
+addColumn('project_alarms', 'every_min', 'alter table project_alarms add column every_min integer not null default 0');
+addColumn('project_alarms', 'patrol', 'alter table project_alarms add column patrol integer not null default 0');
+// patrols were a setting of the member (patrol_min, no longer used): now they are on the board with the alarms
+db.transaction(() => {
+  db.prepare(
+    `insert into project_alarms (project_id, member_id, text, time, every_min, patrol, next_at, created_at)
+     select project_id, id, '', '', patrol_min, 1, max(case when patrol_at > 0 then patrol_at else created_at end + patrol_min * 60000, ?), ? from project_members where patrol_min > 0`,
+  ).run(Date.now(), Date.now());
+  db.exec('update project_members set patrol_min = 0 where patrol_min > 0');
+})();
 
 /** `wanted`, or with -1, -2 … if the user has a session of that name already (names are addresses for agents). */
 export function freeName(ownerId: number, wanted: string, exceptId = 0): string {
@@ -709,17 +720,16 @@ export const q = {
   projectMemberById: db.prepare<[number], ProjectMemberRow>('select * from project_members where id = ?'),
   projectMemberBySession: db.prepare<[number], ProjectMemberRow>('select * from project_members where session_id = ?'),
   insertProjectMember: db.prepare(
-    `insert into project_members (project_id, session_id, role_key, role_title, duty, agent, args, worktree_branch, subagents, position, created_at, role_keys, is_lead, patrol_min, patrol_at, can_staff, can_broadcast)
-     values (@project_id, @session_id, @role_key, @role_title, @duty, @agent, @args, @worktree_branch, @subagents, @position, @created_at, @role_keys, @is_lead, @patrol_min, @patrol_at, @can_staff, @can_broadcast)`,
+    `insert into project_members (project_id, session_id, role_key, role_title, duty, agent, args, worktree_branch, subagents, position, created_at, role_keys, is_lead, can_staff, can_broadcast)
+     values (@project_id, @session_id, @role_key, @role_title, @duty, @agent, @args, @worktree_branch, @subagents, @position, @created_at, @role_keys, @is_lead, @can_staff, @can_broadcast)`,
   ),
   updateProjectMember: db.prepare(
     `update project_members set role_key = @role_key, role_title = @role_title, duty = @duty, worktree_branch = @worktree_branch, role_keys = @role_keys,
-     patrol_min = @patrol_min, patrol_at = @patrol_at, can_staff = @can_staff, can_broadcast = @can_broadcast where id = @id`,
+     can_staff = @can_staff, can_broadcast = @can_broadcast where id = @id`,
   ),
   replaceMember: db.prepare('update project_members set session_id = @session_id, agent = @agent, args = @args, worktree_branch = @worktree_branch, was = @was where id = @id'),
   setMemberHiredBy: db.prepare('update project_members set by_pm = 1, hired_by = ? where id = ?'),
   setProjectLead: db.prepare('update project_members set is_lead = (id = ?) where project_id = ?'),
-  setMemberPatrolled: db.prepare('update project_members set patrol_at = ? where id = ?'),
   setMemberSubagents: db.prepare('update project_members set subagents = ?, args = ? where id = ?'),
   /** what it was in the team, for when it is called back */
   saveFormer: db.prepare('insert or replace into project_former (session_id, project_id, member, left_at) values (?, ?, ?, ?)'),
@@ -758,16 +768,16 @@ export const q = {
   projectAlarmById: db.prepare<[number, number], ProjectAlarmRow>('select * from project_alarms where id = ? and project_id = ?'),
   dueAlarms: db.prepare<[number], ProjectAlarmRow>('select * from project_alarms where is_on = 1 and next_at <= ? order by next_at'),
   insertProjectAlarm: db.prepare(
-    `insert into project_alarms (project_id, member_id, text, time, days, utc_offset, next_at, set_by, created_at)
-     values (@project_id, @member_id, @text, @time, @days, @utc_offset, @next_at, @set_by, @created_at)`,
+    `insert into project_alarms (project_id, member_id, text, time, days, every_min, patrol, utc_offset, next_at, set_by, created_at)
+     values (@project_id, @member_id, @text, @time, @days, @every_min, @patrol, @utc_offset, @next_at, @set_by, @created_at)`,
   ),
   updateProjectAlarm: db.prepare(
-    `update project_alarms set member_id = @member_id, text = @text, time = @time, days = @days, utc_offset = @utc_offset, next_at = @next_at,
+    `update project_alarms set member_id = @member_id, text = @text, time = @time, days = @days, every_min = @every_min, patrol = @patrol, utc_offset = @utc_offset, next_at = @next_at,
      is_on = @is_on, last_at = @last_at, last_err = @last_err where id = @id`,
   ),
   deleteProjectAlarm: db.prepare('delete from project_alarms where id = ? and project_id = ?'),
   /** once, and went off long ago */
-  dropOldAlarms: db.prepare("delete from project_alarms where is_on = 0 and days = '' and last_at > 0 and last_at < ?"),
+  dropOldAlarms: db.prepare("delete from project_alarms where is_on = 0 and days = '' and every_min = 0 and last_at > 0 and last_at < ?"),
   projectKv: db.prepare<[number], ProjectKvRow>('select * from project_kv where project_id = ? order by category, key'),
   projectKvByKey: db.prepare<[number, string], ProjectKvRow>('select * from project_kv where project_id = ? and lower(key) = lower(?)'),
   projectKvById: db.prepare<[number], ProjectKvRow>('select * from project_kv where id = ?'),

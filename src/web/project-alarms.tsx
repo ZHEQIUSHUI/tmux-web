@@ -24,13 +24,21 @@ function dayText(at: number, offset: number): string {
   const d = on(at, offset);
   return n === 0 ? '今天' : n === 1 ? '明天' : n === -1 ? '昨天' : `${d.getUTCMonth() + 1}月${d.getUTCDate()}日`;
 }
+const everyText = (min: number) => (min % 60 ? `每 ${min} 分钟` : `每 ${min / 60} 小时`);
+/** How long until then: 15 分钟后, 1 小时 20 分钟后 */
+function inText(at: number): string {
+  const min = Math.max(1, Math.ceil((at - Date.now()) / MINUTE));
+  const h = Math.floor(min / 60);
+  return `${h ? `${h} 小时` : ''}${h && min % 60 ? ' ' : ''}${min % 60 ? `${min % 60} 分钟` : ''}后`;
+}
+const EVERY = [15, 30, 60, 120, 240, 480];
 function zone(offset: number): string {
   const name: Record<number, string> = { 480: '北京时间', 540: '日本时间', 0: '世界时' };
   const h = Math.abs(offset) / 60;
   return name[offset] ?? `UTC${offset < 0 ? '−' : '+'}${Number.isInteger(h) ? h : h.toFixed(1)}`;
 }
 
-type Form = { id: number | null; time: string; repeat: 'once' | '1234567' | '12345' | 'own'; days: string; date: string; memberId: number; text: string };
+type Form = { id: number | null; time: string; repeat: 'once' | '1234567' | '12345' | 'own' | 'every'; days: string; every: number; patrol: boolean; date: string; memberId: number; text: string };
 
 export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
   const id = detail.id;
@@ -55,14 +63,16 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
 
   const open = (a?: ProjectAlarm) => {
     setFormErr('');
-    if (!a) return setForm({ id: null, time: '07:00', repeat: 'once', days: '', date: '', memberId: lead?.id ?? 0, text: '' });
+    if (!a) return setForm({ id: null, time: '07:00', repeat: 'once', days: '', every: 30, patrol: false, date: '', memberId: lead?.id ?? 0, text: '' });
     const d = a.nextAt ? on(a.nextAt, offset) : null;
     setForm({
       id: a.id,
-      time: a.time,
-      repeat: !a.days ? 'once' : a.days === '1234567' || a.days === '12345' ? a.days : 'own',
+      time: a.time || '07:00',
+      repeat: a.every ? 'every' : !a.days ? 'once' : a.days === '1234567' || a.days === '12345' ? a.days : 'own',
       days: a.days,
-      date: !a.days && d ? `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}` : '',
+      every: a.every || 30,
+      patrol: a.patrol,
+      date: !a.days && !a.every && d ? `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}` : '',
       memberId: detail.members.some((m) => m.id === a.memberId) ? a.memberId : (lead?.id ?? 0),
       text: a.text,
     });
@@ -85,9 +95,11 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
   const save = async (e: Event) => {
     e.preventDefault();
     if (!form) return;
-    const days = form.repeat === 'once' ? '' : form.repeat === 'own' ? form.days : form.repeat;
+    const every = form.repeat === 'every' ? form.every : 0;
+    const days = form.repeat === 'once' || every ? '' : form.repeat === 'own' ? form.days : form.repeat;
     if (form.repeat === 'own' && !days) return setFormErr('选一下星期几');
-    const body = { when: !days && form.date ? `${form.date} ${form.time}` : form.time, days, text: form.text, memberId: form.memberId };
+    const at = every ? { every } : { every, days, when: !days && form.date ? `${form.date} ${form.time}` : form.time };
+    const body = { ...at, patrol: form.patrol, text: form.text, memberId: form.memberId };
     if (await send(form.id ? 'PATCH' : 'POST', form.id ? `/${form.id}` : '', body)) setForm(null);
   };
   /** the time in the form on the viewer's own clock */
@@ -97,22 +109,43 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
     return `${pad(Math.floor(t / 60))}:${pad(t % 60)}`;
   };
 
+  const state = (a: ProjectAlarm) => {
+    const often = a.every ? '循环' : a.days ? daysText(a.days) : '';
+    if (a.on) return a.every ? (a.nextAt <= Date.now() ? '循环，等它空闲后发' : `循环，${inText(a.nextAt)}`) : often || dayText(a.nextAt, offset);
+    if (often) return `${often}，已停用`;
+    return a.lastErr || (a.lastAt ? `${dayText(a.lastAt, offset)}已发` : '已停用');
+  };
+
   const editor = form && (
     <form class="proj-kv-form alarm-form" onSubmit={save}>
       <div class="alarm-when">
         <label>
-          时间
-          <input type="time" value={form.time} onInput={(e) => setForm({ ...form, time: (e.target as HTMLInputElement).value })} required />
-        </label>
-        <label>
           重复
           <select value={form.repeat} onChange={(e) => setForm({ ...form, repeat: (e.target as HTMLSelectElement).value as Form['repeat'] })}>
-            <option value="once">只响一次</option>
+            <option value="once">只一次</option>
             <option value="1234567">每天</option>
             <option value="12345">工作日</option>
             <option value="own">自选星期</option>
+            <option value="every">每隔一段时间</option>
           </select>
         </label>
+        {form.repeat === 'every' ? (
+          <label>
+            间隔
+            <select value={String(form.every)} onChange={(e) => setForm({ ...form, every: Number((e.target as HTMLSelectElement).value) })}>
+              {[...new Set([...EVERY, form.every])].sort((a, b) => a - b).map((n) => (
+                <option key={n} value={String(n)}>
+                  {everyText(n)}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <label>
+            时间
+            <input type="time" value={form.time} onInput={(e) => setForm({ ...form, time: (e.target as HTMLInputElement).value })} required />
+          </label>
+        )}
         <label>
           发给
           <select value={String(form.memberId)} onChange={(e) => setForm({ ...form, memberId: Number((e.target as HTMLSelectElement).value) })}>
@@ -143,10 +176,15 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
           })}
         </div>
       )}
-      {away && form.time && <p class="dim small alarm-mine">{zone(offset)} {form.time}，你这边是 {mine(form.time)}</p>}
+      {away && form.time && form.repeat !== 'every' && <p class="dim small alarm-mine">{zone(offset)} {form.time}，你这边是 {mine(form.time)}</p>}
+      <label class="proj-check">
+        <input type="checkbox" checked={form.patrol} onChange={(e) => setForm({ ...form, patrol: (e.target as HTMLInputElement).checked })} />
+        <span>巡查进度：附上成员状态和没完成的任务；都完成了就不发</span>
+      </label>
       <label>
-        到时间做什么
-        <textarea rows={3} value={form.text} onInput={(e) => setForm({ ...form, text: (e.target as HTMLTextAreaElement).value })} placeholder="例如：限速结束了，开始下载模型并跑一遍测速" maxLength={4000} required />
+        {form.patrol ? '另外交代什么，可不填' : '到时间做什么'}
+        <textarea rows={3} value={form.text} onInput={(e) => setForm({ ...form, text: (e.target as HTMLTextAreaElement).value })} placeholder={form.patrol ? '例如：重点看测试有没有卡住' : '例如：限速结束了，开始下载模型并跑一遍测速'} maxLength={4000} required={!form.patrol} />
+        {form.repeat === 'every' && <small class="dim">等它空闲了才发。每次都花额度，间隔别太短。</small>}
       </label>
       <div class="proj-kv-form-foot doc-form-foot">
         {form.id !== null && (
@@ -157,7 +195,7 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
         <button type="button" class="small-btn" onClick={() => setForm(null)}>
           取消
         </button>
-        <button type="submit" class="primary small-btn" disabled={busy || !form.text.trim() || !form.time || !form.memberId}>
+        <button type="submit" class="primary small-btn" disabled={busy || (!form.patrol && !form.text.trim()) || (form.repeat !== 'every' && !form.time) || !form.memberId}>
           {busy ? '保存中…' : '保存'}
         </button>
       </div>
@@ -168,11 +206,11 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
   return (
     <BoardCard
       project={id}
-      name="闹钟看板"
+      name="定时看板"
       class="board-docs"
       note={active.length ? `${active.length} 个` : ''}
       ops={
-        <button type="button" class="icon-btn" onClick={() => (form ? setForm(null) : open())} aria-label="添加闹钟" title="添加闹钟">
+        <button type="button" class="icon-btn" onClick={() => (form ? setForm(null) : open())} aria-label="添加定时任务" title="添加定时任务">
           <Icon.plus />
         </button>
       }
@@ -180,7 +218,7 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
       {form?.id === null && editor}
       {err && <p class="error small">{err}</p>}
       {!got && !err && <p class="board-none">读取中…</p>}
-      {got && !got.alarms.length && !form && <p class="board-none">还没有闹钟。跟{lead ? `「${lead.roleTitle}」` : '负责人'}说一声就行，例如「七点限速结束后开始下载」，也可以自己添加。</p>}
+      {got && !got.alarms.length && !form && <p class="board-none">还没有定时任务。跟{lead ? `「${lead.roleTitle}」` : '负责人'}说一声就行，例如「七点限速结束后开始下载」「每半小时巡查一次进度」，也可以自己添加。</p>}
       {!!got?.alarms.length && (
         <div class="alarm-list">
           {got.alarms.map((a) =>
@@ -189,16 +227,22 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
             ) : (
               <div key={a.id} class={`alarm-row${a.on ? '' : ' off'}`}>
                 <button type="button" class="alarm-open" onClick={() => open(a)} title="修改">
-                  <b>{a.time}</b>
-                  <span class="alarm-what">{a.text}</span>
+                  {a.every ? (
+                    <b class="alarm-every">
+                      {a.every % 60 ? a.every : a.every / 60}
+                      <small>{a.every % 60 ? '分钟' : '小时'}</small>
+                    </b>
+                  ) : (
+                    <b>{a.time}</b>
+                  )}
+                  <span class="alarm-what">{a.patrol ? `巡查进度${a.text ? `：${a.text}` : ''}` : a.text}</span>
                   <span class="alarm-meta">
-                    {a.on
-                      ? `${a.days ? daysText(a.days) : dayText(a.nextAt, offset)}，发给${a.to || '（没有人）'}${away ? `（你这边 ${clock(a.nextAt, here)}）` : ''}`
-                      : `${a.lastErr || (a.lastAt && !a.days ? `${dayText(a.lastAt, offset)}已响` : `${a.days ? `${daysText(a.days)}，` : ''}已停用`)}，发给${a.to || '（没有人）'}`}
-                    {a.on && a.lastErr && <span class="alarm-bad">，上次{a.lastErr}</span>}
+                    {state(a)}，发给{a.to || '（没有人）'}
+                    {a.on && !a.every && away && `（你这边 ${clock(a.nextAt, here)}）`}
+                    {a.on && a.lastErr && <span class={a.lastErr.startsWith('没有未完成') ? '' : 'alarm-bad'}>，上次{a.lastErr}</span>}
                   </span>
                 </button>
-                <button type="button" role="switch" aria-checked={a.on} class="alarm-switch" disabled={busy} aria-label={`${a.time} 的闹钟`} title={a.on ? '停用' : '启用'} onClick={() => void send('PATCH', `/${a.id}`, { on: !a.on })}>
+                <button type="button" role="switch" aria-checked={a.on} class="alarm-switch" disabled={busy} aria-label={`启用 ${a.every ? everyText(a.every) : a.time} 的定时任务`} title={a.on ? '停用' : '启用'} onClick={() => void send('PATCH', `/${a.id}`, { on: !a.on })}>
                   <i />
                 </button>
               </div>
@@ -206,7 +250,7 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
           )}
         </div>
       )}
-      {away && !!got?.alarms.length && <p class="dim small alarm-zone">时间按项目所在机器的钟（{zone(offset)}）。</p>}
+      {away && !!got?.alarms.some((a) => !a.every) && <p class="dim small alarm-zone">时间按项目所在机器的钟（{zone(offset)}）。</p>}
     </BoardCard>
   );
 }

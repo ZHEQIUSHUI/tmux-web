@@ -33,9 +33,11 @@ tw：和 tmux-web 里的其他 agent 会话互相发消息与团队协作
   tw info get <key>                                     获取指定 key 的完整原文值
   tw info set <key> <value> [--category 类别] [--note 备注] [--secret]
   tw info del <key>                                     删除信息条目
-  tw alarm [list]                                       查看闹钟：到时间自动发消息给定好的成员
+  tw alarm [list]                                       查看定时任务：到时间自动发消息给定好的成员
   tw alarm add <时间> "要做什么" [--to 成员] [--daily|--weekdays|--days 1,3,5]
-                                                        时间按本机的钟：07:00、12-31 07:00、+30m、+2h；不写重复就只响一次
+                                                        时间按本机的钟：07:00、12-31 07:00、+30m、+2h；不写重复就只发一次
+  tw alarm add --every <30m|2h> "要做什么" [--to 成员] [--patrol]
+                                                        每隔一段时间重复；--patrol 是巡查：附上成员状态和未完成的任务，没有就不发，可以不写要做什么
   tw alarm del|off|on <编号>                            删掉、停用、启用
   tw doc [list]                                         查看文档看板（给用户看的文档；.tw-project/ 里的自动列出）
   tw doc add <文件> [--title 标题] [--note 用途]        把文件放上文档看板，或更新它的标题和用途
@@ -254,12 +256,15 @@ case "$cmd" in
     case "$sub" in
       list|ls) call alarm --data-urlencode "action=list" ;;
       add|set)
-        when=; text=; to=; days=
+        when=; text=; to=; days=; every=; patrol=
         while [ $# -gt 0 ]; do
           case "$1" in
             --to|--days) [ $# -ge 2 ] || { usage >&2; exit 2; }; [ "$1" = --to ] && to=$2 || days=$2; shift 2 ;;
             --to=*) to=\${1#--to=}; shift ;;
             --days=*) days=\${1#--days=}; shift ;;
+            --every) [ $# -ge 2 ] || { usage >&2; exit 2; }; every=$2; shift 2 ;;
+            --every=*) every=\${1#--every=}; shift ;;
+            --patrol) patrol=1; shift ;;
             --daily) days=daily; shift ;;
             --weekdays) days=weekdays; shift ;;
             --once) days=; shift ;;
@@ -267,11 +272,13 @@ case "$cmd" in
             *) if [ -z "$when" ]; then when=$1; else text="$text\${text:+ }$1"; fi; shift ;;
           esac
         done
+        # no time of day then: all of it is what to do
+        if [ -n "$every" ]; then text="$when\${text:+ }$text"; when=; fi
         # a date and its time without quotes around them
         case "$when" in *:*|+*) ;; *) case "$text" in [0-9]*:[0-9][0-9]\ *) when="$when \${text%% *}"; text=\${text#* } ;; esac ;; esac
-        [ -n "$when" ] || { usage >&2; exit 2; }
+        [ -n "$when$every" ] || { usage >&2; exit 2; }
         if [ "$text" = - ]; then text=$(cat); fi
-        call alarm --data-urlencode "action=add" --data-urlencode "when=$when" --data-urlencode "days=$days" --data-urlencode "to=$to" --data-urlencode "text=$text" ;;
+        call alarm --data-urlencode "action=add" --data-urlencode "when=$when" --data-urlencode "days=$days" --data-urlencode "every=$every" --data-urlencode "patrol=$patrol" --data-urlencode "to=$to" --data-urlencode "text=$text" ;;
       del|rm|off|on)
         [ "$sub" = rm ] && sub=del
         [ $# -eq 1 ] || { usage >&2; exit 2; }

@@ -6024,6 +6024,9 @@ button,
   color: var(--text);
   cursor: pointer;
 }
+.proj-perm-more {
+  margin: 2px 0 0;
+}
 .proj-perm.fixed {
   cursor: default;
 }
@@ -6975,6 +6978,14 @@ button.danger-link {
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
+/* as wide as a time of day, for the texts to line up */
+.alarm-open > b {
+  min-width: 66px;
+}
+.alarm-every > small {
+  margin-left: 2px;
+  font-size: 13px;
+}
 .alarm-what {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -7019,7 +7030,12 @@ button.danger-link {
   transform: translateX(18px);
 }
 .alarm-form {
+  grid-template-columns: minmax(0, 1fr);
   margin: 4px 0 10px;
+}
+.alarm-form > .proj-check {
+  align-items: flex-start;
+  white-space: normal;
 }
 .alarm-when {
   display: grid;

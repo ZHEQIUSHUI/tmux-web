@@ -157,7 +157,6 @@ export interface ProjectMemberInfo {
   /** the one the person talks to by default; one per project */
   lead: boolean;
   /** minutes between reminders to look after open tasks; 0: none */
-  patrolMin: number;
   canStaff: boolean;
   canBroadcast: boolean;
   status: Status;
@@ -272,7 +271,7 @@ export interface JumpTarget {
   nonce: number;
 }
 
-/** Sends a member something to do at a time of day; as in src/server/project-alarms.ts. */
+/** Sends a member something to do at a time of day or every so often; as in src/server/project-alarms.ts. */
 export interface ProjectAlarm {
   id: number;
   memberId: number;
@@ -280,6 +279,8 @@ export interface ProjectAlarm {
   text: string;
   time: string;
   days: string;
+  every: number;
+  patrol: boolean;
   nextAt: number;
   on: boolean;
   by: string;

@@ -81,7 +81,6 @@ import {
   setProjectStatus,
   successor,
   teammate,
-  startProjectHeartbeat,
   syncToPm,
   updateProject,
   updateProjectMember,
@@ -1932,7 +1931,6 @@ for (const h of q.hosts.all()) {
   });
 }
 await restoreAll();
-startProjectHeartbeat();
 startAlarms();
 setTimeout(() => (tellTidying(), tellAlarms()), 30_000).unref(); // the sessions are connected by then
 server.listen(config.port, config.host, () => {
