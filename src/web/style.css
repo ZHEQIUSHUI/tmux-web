@@ -1123,6 +1123,62 @@ label select {
   display: none;
 }
 
+/* two fingers: smaller or bigger for now (pinch.tsx) */
+.pinch {
+  position: relative;
+  z-index: 6;
+  flex: none;
+  height: 0;
+}
+.pinch-chip {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 6;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--dim);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.14);
+}
+.pinch-chip > span {
+  color: var(--accent);
+}
+[data-pinches] {
+  touch-action: pan-x pan-y;
+}
+[data-pinch='inside'] > :not(.doc-page, .overlay) {
+  zoom: var(--pinch);
+}
+[data-pinch='whole'] {
+  box-sizing: border-box;
+  width: calc(100% / var(--pinch));
+  margin-bottom: calc(-1 * var(--pinch-more, 0px));
+  transform: scale(var(--pinch));
+  transform-origin: 0 0;
+}
+/* buttons stay as big as a finger needs */
+[data-pinch='whole'] :is(.to-bottom-wrap, .fv-file-head, .fv-tools, .fv-crumbs) {
+  zoom: calc(1 / var(--pinch));
+}
+[data-pinch] > .messages,
+[data-pinch] > .to-bottom-wrap {
+  max-width: none;
+}
+[data-pinch] .live pre {
+  max-height: calc(46vh / var(--pinch));
+}
+[data-pinch] .live.tall pre {
+  max-height: calc(74vh / var(--pinch));
+}
+
 /* terminal */
 .term-col {
   flex: 1;

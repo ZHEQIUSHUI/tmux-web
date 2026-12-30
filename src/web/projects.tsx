@@ -25,6 +25,7 @@ import { newClientMsgId } from './send-queue';
 import { Quota } from './quota';
 import { DocBoard } from './project-docs';
 import { AGENT_LABEL, STATUS_LABEL, ago, relTime, shortPath } from './lib';
+import { PinchZoom } from './pinch';
 import { CopyBtn, Icon, Modal } from './ui';
 
 type ProjectAgent = 'agy' | 'claude' | 'codex';
@@ -2416,6 +2417,7 @@ const missed = tell.length - res.sent - res.same;
         </div>
       )}
 
+      {tab === 'over' && <PinchZoom of={projectId} inside />}
       {tab === 'over' && (
         <div class={`deck${wide ? ' wide' : ''}`}>
           <ProjectBoard

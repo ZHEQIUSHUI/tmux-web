@@ -14,10 +14,13 @@ export interface TermHandle {
   toggleKeyboard(): boolean;
   /** change the font size by delta (pixels); returns the new size */
   zoom(delta: number): number;
+  /** back to the size from before the pinch */
+  unpinch(): void;
 }
 
 const FONT_KEY = 'tw:term-font';
 const MIN_FONT = 7;
+const MIN_PINCH = 4;
 const MAX_FONT = 24;
 
 function savedFont(narrow: boolean): number {
@@ -30,7 +33,7 @@ function savedFont(narrow: boolean): number {
   return narrow ? 11.5 : 13;
 }
 
-export function mountTerminal(el: HTMLElement, sessionId: number, onState: (s: string) => void, onModifiersUsed: () => void, ownInput = false): TermHandle {
+export function mountTerminal(el: HTMLElement, sessionId: number, onState: (s: string) => void, onModifiersUsed: () => void, ownInput = false, onZoom: (z: number) => void = () => {}): TermHandle {
   const narrow = matchMedia('(max-width: 760px)').matches;
   // always dark, like a real terminal app: agent TUIs are designed for it
   const term = new Terminal({
@@ -44,6 +47,7 @@ export function mountTerminal(el: HTMLElement, sessionId: number, onState: (s: s
   term.loadAddon(fit);
   term.open(el);
 
+  let base = term.options.fontSize!;
   let ws: WebSocket | null = null;
   let disposed = false;
   let retry = 0;
@@ -143,14 +147,19 @@ export function mountTerminal(el: HTMLElement, sessionId: number, onState: (s: s
   };
   term.onData(typed);
 
-  const zoom = (delta: number) => {
-    const size = Math.max(MIN_FONT, Math.min(MAX_FONT, Math.round((term.options.fontSize! + delta) * 2) / 2));
+  // `keep`: the next terminal opens at this size too (the A− A+ keys); two fingers are only for now
+  const zoom = (delta: number, keep = true) => {
+    const size = Math.max(keep ? MIN_FONT : MIN_PINCH, Math.min(MAX_FONT, Math.round((term.options.fontSize! + delta) * 2) / 2));
     term.options.fontSize = size;
-    try {
-      localStorage.setItem(FONT_KEY + (narrow ? ':m' : ''), String(size));
-    } catch {
-      /* storage unavailable */
+    if (keep) {
+      base = size;
+      try {
+        localStorage.setItem(FONT_KEY + (narrow ? ':m' : ''), String(size));
+      } catch {
+        /* storage unavailable */
+      }
     }
+    onZoom(size / base);
     refit();
     return size;
   };
@@ -183,7 +192,7 @@ export function mountTerminal(el: HTMLElement, sessionId: number, onState: (s: s
     if (pinch && e.touches.length === 2) {
       e.preventDefault();
       const target = pinch.size * (dist(e.touches) / pinch.dist);
-      if (Math.abs(target - term.options.fontSize!) >= 0.5) zoom(target - term.options.fontSize!);
+      if (Math.abs(target - term.options.fontSize!) >= 0.5) zoom(target - term.options.fontSize!, false);
       return;
     }
     if (!swipe || e.touches.length !== 1) return;
@@ -319,6 +328,7 @@ export function mountTerminal(el: HTMLElement, sessionId: number, onState: (s: s
       (own ?? term).focus();
       return true;
     },
-    zoom,
+    zoom: (delta) => zoom(delta),
+    unpinch: () => void zoom(base - term.options.fontSize!, false),
   };
 }

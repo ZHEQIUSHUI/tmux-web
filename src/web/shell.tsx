@@ -941,7 +941,11 @@ function SwipeBack({ onBack, inner, children }: { onBack: () => void; inner?: { 
       node.style.transform = x ? `translateX(${x}px)` : '';
     };
     const onStart = (e: TouchEvent) => {
-      if (e.touches.length !== 1) return (start = null);
+      if (e.touches.length !== 1) {
+        if (dragging) set(0, true);
+        dragging = false;
+        return (start = null);
+      }
       const t = e.touches[0];
       const target = e.target as Element;
       const inTerminal = !!target.closest?.('.term-wrap');

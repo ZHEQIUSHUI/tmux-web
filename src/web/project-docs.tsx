@@ -3,6 +3,7 @@ import { api, type ProjectDetail, type ProjectDoc } from './api';
 import { Markdown } from './chat';
 import { ago } from './lib';
 import { BoardCard } from './project-board';
+import { PinchZoom } from './pinch';
 import { CopyBtn, Icon } from './ui';
 
 /** as last seen: there at once when the project is opened again */
@@ -174,6 +175,7 @@ function Reader({ project, sid, doc, onClose, onTakeOff }: { project: number; si
           </button>
         )}
       </header>
+      <PinchZoom of={doc.path} />
       <div class="doc-body" ref={body} tabIndex={-1}>
         {err ? <p class="error">{err}</p> : !got ? <p class="dim">读取中…</p> : md ? <Markdown sid={sid} id={`doc${project}:${doc.path}:${doc.updatedAt}`} text={got.text} /> : <pre class="doc-plain">{got.text}</pre>}
         {got?.cut && <p class="dim small">文件很长，只显示了前 512 KB。</p>}

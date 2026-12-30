@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { coarsePointer } from './lib';
+import { PinchChip } from './pinch';
 import { Icon } from './ui';
 
 // ---------------- terminal tab ----------------
@@ -37,12 +38,14 @@ export function TerminalView({ sessionId, canWrite }: { sessionId: number; canWr
   const [state, setState] = useState('加载终端…');
   const [mods, setMods] = useState({ ctrl: false, alt: false });
   const [kb, setKb] = useState(false);
+  const [z, setZ] = useState(1);
   useEffect(() => {
+    setZ(1);
     let cancelled = false;
     import('./terminal')
       .then(({ mountTerminal }) => {
         if (cancelled || !el.current) return;
-        handle.current = mountTerminal(el.current, sessionId, setState, () => setMods({ ctrl: false, alt: false }), ios && canWrite);
+        handle.current = mountTerminal(el.current, sessionId, setState, () => setMods({ ctrl: false, alt: false }), ios && canWrite, setZ);
         // on phones, focusing would pop the keyboard over the screen right away
         if (!coarsePointer) handle.current.focus();
       })
@@ -85,6 +88,7 @@ export function TerminalView({ sessionId, canWrite }: { sessionId: number; canWr
           state && <div class="term-state">{state}</div>
         )}
         <div class="term" ref={el} />
+        <PinchChip z={z} onReset={() => handle.current?.unpinch()} />
       </div>
       {coarsePointer && canWrite && (
         <div class="acc-bar">

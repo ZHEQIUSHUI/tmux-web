@@ -3,6 +3,7 @@ import { api } from './api';
 import { ago, copyText, store } from './lib';
 import { mediaKind, renderMarkdown, shown } from './markdown';
 import { formatDiffNotesPrompt, parseDiffLines, readDiffNotes, writeDiffNotes, type DiffLine, type DiffNote } from './diff-notes';
+import { PinchZoom } from './pinch';
 import { CopyBtn, Icon, Modal } from './ui';
 
 // File browser: a session's working directory (files tab) or a whole host (global browser). Read
@@ -148,6 +149,7 @@ export function FilesView({ target }: { target: FilesTarget }) {
           </div>
         )}
       </div>
+      <PinchZoom of={doc?.path} />
       <div class="fv-body">
         {doc?.kind === 'file' ? (
           <FileViewer api={target.api} path={doc.path} onBack={() => (setDoc(null), top())} onActions={() => setActions({ path: doc.path, dir: false })} />
@@ -534,6 +536,7 @@ export function FilePreviewPage({ sid, path, onBack }: { sid: number; path: stri
   return (
     <section class="pane preview-page">
       <div class="files">
+        <PinchZoom of={path} />
         <div class="fv-body">
           <FileViewer api={`/_tw/api/sessions/${sid}`} path={path} onBack={onBack} standalone />
         </div>

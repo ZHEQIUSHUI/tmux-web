@@ -13,6 +13,7 @@ import { followChat } from './streams';
 import { contactText } from './contact';
 import { DOC_INLINE, docText } from './doc-text';
 import { DocShortcuts, DocsModal, type Doc } from './docs';
+import { PinchZoom } from './pinch';
 import { CopyBtn, Icon, Modal } from './ui';
 
 // ---------------- chat ----------------
@@ -2134,6 +2135,7 @@ export function ChatView({
         />
       )}
       {search && <ChatSearch sid={id} onQuery={setQuery} onPick={jump} onClose={() => onSearchClose?.()} />}
+      <PinchZoom of={id} />
       <div class="scroller" ref={scroller} onScroll={onScroll}>
         <div class="messages" ref={messages}>
           {page?.hasMore && (
