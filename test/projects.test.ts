@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { db, freeName, q, type UserRow } from '../src/server/db.js';
 import { holdUp, nextBatch, send as sendMail } from '../src/server/mail.js';
 import { addProjectDoc, agentDoc, listProjectDocs, readProjectDoc, removeProjectDoc } from '../src/server/project-docs.js';
+import { addProjectAlarm, agentAlarm, listProjectAlarms, nextTime, parseWhen, removeProjectAlarm, runAlarms, updateProjectAlarm } from '../src/server/project-alarms.js';
 import { TW_SCRIPT } from '../src/server/mail-cli.js';
 import { notices, type Notice } from '../src/server/notify.js';
 import {
@@ -17,6 +18,7 @@ import {
   agentBroadcast,
   agentDismiss,
   agentRecall,
+  tellAlarms,
   tellTidying,
   formerMate,
   recalledBy,
@@ -1137,6 +1139,106 @@ test('the document board: what is in .tw-project by itself, others by path, and 
     const told = (n: number) => (db.prepare('select text from agent_mail where to_id = ?').get(d.members[n].sessionId) as { text: string }).text;
     assert.match(told(1), /文档看板由你维护/);
     assert.ok(!/文档看板由你维护/.test(told(0)));
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('alarms: the time is that of the machine, once or on days of the week', () => {
+  const utc = (s: string) => Date.parse(`${s}:00Z`);
+  // 18:57 in Tokyo is 17:57 in Beijing: seven there is the next morning
+  const now = utc('2026-12-30T09:57');
+  assert.equal(nextTime('07:00', '', 480, now), utc('2026-12-30T23:00'));
+  assert.equal(nextTime('18:00', '', 480, now), utc('2026-12-30T10:00'));
+  assert.equal(nextTime('17:57', '', 480, now), utc('2026-12-31T09:57'), 'not this very minute again');
+  // 2026-12-30 is a Wednesday
+  assert.equal(nextTime('07:00', '3', 480, now), utc('2027-01-05T23:00'));
+  assert.equal(nextTime('18:00', '3', 480, now), utc('2026-12-30T10:00'));
+  assert.equal(nextTime('07:00', '12345', 480, utc('2027-01-01T01:00')), utc('2027-01-03T23:00'));
+  assert.deepEqual(parseWhen('7:00', '', 480, now), { time: '07:00', at: utc('2026-12-30T23:00') });
+  assert.deepEqual(parseWhen('01-02 07:00', '', 480, now), { time: '07:00', at: utc('2027-01-01T23:00') });
+  assert.deepEqual(parseWhen('+30m', '', 480, now), { time: '18:27', at: now + 1800_000 });
+  assert.deepEqual(parseWhen('+2h', '', 480, now), { time: '19:57', at: now + 7200_000 });
+  for (const bad of ['25:00', '7点', '', '02-30 07:00', '12-30 07:00', '2028-12-31 07:00', '+0m']) assert.throws(() => parseWhen(bad, '', 480, now), undefined, bad);
+  assert.throws(() => parseWhen('+30m', '1234567', 480, now), /几点几分/);
+});
+
+test('alarms: the lead sets them for anybody, others for themselves; each goes off once and falls to the lead', async () => {
+  installMockSessions();
+  const user = makeUser();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-alarm-'));
+  try {
+    const d = await createProject(user, {
+      name: '闹钟',
+      hostId: localHostId,
+      cwd: workDir,
+      members: [
+        { roleKey: 'pm', roleTitle: '经理', agent: 'claude', lead: true },
+        { roleKey: 'dev', roleTitle: '开发', agent: 'claude', useWorktree: false },
+      ],
+    });
+    const mem = (t: string) => getProjectDetail(user, d.id).members.find((m) => m.roleTitle === t)!;
+    const row = (t: string) => q.sessionById.get(mem(t).sessionId!)!;
+    db.prepare('update sessions set agent_mail = 1 where owner_id = ?').run(user.id);
+    const [boss, dev] = [row('经理'), row('开发')];
+    const got = (id: number) => (db.prepare("select text from agent_mail where to_id = ? and text like '【闹钟】%' order by rowid").all(id) as { text: string }[]).map((x) => x.text);
+    const list = async () => (await listProjectAlarms(user, d.id)).alarms;
+
+    assert.match((await agentAlarm(boss, 'add', { when: '07:00', text: '开始下载', to: '开发', days: 'daily' })).text, /每天 07:00.*「开发」/);
+    await agentAlarm(dev, 'add', { when: '+30m', text: '看结果' });
+    await assert.rejects(() => agentAlarm(dev, 'add', { when: '+30m', text: 'x', to: '经理' }), /只能给自己/);
+    await assert.rejects(() => agentAlarm(boss, 'add', { when: '+30m', text: ' ' }), /要做什么/);
+    await addProjectAlarm(user, d.id, { when: '+30m', text: '我定的', memberId: mem('开发').id });
+    assert.deepEqual((await list()).map((a) => [a.to, a.by]).sort(), [['开发', '开发'], ['开发', '用户'], ['开发', '经理']].sort());
+    await assert.rejects(() => listProjectAlarms(makeUser(), d.id), /无权访问/);
+
+    const daily = (await list()).find((a) => a.days)!;
+    assert.equal(runAlarms(Date.now()), 0);
+    // paused: held back
+    const soon = Date.now() + 31 * 60_000;
+    db.prepare('update project_alarms set next_at = ? where id = ?').run(soon + 86400_000 * 2, daily.id);
+    db.prepare("update projects set status = 'paused' where id = ?").run(d.id);
+    assert.equal(runAlarms(soon), 0);
+    db.prepare("update projects set status = 'active' where id = ?").run(d.id);
+    assert.equal(runAlarms(soon), 2);
+    assert.equal(runAlarms(soon), 0, 'only once');
+    assert.equal(got(dev.id).length, 2);
+    assert.deepEqual((await list()).filter((a) => !a.days).map((a) => [a.on, a.nextAt, a.lastErr]), [[false, 0, ''], [false, 0, '']]);
+
+    // again tomorrow, late when the server was off, not at all when much too late
+    db.prepare('update project_alarms set next_at = ? where id = ?').run(soon - 40 * 60_000, daily.id);
+    assert.equal(runAlarms(soon), 1);
+    assert.match(got(dev.id)[2], /每天 07:00 到了（晚了 40 分钟[^]*开始下载[^]*tw alarm del/);
+    assert.ok((await list()).find((a) => a.id === daily.id)!.nextAt > soon);
+    db.prepare('update project_alarms set next_at = ? where id = ?').run(soon - 13 * 3600_000, daily.id);
+    assert.equal(runAlarms(soon), 0);
+    assert.equal((await list()).find((a) => a.id === daily.id)!.lastErr, '错过了');
+
+    // off and on, changed; its member gone, the lead gets it
+    await updateProjectAlarm(user, d.id, daily.id, { on: false });
+    assert.equal((await list()).find((a) => a.id === daily.id)!.on, false);
+    await assert.rejects(() => agentAlarm(dev, 'del', { id: '999' }), /没有闹钟/);
+    const ed = (await updateProjectAlarm(user, d.id, daily.id, { when: '08:30', days: '1,3', text: '改了' })).alarms.find((a) => a.id === daily.id)!;
+    assert.deepEqual([ed.on, ed.time, ed.days, ed.text], [true, '08:30', '13', '改了']);
+    await removeProjectMember(user, d.id, mem('开发').id);
+    assert.equal((await list()).find((a) => a.id === daily.id)!.to, '经理');
+    db.prepare('update project_alarms set next_at = 1000 + ? where id = ?').run(Date.now(), daily.id);
+    assert.equal(runAlarms(Date.now() + 2000), 1);
+    assert.match(got(boss.id)[0], /已离队/);
+    await agentAlarm(boss, 'off', { id: `#${daily.id}` });
+    await removeProjectAlarm(user, d.id, daily.id);
+    assert.ok(!(await list()).some((a) => a.id === daily.id));
+
+    // a lead from before hears of it once
+    const told = () => (db.prepare("select count(*) n from agent_mail where to_id = ? and text like '新功能%'").get(boss.id) as { n: number }).n;
+    tellAlarms();
+    assert.equal(told(), 0, 'its instructions said so');
+    db.prepare("update project_members set told = '{\"goal\":\"\"}' where session_id = ?").run(boss.id);
+    tellAlarms();
+    tellAlarms();
+    assert.equal(told(), 1);
   } finally {
     setProjectSessionOpsForTest();
     await docsSettled();

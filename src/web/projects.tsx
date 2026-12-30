@@ -23,6 +23,7 @@ import {
 import { useHosts } from './dialogs';
 import { newClientMsgId } from './send-queue';
 import { Quota } from './quota';
+import { AlarmBoard } from './project-alarms';
 import { DocBoard } from './project-docs';
 import { AGENT_LABEL, STATUS_LABEL, ago, relTime, shortPath } from './lib';
 import { PinchZoom } from './pinch';
@@ -2601,6 +2602,7 @@ const missed = tell.length - res.sent - res.same;
                 })}
             </div>
           </BoardCard>
+          <AlarmBoard key={`alarms${projectId}`} detail={detail} />
           <DocBoard
             key={projectId}
             detail={detail}

@@ -209,6 +209,25 @@ export interface ProjectEventRow {
   created_at: number;
 }
 
+export interface ProjectAlarmRow {
+  id: number;
+  project_id: number;
+  member_id: number;
+  text: string;
+  /** HH:MM */
+  time: string;
+  /** weekdays, 1 = Monday; empty: once */
+  days: string;
+  /** minutes ahead of UTC of the clock that is meant; null: this server's */
+  utc_offset: number | null;
+  next_at: number;
+  is_on: number;
+  set_by: string;
+  last_at: number;
+  last_err: string;
+  created_at: number;
+}
+
 export interface ProjectDocRow {
   id: number;
   project_id: number;
@@ -410,6 +429,21 @@ create table if not exists project_docs (
   added_by text not null default '用户',
   created_at integer not null,
   unique (project_id, path)
+);
+create table if not exists project_alarms (
+  id integer primary key,
+  project_id integer not null references projects(id) on delete cascade,
+  member_id integer not null,
+  text text not null,
+  time text not null,
+  days text not null default '',
+  utc_offset integer,
+  next_at integer not null,
+  is_on integer not null default 1,
+  set_by text not null default '用户',
+  last_at integer not null default 0,
+  last_err text not null default '',
+  created_at integer not null
 );
 create table if not exists project_former (
   session_id integer primary key references sessions(id) on delete cascade,
@@ -720,6 +754,20 @@ export const q = {
      on conflict (project_id, path) do update set title = excluded.title, note = excluded.note`,
   ),
   deleteProjectDoc: db.prepare('delete from project_docs where id = ? and project_id = ?'),
+  projectAlarms: db.prepare<[number], ProjectAlarmRow>('select * from project_alarms where project_id = ? order by id'),
+  projectAlarmById: db.prepare<[number, number], ProjectAlarmRow>('select * from project_alarms where id = ? and project_id = ?'),
+  dueAlarms: db.prepare<[number], ProjectAlarmRow>('select * from project_alarms where is_on = 1 and next_at <= ? order by next_at'),
+  insertProjectAlarm: db.prepare(
+    `insert into project_alarms (project_id, member_id, text, time, days, utc_offset, next_at, set_by, created_at)
+     values (@project_id, @member_id, @text, @time, @days, @utc_offset, @next_at, @set_by, @created_at)`,
+  ),
+  updateProjectAlarm: db.prepare(
+    `update project_alarms set member_id = @member_id, text = @text, time = @time, days = @days, utc_offset = @utc_offset, next_at = @next_at,
+     is_on = @is_on, last_at = @last_at, last_err = @last_err where id = @id`,
+  ),
+  deleteProjectAlarm: db.prepare('delete from project_alarms where id = ? and project_id = ?'),
+  /** once, and went off long ago */
+  dropOldAlarms: db.prepare("delete from project_alarms where is_on = 0 and days = '' and last_at > 0 and last_at < ?"),
   projectKv: db.prepare<[number], ProjectKvRow>('select * from project_kv where project_id = ? order by category, key'),
   projectKvByKey: db.prepare<[number, string], ProjectKvRow>('select * from project_kv where project_id = ? and lower(key) = lower(?)'),
   projectKvById: db.prepare<[number], ProjectKvRow>('select * from project_kv where id = ?'),

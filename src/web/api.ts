@@ -272,6 +272,26 @@ export interface JumpTarget {
   nonce: number;
 }
 
+/** Sends a member something to do at a time of day; as in src/server/project-alarms.ts. */
+export interface ProjectAlarm {
+  id: number;
+  memberId: number;
+  to: string;
+  text: string;
+  time: string;
+  days: string;
+  nextAt: number;
+  on: boolean;
+  by: string;
+  lastAt: number;
+  lastErr: string;
+}
+export interface ProjectAlarms {
+  /** the clock of the project's machine, in minutes ahead of UTC */
+  offset: number;
+  alarms: ProjectAlarm[];
+}
+
 /** A message from another agent that waits to be typed into a session. */
 /** A document on a project's board. id null: found in .tw-project/, not put there by anyone. */
 export interface ProjectDoc {

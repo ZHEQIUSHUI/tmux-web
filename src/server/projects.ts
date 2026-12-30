@@ -528,7 +528,7 @@ function cleanRoles(ownerId: number, keys: unknown, key: unknown, had: ProjectRo
 }
 
 /** Whom the person's messages go to by default and who answers for the team: one that can be reached. */
-const leadOf = <T extends ProjectMemberRow>(members: T[]): T | undefined => {
+export const leadOf = <T extends ProjectMemberRow>(members: T[]): T | undefined => {
   const here = members.filter((m) => m.session_id !== null);
   return here.find((m) => m.is_lead) ?? here.find((m) => rolesOf(m).includes('pm')) ?? here[0];
 };
@@ -893,7 +893,7 @@ export function getProjectDetail(user: UserRow, projectId: number): ProjectDetai
       title: '',
       from: m.from_name,
       fromId: m.from_id,
-      system: m.from_id === null && /^项目(通知|会议|决策|巡检)?「/.test(m.from_name),
+      system: m.from_id === null && /^项目(通知|会议|决策|巡检|闹钟)?「/.test(m.from_name),
       to: m.to_name,
       toId: m.to_id,
       text: m.text,
@@ -1135,6 +1135,7 @@ function permsOf(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRo
           ['parts', `- 看板放哪些内容由你按项目决定，挑用户最该看到的，不要什么都放：\`~/.local/bin/tw board set --show "概况,任务"\` 选择显示哪几块和先后，自带的有概况、任务、甘特图；还可以自己加一块：\`~/.local/bin/tw board add "测速结果" "内容"\`（可用 Markdown 的表格、列表，再次 add 就是更新，\`tw board del "测速结果"\` 拿掉）。甘特图不是必要的，有明确工期、多项任务并行时才放；放了就给任务排日期并跟着实际改：\`~/.local/bin/tw task update <id> --start 01-05 --due 01-08\``],
         ] as [string, string][])
       : []),
+    ...(!lead || lead.id === m.id ? [['alarm', ALARMS] as [string, string]] : []),
     ...(keeper?.id === m.id
       ? [['info', KEEPS_INFO] as [string, string]]
       : keeper
@@ -1193,6 +1194,7 @@ const NO_LONGER: Record<string, string> = {
   info: '- 信息看板不用你维护了',
   docs: '- 文档看板不用你维护了',
   release: '- 发布不用你负责了',
+  alarm: '- 不用你给别人定闹钟了，给自己定还可以',
   patrol: '- 不再定时提醒你巡检',
   staff: '- 你不能再增减人员了',
   broadcast: '- 你不能再全员广播了',
@@ -1220,6 +1222,9 @@ function changesFor(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMembe
   for (const k of Object.keys(was)) if (was[k] && !(k in now) && NO_LONGER[k]) out.push(NO_LONGER[k]);
   return out;
 }
+
+const ALARMS =
+  '- 可以定闹钟，到时间会自动发消息给你或指定的成员：`~/.local/bin/tw alarm add 07:00 "要做什么" [--to 成员名] [--daily|--weekdays]`，时间按你这台机器的钟；用户让你到某个时间再做、每天做，或要等限速、限额过去时就用它，不要自己等着或反复查看';
 
 /** What goes with a duty, told to whoever has it. */
 const KEEPS_INFO =
@@ -1262,6 +1267,7 @@ function buildOnboardingPrompt(
     '- `~/.local/bin/tw task list` / `add <标题> [--to 角色] [--priority high|medium|low] [--desc 说明] [--start 日期 --due 日期]` / `update <id> --status doing|review|blocked|done` / `done <id>` — 维护任务看板',
     '- `~/.local/bin/tw info list` / `get <key>` / `set <key> <value> [--category 类别] [--note 备注] [--secret]` / `del <key>` — 读写项目持久化信息库（IP、端口、密钥、路径等，/compact 或重启丢失上下文后随时查阅！）',
     '- `~/.local/bin/tw doc list` / `add <文件> [--title 标题] [--note 用途]` / `del <文件>` — 文档看板：写好了给用户看的文档就放上去',
+    '- `~/.local/bin/tw alarm` / `add <时间> "要做什么" [--daily|--weekdays|--days 1,3,5]` / `del <编号>` — 闹钟：到时间自动给你发消息',
     '- `~/.local/bin/tw report --title "标题" "进展内容"` — 向用户发送重要阶段汇报或决策请求（会弹窗提醒用户）',
   ];
 
@@ -2198,6 +2204,25 @@ export function tellTidying() {
   }
 }
 
+/** Leads from before there were alarms hear of them, once. */
+export function tellAlarms() {
+  for (const proj of q.projectsAll.all()) {
+    if (proj.status !== 'active') continue;
+    const members = q.projectMembers.all(proj.id);
+    const lead = leadOf(members);
+    const sess = lead?.session_id ? q.sessionById.get(lead.session_id) : undefined;
+    if (!lead || !sess) continue;
+    const was = toldTo(lead, briefOf(proj, lead, members));
+    if (was.alarm === ALARMS) continue;
+    try {
+      void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` }, sess.name, `新功能，知道就行，不用回复：\n${ALARMS}`));
+      q.setMemberTold.run(JSON.stringify({ ...was, alarm: ALARMS }), lead.id);
+    } catch {
+      /* it takes no messages */
+    }
+  }
+}
+
 export async function agentDismiss(senderRow: SessionRow, ref: string, gone = false): Promise<{ ok: boolean; text: string }> {
   const { proj, me, owner } = requireStaffing(senderRow);
   if (gone) {
@@ -2960,7 +2985,7 @@ export function agentReport(senderRow: SessionRow, text: string, title?: string)
   };
 }
 
-function resolveMemberRef(members: ProjectMemberRow[], ref: string): ProjectMemberRow | null {
+export function resolveMemberRef(members: ProjectMemberRow[], ref: string): ProjectMemberRow | null {
   const s = ref.trim();
   if (!s || s === '-' || s.toLowerCase() === 'none') return null;
   const num = Number(s);

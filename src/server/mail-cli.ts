@@ -33,6 +33,10 @@ tw：和 tmux-web 里的其他 agent 会话互相发消息与团队协作
   tw info get <key>                                     获取指定 key 的完整原文值
   tw info set <key> <value> [--category 类别] [--note 备注] [--secret]
   tw info del <key>                                     删除信息条目
+  tw alarm [list]                                       查看闹钟：到时间自动发消息给定好的成员
+  tw alarm add <时间> "要做什么" [--to 成员] [--daily|--weekdays|--days 1,3,5]
+                                                        时间按本机的钟：07:00、12-31 07:00、+30m、+2h；不写重复就只响一次
+  tw alarm del|off|on <编号>                            删掉、停用、启用
   tw doc [list]                                         查看文档看板（给用户看的文档；.tw-project/ 里的自动列出）
   tw doc add <文件> [--title 标题] [--note 用途]        把文件放上文档看板，或更新它的标题和用途
   tw doc del <文件>                                     从看板拿掉，文件不会删
@@ -243,6 +247,35 @@ case "$cmd" in
         done
         if [ "$has_val" = 0 ] || [ "$val" = - ]; then val=$(cat); fi
         printf %s "$val" | call info --data-urlencode "action=set" --data-urlencode "key=$key" --data-urlencode "category=$catg" --data-urlencode "note=$note" --data-urlencode "secret=$secret" --data-urlencode "value@-" ;;
+      *) usage >&2; exit 2 ;;
+    esac ;;
+  alarm|alarms)
+    sub=\${1:-list}; [ $# -gt 0 ] && shift
+    case "$sub" in
+      list|ls) call alarm --data-urlencode "action=list" ;;
+      add|set)
+        when=; text=; to=; days=
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --to|--days) [ $# -ge 2 ] || { usage >&2; exit 2; }; [ "$1" = --to ] && to=$2 || days=$2; shift 2 ;;
+            --to=*) to=\${1#--to=}; shift ;;
+            --days=*) days=\${1#--days=}; shift ;;
+            --daily) days=daily; shift ;;
+            --weekdays) days=weekdays; shift ;;
+            --once) days=; shift ;;
+            --*) echo "没有 $1 这个选项" >&2; exit 2 ;;
+            *) if [ -z "$when" ]; then when=$1; else text="$text\${text:+ }$1"; fi; shift ;;
+          esac
+        done
+        # a date and its time without quotes around them
+        case "$when" in *:*|+*) ;; *) case "$text" in [0-9]*:[0-9][0-9]\ *) when="$when \${text%% *}"; text=\${text#* } ;; esac ;; esac
+        [ -n "$when" ] || { usage >&2; exit 2; }
+        if [ "$text" = - ]; then text=$(cat); fi
+        call alarm --data-urlencode "action=add" --data-urlencode "when=$when" --data-urlencode "days=$days" --data-urlencode "to=$to" --data-urlencode "text=$text" ;;
+      del|rm|off|on)
+        [ "$sub" = rm ] && sub=del
+        [ $# -eq 1 ] || { usage >&2; exit 2; }
+        call alarm --data-urlencode "action=$sub" --data-urlencode "id=$1" ;;
       *) usage >&2; exit 2 ;;
     esac ;;
   doc|docs)

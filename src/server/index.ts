@@ -52,6 +52,7 @@ import {
   recalledBy,
   recallMember,
   agentRecall,
+  tellAlarms,
   tellTidying,
   agentBroadcast,
   agentInfo,
@@ -87,6 +88,7 @@ import {
   updateTask,
   upsertProjectKv,
 } from './projects.js';
+import { addProjectAlarm, agentAlarm, listProjectAlarms, removeProjectAlarm, startAlarms, updateProjectAlarm } from './project-alarms.js';
 import { addProjectDoc, agentDoc, listProjectDocs, readProjectDoc, removeProjectDoc } from './project-docs.js';
 import { removeRole } from './roles.js';
 import { parsePreviewPath, previewCookie, proxyHttp, proxyUpgrade, readPreviewCookie, type ProxyTarget } from './proxy.js';
@@ -1113,6 +1115,19 @@ route('DELETE', '/_tw/api/projects/:id/kv/:kvId', (req, res, [id, kvId]) => {
   sendJson(req, res, 200, deleteProjectKv(requireUser(req), Number(id), Number(kvId)));
 });
 
+route('GET', '/_tw/api/projects/:id/alarms', async (req, res, [id]) => {
+  sendJson(req, res, 200, await listProjectAlarms(requireUser(req), Number(id)));
+});
+route('POST', '/_tw/api/projects/:id/alarms', async (req, res, [id]) => {
+  sendJson(req, res, 200, await addProjectAlarm(requireUser(req), Number(id), await readJson(req)));
+});
+route('PATCH', '/_tw/api/projects/:id/alarms/:alarmId', async (req, res, [id, alarmId]) => {
+  sendJson(req, res, 200, await updateProjectAlarm(requireUser(req), Number(id), Number(alarmId), await readJson(req)));
+});
+route('DELETE', '/_tw/api/projects/:id/alarms/:alarmId', async (req, res, [id, alarmId]) => {
+  sendJson(req, res, 200, await removeProjectAlarm(requireUser(req), Number(id), Number(alarmId)));
+});
+
 route('GET', '/_tw/api/projects/:id/docs', async (req, res, [id]) => {
   sendJson(req, res, 200, await listProjectDocs(requireUser(req), Number(id)));
 });
@@ -1240,6 +1255,16 @@ route('POST', '/_tw/api/agent/doc', (req, res) =>
     if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw doc');
     const b = await readFormOrJson(req);
     const out = await agentDoc(me.row, String(b.action || 'list'), b);
+    mailAnswer(req, res, 200, out.text, out);
+  }),
+);
+
+route('POST', '/_tw/api/agent/alarm', (req, res) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw alarm');
+    const b = await readFormOrJson(req);
+    const out = await agentAlarm(me.row, String(b.action || 'list'), b);
     mailAnswer(req, res, 200, out.text, out);
   }),
 );
@@ -1908,7 +1933,8 @@ for (const h of q.hosts.all()) {
 }
 await restoreAll();
 startProjectHeartbeat();
-setTimeout(tellTidying, 30_000).unref(); // the sessions are connected by then
+startAlarms();
+setTimeout(() => (tellTidying(), tellAlarms()), 30_000).unref(); // the sessions are connected by then
 server.listen(config.port, config.host, () => {
   console.log(`tmux-web listening on http://${config.host}:${config.port}`);
 });
