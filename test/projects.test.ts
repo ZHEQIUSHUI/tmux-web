@@ -16,6 +16,8 @@ import {
   setBoardParts,
   agentBroadcast,
   agentDismiss,
+  agentRecall,
+  tellTidying,
   formerMate,
   recalledBy,
   recallMember,
@@ -797,6 +799,28 @@ test('the PM sizes the team only when allowed, up to the limit, and lets go only
     await recallMember(user, d.id, gone);
     assert.equal(team().find((m) => m.sessionId === gone)!.hiredBy, '', 'the person called it back');
     await assert.rejects(() => recallMember(user, d.id, gone), /已经在团队里/);
+
+    // it clears away those not needed any more, by full name, but never a session the person brought in
+    const own = makeDirectSession(user.id, '我的会话');
+    await addProjectMember(user, d.id, { sessionId: own.id, roleKey: 'dev', roleTitle: '外援' });
+    await removeProjectMember(user, d.id, team().find((m) => m.sessionId === own.id)!.id);
+    await assert.rejects(() => agentDismiss(boss, '外援', true), /用户自己的会话/);
+    await assert.rejects(() => agentDismiss(boss, '回', true), /完整的名字/);
+    assert.match(agentTeam(boss).text, /已离队[^]*回归[^]*外援|已离队[^]*外援/);
+    assert.match((await agentRecall(boss, '回归')).text, /已归队/);
+    await assert.rejects(() => agentDismiss(row('测试'), '回归', true), /没有允许/);
+    const back = team().find((m) => m.roleTitle === '回归')!;
+    await agentDismiss(boss, '回归', true);
+    assert.equal(q.sessionById.get(back.sessionId!), undefined);
+    assert.ok(getProjectDetail(user, d.id).timeline.some((e) => e.title === '清理会话' && e.text.includes('回归')));
+
+    // told once
+    db.prepare('update sessions set agent_mail = 1 where id = ?').run(boss.id);
+    db.prepare("update project_members set told = '{\"staff\":\"旧\"}' where id = ?").run(pmId);
+    const got2 = () => (db.prepare("select count(*) n from agent_mail where to_id = ? and text like '%请整理一次%'").get(boss.id) as { n: number }).n;
+    tellTidying();
+    tellTidying();
+    assert.equal(got2(), 1);
 
     // one that somebody else took on isn't for it to let go
     updateProjectMember(user, d.id, d.members[2].id, { canStaff: true });

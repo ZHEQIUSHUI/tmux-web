@@ -51,6 +51,8 @@ import {
   formerMate,
   recalledBy,
   recallMember,
+  agentRecall,
+  tellTidying,
   agentBroadcast,
   agentInfo,
   agentReport,
@@ -1170,7 +1172,16 @@ route('POST', '/_tw/api/agent/dismiss', (req, res) =>
     const me = await mailSender(req);
     if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw dismiss');
     const b = await readFormOrJson(req);
-    const out = await agentDismiss(me.row, String(b.member ?? ''));
+    const out = await agentDismiss(me.row, String(b.member ?? ''), b.delete === '1' || b.delete === true);
+    mailAnswer(req, res, 200, out.text, out);
+  }),
+);
+
+route('POST', '/_tw/api/agent/recall', (req, res) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw recall');
+    const out = await agentRecall(me.row, String((await readFormOrJson(req)).member ?? ''));
     mailAnswer(req, res, 200, out.text, out);
   }),
 );
@@ -1897,6 +1908,7 @@ for (const h of q.hosts.all()) {
 }
 await restoreAll();
 startProjectHeartbeat();
+setTimeout(tellTidying, 30_000).unref(); // the sessions are connected by then
 server.listen(config.port, config.host, () => {
   console.log(`tmux-web listening on http://${config.host}:${config.port}`);
 });

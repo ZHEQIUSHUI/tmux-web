@@ -1233,7 +1233,8 @@ const staffingRule = (limit: number, own: OwnRole[]) =>
   `团队由你组建，名字和职责你来定，不用问用户。用户说要加哪种人（如「加个信息管理」）就照做；没说就自己判断：任务能拆成互不依赖的几块、现有的人忙不过来，或缺某种能力时才加，简单任务自己或一个人做完，每个人都会多花额度。自己加的人同时最多 ${limit} 个。
   加人：\`~/.local/bin/tw hire "短名字" --role 开发 --duty "具体负责什么、交付什么" --why "原因"\`。--role 可选 ${HIREABLE.map((k) => DUTY_ZH[k]).join('、')}，可以用逗号写几个；前端选界面，算法选开发并在 --duty 里写清。用哪种 agent 用 --agent claude、codex 或 agy 指定，每个人可以不同：用户说了（如「信息管理用 codex，开发用 claude」）就照做，没说可以按任务挑，不写就和做同类事的队友一样；没安装的会提示你换。${own.length ? `\n  --role 还可选用户自己定的职责，合适时优先用：${own.map((r) => `${r.name}（${r.duty.replace(/\s+/g, ' ').slice(0, 60)}）`).join('、')}。` : ''}会改代码的人有自己的分支，做完由你验证并安排合并。
   兼任：不一定要加人，现有的人能兼就用 \`~/.local/bin/tw role "名字" --add 发布 --duty "补充说明"\` 登记，会自动通知它。
-  裁人：你加的人做完、改动已提交后及时 \`~/.local/bin/tw dismiss "名字"\`，只移出团队，会话和代码保留。以后有同类的活，直接 \`~/.local/bin/tw send "名字" "任务"\` 发给它就会自动归队，不占每天的增员次数，优先于新加人。要超过上限，先用 tw report 征得用户同意。`;
+  裁人：你加的人做完、改动已提交后及时 \`~/.local/bin/tw dismiss "名字"\`，只移出团队，会话和代码保留。
+  ${TIDYING}。要超过上限，先用 tw report 征得用户同意。`;
 
 function buildOnboardingPrompt(
   proj: ProjectRow,
@@ -2090,16 +2091,31 @@ export async function recallMember(user: UserRow, projectId: number, sessionId: 
   );
 }
 
-/** The session of a former member by the name it had in the team. */
+/** Those who left the team, by the name they had in it. */
+function formerOf(proj: ProjectRow): { sess: SessionRow; title: string }[] {
+  if (!proj.folder_id) return [];
+  return q.formerSessions.all(proj.owner_id, proj.folder_id).map((sess) => {
+    const left = q.formerBySession.get(sess.id, proj.id);
+    return { sess, title: (left ? (JSON.parse(left.member) as ProjectMemberRow).role_title : '') || /^\[[^\]]+\] (.+)$/.exec(sess.note)?.[1] || sess.name };
+  });
+}
+
+/** One of them, by the full name only: sessions are deleted by it. */
+function formerNamed(proj: ProjectRow, ref: string): { sess: SessionRow; title: string } | null {
+  const name = ref.trim().replace(/^@/, '').toLowerCase();
+  const all = formerOf(proj);
+  const bySess = all.find((x) => x.sess.name.toLowerCase() === name);
+  if (bySess) return bySess;
+  const hit = all.filter((x) => x.title.toLowerCase() === name);
+  if (hit.length > 1) throw new HttpError(409, `离队的有 ${hit.length} 个叫「${ref.trim()}」，请写会话名：${hit.map((x) => x.sess.name).join('、')}`);
+  return hit[0] ?? null;
+}
+
+/** The session name of a former member, for writing to it. */
 export function formerMate(sender: SessionRow | null, to: string): string | null {
   const me = sender && q.projectMemberBySession.get(sender.id);
   const proj = me && q.projectById.get(me.project_id);
-  if (!proj?.folder_id) return null;
-  const name = to.trim().replace(/^@/, '').toLowerCase();
-  const all = q.formerSessions.all(proj.owner_id, proj.folder_id);
-  if (!name || all.some((s) => s.name === to.trim())) return null;
-  const hit = all.filter((s) => (/^\[[^\]]+\] (.+)$/.exec(s.note)?.[1] ?? '').toLowerCase() === name);
-  return hit.length === 1 ? hit[0].name : null;
+  return proj ? (formerNamed(proj, to)?.sess.name ?? null) : null;
 }
 
 /** Whoever may size the team wrote to a former member: it has work again, so it is in the team again. */
@@ -2121,8 +2137,81 @@ export async function recalledBy(sender: SessionRow | null, sessionId: number | 
   return `它已离队，现在自动归队为「${m.roleTitle}」（不占每天的增员次数），做完用 tw dismiss 裁掉`;
 }
 
-export async function agentDismiss(senderRow: SessionRow, ref: string) {
+export async function agentRecall(senderRow: SessionRow, ref: string) {
   const { proj, me, owner } = requireStaffing(senderRow);
+  const f = formerNamed(proj, ref);
+  if (!f) throw new HttpError(404, `离队的成员里没有「${ref.trim()}」，用 tw team 看有谁`);
+  const members = q.projectMembers.all(proj.id);
+  const limit = devLimitOf(proj);
+  if (members.filter((m) => m.by_pm).length + (hiring.get(proj.id) ?? 0) >= limit) throw new HttpError(409, `成员自己加的人到了上限 ${limit} 人，先裁掉做完的`);
+  const detail = await recallMember(owner, proj.id, f.sess.id, me);
+  return { ok: true, text: `「${detail.members.find((m) => m.sessionId === f.sess.id)!.roleTitle}」已归队，用 tw send 给它派活` };
+}
+
+/** Whether the project started this session itself: one the person brought in is never for a member to delete. */
+function madeHere(proj: ProjectRow, sess: SessionRow): boolean {
+  if (sess.adopted || sess.owner_id !== proj.owner_id || sess.created_at < proj.created_at - 60_000) return false;
+  return db
+    .prepare<[number, string], { targets: string }>("select targets from project_events where project_id = ? and title in (?, '项目创建')")
+    .all(proj.id, HIRED)
+    .some((e) => (JSON.parse(e.targets || '[]') as string[]).includes(sess.name));
+}
+
+/** A session nobody needs any more goes for good; its log and its branch stay. */
+async function deleteFormer(proj: ProjectRow, me: ProjectMemberRow, f: { sess: SessionRow; title: string }) {
+  if (!madeHere(proj, f.sess)) throw new HttpError(403, `「${f.sess.name}」是用户自己的会话，不能删`);
+  const status = memberStatus(f.sess.id);
+  if (status === 'busy' || status === 'waiting') throw new HttpError(409, `「${f.title}」${STATUS_ZH[status] ?? status}，等它空闲再删`);
+  const kept = await sessionOps.deleteSession(f.sess.id, { removeWorktree: 'clean' });
+  const note = kept ? `；工作目录里有没提交的改动，已保留：${kept}` : '';
+  q.insertProjectEvent.run({ project_id: proj.id, kind: 'system', title: '清理会话', content: `离队的 ${f.title}（${f.sess.name}）由「${me.role_title}」删除${note}`, from_name: BY_MEMBER, targets: '[]', created_at: Date.now() });
+  q.touchProject.run(Date.now(), proj.id);
+  hub.emit('list');
+  return { ok: true, text: `已删除会话「${f.sess.name}」，对话记录文件和代码分支还在${note}` };
+}
+
+const TIDYING =
+  '已离队的人也归你管，不用用户动手：有同类的活优先召回，`~/.local/bin/tw send "名字" "任务"` 派活就会自动归队（或 `tw recall "名字"`），不占每天的增员次数；确定不再需要的用 `~/.local/bin/tw dismiss "名字" --delete` 删掉会话，对话记录文件和代码分支会保留。`tw team` 里列着已离队的人';
+
+/** Leads from before they could do this are told once, where there is something to tidy up. */
+export function tellTidying() {
+  for (const proj of q.projectsAll.all()) {
+    if (proj.status !== 'active') continue;
+    const left = formerOf(proj);
+    if (!left.length) continue;
+    const members = q.projectMembers.all(proj.id);
+    for (const m of members) {
+      const sess = m.can_staff && m.session_id ? q.sessionById.get(m.session_id) : undefined;
+      if (!sess) continue;
+      const now = briefOf(proj, m, members);
+      const was = toldTo(m, now);
+      if (was.staff?.includes(TIDYING)) continue;
+      try {
+        void dispatch(
+          sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` }, sess.name, `${TIDYING}。\n现在已离队的有：${left.map((x) => x.title).join('、')}。请整理一次：还在干活的召回，确定用不上的删掉，拿不准的留着。不用汇报。`),
+        );
+        q.setMemberTold.run(JSON.stringify({ ...was, staff: now.staff }), m.id);
+      } catch {
+        /* it takes no messages */
+      }
+    }
+  }
+}
+
+export async function agentDismiss(senderRow: SessionRow, ref: string, gone = false): Promise<{ ok: boolean; text: string }> {
+  const { proj, me, owner } = requireStaffing(senderRow);
+  if (gone) {
+    const f = formerNamed(proj, String(ref || ''));
+    if (f) return deleteFormer(proj, me, f);
+    // still in the team: only by its full name, and only if its session may go
+    const name = String(ref || '').trim().toLowerCase();
+    const m = q.projectMembers.all(proj.id).find((x) => name && (x.role_title.toLowerCase() === name || (x.session_id && q.sessionById.get(x.session_id)?.name.toLowerCase() === name)));
+    const sess = m?.session_id ? q.sessionById.get(m.session_id) : undefined;
+    if (!m || !sess) throw new HttpError(404, `没有叫「${ref}」的成员，要写完整的名字，用 tw team 看有谁`);
+    if (!madeHere(proj, sess)) throw new HttpError(403, `「${sess.name}」是用户自己的会话，不能删；只移出团队就不要加 --delete`);
+    await agentDismiss(senderRow, String(m.id));
+    return deleteFormer(proj, me, { sess, title: m.role_title });
+  }
   const m = resolveMemberRef(q.projectMembers.all(proj.id), String(ref || ''));
   if (!m) throw new HttpError(400, '请写明要裁掉谁');
   if (!m.by_pm) throw new HttpError(403, `「${m.role_title}」是用户安排的，你只能裁掉自己增加的人`);
@@ -2134,7 +2223,7 @@ export async function agentDismiss(senderRow: SessionRow, ref: string) {
   if (status === 'busy' || status === 'waiting') throw new HttpError(409, `「${m.role_title}」${STATUS_ZH[status] ?? status}，等它空闲再裁`);
   const name = m.session_id ? (q.sessionById.get(m.session_id)?.name ?? '') : '';
   await removeProjectMember(owner, proj.id, m.id, false, BY_MEMBER);
-  return { ok: true, text: `已把「${m.role_title}」移出团队${name ? `，会话「${name}」` : ''}${m.worktree_branch ? `和分支 ${m.worktree_branch} ` : ''}还保留着` };
+  return { ok: true, text: `已把「${m.role_title}」移出团队${name ? `，会话「${name}」` : ''}${m.worktree_branch ? `和分支 ${m.worktree_branch} ` : ''}还保留着；以后派活会自动归队，确定不再需要就加 --delete 删掉` };
 }
 
 // ---------- broadcast / meeting / status / sync-pm ----------
@@ -2668,6 +2757,12 @@ export function agentTeam(senderRow: SessionRow) {
     ),
   ];
 
+  const left = formerOf(proj);
+  if (left.length) {
+    lines.push('', `已离队（${me.can_staff ? '派活会自动归队；确定不再需要就 tw dismiss "名字" --delete' : '由负责增减人员的成员管理'}）：`);
+    for (const x of left) lines.push(`${x.title}\t${x.sess.name}\t${x.sess.agent}\t${STATUS_ZH[memberStatus(x.sess.id)] ?? ''}`);
+  }
+
   return {
     project: { id: proj.id, name: proj.name, goal: proj.goal, status: proj.status, cwd: proj.cwd, baseBranch: proj.base_branch },
     members: items,
@@ -3140,7 +3235,7 @@ export function runProjectHeartbeatTick(now = Date.now()): number {
         '未完成任务：',
         ...taskLines,
         '',
-        ...(m.can_staff ? [`成员自己加的 ${members.filter((x) => x.by_pm).length}/${devLimitOf(proj)} 人：忙不过来或缺哪种人就 tw hire，你增加的人做完了就 tw dismiss。`] : []),
+        ...(m.can_staff ? [`成员自己加的 ${members.filter((x) => x.by_pm).length}/${devLimitOf(proj)} 人：忙不过来或缺哪种人就 tw hire，你增加的人做完了就 tw dismiss。${formerOf(proj).length ? `已离队 ${formerOf(proj).length} 人，确定不再需要的用 tw dismiss "名字" --delete 清掉。` : ''}`] : []),
         `请跟进阻塞或停滞的任务；${lead?.id === m.id ? '看板与实际不符就更新（tw task、tw board set），看看大家做的事有没有偏离总体方向；如达成阶段性成果或需要用户拍板，请通过 `tw report` 向用户汇报' : `有结果或问题告诉主联系人「${lead?.role_title}」`}。若一切正常推进中，简短确认即可。`,
       ].join('\n');
       try {

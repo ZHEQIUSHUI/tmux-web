@@ -18,7 +18,9 @@ tw：和 tmux-web 里的其他 agent 会话互相发消息与团队协作
   tw hire [名字] --why 原因 [--role 开发,测试,界面,运维,调研,信息管理,架构,发布] [--duty 职责] [--agent claude|codex|agy]
                                                         增加一名成员，--role 不写就是开发（要有这项权限）
   tw role [成员名] [--add 职责] [--del 职责] [--duty 补充说明]  让成员兼任或不再担任某项职责，设置里会同步（改别人要有增减人员的权限）
-  tw dismiss <名称>                                     裁掉自己增加的成员，会话和代码保留
+  tw dismiss <名称>                                     裁掉自己增加的成员，会话和代码保留，以后可以召回
+  tw dismiss <名称> --delete                            连会话一起删掉（已离队的也可以），代码分支和没提交的改动保留
+  tw recall <名称>                                      把已离队的成员召回团队；直接 tw send 给它派活也会自动召回
   tw board                                              查看项目看板：概况、每个成员在做什么、任务数
   tw board set [--aim 总体方向] [--stage 阶段] [--now 进展] [--next 下一步] [--risk 风险]  更新概况（主联系人）
   tw board set --show 概况,任务,甘特图                  看板显示哪几块、什么顺序，按项目选（主联系人）
@@ -114,7 +116,12 @@ case "$cmd" in
     call role --data-urlencode "member=$title" --data-urlencode "add=$add" --data-urlencode "del=$del" --data-urlencode "duty=$duty" ;;
   dismiss)
     [ $# -ge 1 ] || { usage >&2; exit 2; }
-    call dismiss --data-urlencode "member=$*" ;;
+    gone=0; name=
+    for a in "$@"; do if [ "$a" = --delete ]; then gone=1; else name="\${name:+$name }$a"; fi; done
+    call dismiss --data-urlencode "member=$name" --data-urlencode "delete=$gone" ;;
+  recall)
+    [ $# -ge 1 ] || { usage >&2; exit 2; }
+    call recall --data-urlencode "member=$*" ;;
   report)
     title=
     while [ $# -gt 0 ]; do
