@@ -1233,7 +1233,7 @@ const staffingRule = (limit: number, own: OwnRole[]) =>
   `团队由你组建，名字和职责你来定，不用问用户。用户说要加哪种人（如「加个信息管理」）就照做；没说就自己判断：任务能拆成互不依赖的几块、现有的人忙不过来，或缺某种能力时才加，简单任务自己或一个人做完，每个人都会多花额度。自己加的人同时最多 ${limit} 个。
   加人：\`~/.local/bin/tw hire "短名字" --role 开发 --duty "具体负责什么、交付什么" --why "原因"\`。--role 可选 ${HIREABLE.map((k) => DUTY_ZH[k]).join('、')}，可以用逗号写几个；前端选界面，算法选开发并在 --duty 里写清。用哪种 agent 用 --agent claude、codex 或 agy 指定，每个人可以不同：用户说了（如「信息管理用 codex，开发用 claude」）就照做，没说可以按任务挑，不写就和做同类事的队友一样；没安装的会提示你换。${own.length ? `\n  --role 还可选用户自己定的职责，合适时优先用：${own.map((r) => `${r.name}（${r.duty.replace(/\s+/g, ' ').slice(0, 60)}）`).join('、')}。` : ''}会改代码的人有自己的分支，做完由你验证并安排合并。
   兼任：不一定要加人，现有的人能兼就用 \`~/.local/bin/tw role "名字" --add 发布 --duty "补充说明"\` 登记，会自动通知它。
-  裁人：你加的人做完、改动已提交后及时 \`~/.local/bin/tw dismiss "名字"\`，只移出团队，会话和代码保留。要超过上限，先用 tw report 征得用户同意。`;
+  裁人：你加的人做完、改动已提交后及时 \`~/.local/bin/tw dismiss "名字"\`，只移出团队，会话和代码保留。以后有同类的活，直接 \`~/.local/bin/tw send "名字" "任务"\` 发给它就会自动归队，不占每天的增员次数，优先于新加人。要超过上限，先用 tw report 征得用户同意。`;
 
 function buildOnboardingPrompt(
   proj: ProjectRow,
@@ -1574,8 +1574,8 @@ export interface AddMemberInput extends CreateProjectMemberInput {
   sessionId?: number;
 }
 
-/** `hired`: a member takes it on, for this reason. */
-export async function addProjectMember(user: UserRow, projectId: number, input: AddMemberInput, hired?: { by: ProjectMemberRow; why: string }): Promise<ProjectDetail> {
+/** `hired`: a member takes it on, for this reason. `back`: it was in the team before and knows its way around. */
+export async function addProjectMember(user: UserRow, projectId: number, input: AddMemberInput, hired?: { by: ProjectMemberRow; why: string }, back = false): Promise<ProjectDetail> {
   const proj = projectFor(user, projectId);
   const existingMembers = q.projectMembers.all(proj.id);
   if (existingMembers.length >= 20) throw new HttpError(400, '团队成员已达上限（20 人）');
@@ -1610,6 +1610,7 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
     agent = found.agent;
     args = found.args;
     worktreeBranch = String(input.worktreeBranch || '').trim().slice(0, 100);
+    if (back && typeof input.subagents === 'boolean') subagents = input.subagents;
 
     q.setAgentMail.run(1, sess.id);
     if (proj.folder_id) q.assignFolder.run(proj.owner_id, sess.id, proj.folder_id);
@@ -1681,8 +1682,10 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
   q.insertProjectEvent.run({
     project_id: proj.id,
     kind: 'system',
-    title: hired ? HIRED : '新增成员',
-    content: `新成员 ${roleTitle}（${sess.name}）已加入项目${hired ? `，由「${hired.by.role_title}」增加。原因：${hired.why}` : ''}`,
+    title: back ? '成员归队' : hired ? HIRED : '新增成员',
+    content: back
+      ? `${roleTitle}（${sess.name}）回到团队${hired ? `，由「${hired.by.role_title}」召回` : ''}`
+      : `新成员 ${roleTitle}（${sess.name}）已加入项目${hired ? `，由「${hired.by.role_title}」增加。原因：${hired.why}` : ''}`,
     from_name: hired ? BY_MEMBER : '系统',
     targets: JSON.stringify([sess.name]),
     created_at: now,
@@ -1693,7 +1696,8 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
     sessionName: r.session_id ? (q.sessionById.get(r.session_id)?.name ?? '') : '',
   }));
   const added = allRoster.find((r) => r.id === memberId);
-  if (added) {
+  if (added && back) noteTold(proj, added, allRoster); // nothing new to it, so it isn't woken
+  else if (added) {
     try {
       const mail = sendMail(
         { ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` },
@@ -1790,6 +1794,7 @@ export async function removeProjectMember(user: UserRow, projectId: number, memb
   if (!member || member.project_id !== proj.id) throw new HttpError(404, '成员不存在');
 
   const sess = member.session_id ? q.sessionById.get(member.session_id) : undefined;
+  if (sess) q.saveFormer.run(sess.id, proj.id, JSON.stringify(member), Date.now());
   q.deleteProjectMember.run(member.id);
   ensureLead(proj.id);
   let kept: string | undefined;
@@ -2052,6 +2057,68 @@ export async function agentHire(senderRow: SessionRow, input: { title?: unknown;
     if (left > 0) hiring.set(proj.id, left);
     else hiring.delete(proj.id);
   }
+}
+
+/** Right after it was let go, a word to it is a goodbye, not new work. */
+const GOODBYE_MS = 5 * 60_000;
+
+/** One that left the team comes back as what it was. */
+export async function recallMember(user: UserRow, projectId: number, sessionId: number, by?: ProjectMemberRow): Promise<ProjectDetail> {
+  const proj = projectFor(user, projectId);
+  const sess = proj.folder_id ? q.formerSessions.all(proj.owner_id, proj.folder_id).find((s) => s.id === Number(sessionId)) : undefined;
+  if (!sess) throw new HttpError(404, '它不是这个项目离队的成员，或已经在团队里了');
+  const left = q.formerBySession.get(sess.id, proj.id);
+  const was = left ? (JSON.parse(left.member) as ProjectMemberRow) : null;
+  const known = new Set(presetsFor(proj.owner_id).map((p) => p.key)); // a duty of the person's own may be gone
+  const roleKeys = was ? rolesOf(was).filter((k) => known.has(k)) : ['dev' as ProjectRoleKey];
+  return addProjectMember(
+    user,
+    proj.id,
+    {
+      sessionId: sess.id,
+      roleKeys: roleKeys.length ? roleKeys : ['custom'],
+      roleTitle: was?.role_title ?? (/^\[[^\]]+\] (.+)$/.exec(sess.note)?.[1] || sess.name),
+      duty: was?.duty,
+      worktreeBranch: was?.worktree_branch,
+      subagents: was ? !!was.subagents : undefined,
+      // what the person allowed it comes back only when the person calls it back
+      ...(was && !by ? { patrolMin: was.patrol_min, canStaff: !!was.can_staff } : {}),
+      canBroadcast: was ? !by && !!was.can_broadcast : undefined,
+    },
+    by && { by, why: '' },
+    true,
+  );
+}
+
+/** The session of a former member by the name it had in the team. */
+export function formerMate(sender: SessionRow | null, to: string): string | null {
+  const me = sender && q.projectMemberBySession.get(sender.id);
+  const proj = me && q.projectById.get(me.project_id);
+  if (!proj?.folder_id) return null;
+  const name = to.trim().replace(/^@/, '').toLowerCase();
+  const all = q.formerSessions.all(proj.owner_id, proj.folder_id);
+  if (!name || all.some((s) => s.name === to.trim())) return null;
+  const hit = all.filter((s) => (/^\[[^\]]+\] (.+)$/.exec(s.note)?.[1] ?? '').toLowerCase() === name);
+  return hit.length === 1 ? hit[0].name : null;
+}
+
+/** Whoever may size the team wrote to a former member: it has work again, so it is in the team again. */
+export async function recalledBy(sender: SessionRow | null, sessionId: number | null): Promise<string> {
+  const me = sender && q.projectMemberBySession.get(sender.id);
+  const proj = me && q.projectById.get(me.project_id);
+  if (!me?.can_staff || !proj?.folder_id || proj.status !== 'active' || !sessionId) return '';
+  const sess = q.formerSessions.all(proj.owner_id, proj.folder_id).find((s) => s.id === sessionId);
+  if (!sess) return '';
+  const members = q.projectMembers.all(proj.id);
+  if (members.some((m) => m.was.split('\n').includes(sess.name))) return ''; // another has its place; it is only asked about things
+  if (Date.now() - (q.formerBySession.get(sess.id, proj.id)?.left_at ?? 0) < GOODBYE_MS) return '';
+  const limit = devLimitOf(proj);
+  if (members.filter((m) => m.by_pm).length + (hiring.get(proj.id) ?? 0) >= limit) return `它已离队，你加的人已到上限 ${limit} 人，所以没有归队；先裁掉做完的再给它派活`;
+  const owner = q.userById.get(proj.owner_id);
+  if (!owner) return '';
+  const detail = await recallMember(owner, proj.id, sess.id, me);
+  const m = detail.members.find((x) => x.sessionId === sess.id)!;
+  return `它已离队，现在自动归队为「${m.roleTitle}」（不占每天的增员次数），做完用 tw dismiss 裁掉`;
 }
 
 export async function agentDismiss(senderRow: SessionRow, ref: string) {
@@ -2822,7 +2889,7 @@ function resolveMemberRef(members: ProjectMemberRow[], ref: string): ProjectMemb
     (x) => x.m.role_title.toLowerCase().includes(lower) || x.sessName.toLowerCase().includes(lower),
   );
   if (partial.length === 1) return partial[0].m;
-  throw new HttpError(404, `未找到匹配的成员「${s}」，运行 tw team 查看成员列表`);
+  throw new HttpError(404, `未找到匹配的成员「${s}」，运行 tw team 查看成员列表；已离队的先用 tw send 给它派活，会自动归队`);
 }
 
 export function agentTasks(senderRow: SessionRow, action: string, payload: Record<string, unknown> = {}) {

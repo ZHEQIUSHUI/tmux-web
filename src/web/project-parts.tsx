@@ -72,7 +72,16 @@ export const leftTeam = (p: { folderId: number | null; members: { sessionId: num
 const leftName = (s: SessionInfo) => /^\[[^\]]+\] (.+)$/.exec(s.note)?.[1] ?? s.name;
 
 /** Folded away to one line. */
-export function LeftTeam({ project, list, onOpen }: { project: number; list: SessionInfo[]; onOpen: (id: number) => void }) {
+export function LeftTeam({ project, list, onOpen, onBack, onDelete }: { project: number; list: SessionInfo[]; onOpen: (id: number) => void; onBack?: (id: number) => Promise<void>; onDelete?: (id: number) => Promise<void> }) {
+  const [going, setGoing] = useState<number | null>(null);
+  const [asking, setAsking] = useState<number | null>(null);
+  const run = (id: number, what: (id: number) => Promise<void>) => {
+    setGoing(id);
+    void what(id).finally(() => {
+      setGoing(null);
+      setAsking(null);
+    });
+  };
   const [open, setOpen] = useKept<'' | '1'>(`${project}:left`, '');
   if (!list.length) return null;
   return (
@@ -83,11 +92,36 @@ export function LeftTeam({ project, list, onOpen }: { project: number; list: Ses
       </button>
       {open &&
         list.map((s) => (
-          <button type="button" key={s.id} class="side-mem" onClick={() => onOpen(s.id)} title={s.name}>
-            <Face agent={s.agent} status={s.status} tiny />
-            <span class="side-mem-name">{leftName(s)}</span>
-            <span class={`side-mem-say ${s.status}`}>{s.status === 'waiting' ? '等你' : s.status === 'busy' ? '在忙' : ago(s.activityAt)}</span>
-          </button>
+          <div key={s.id} class="left-row">
+            <button type="button" class="side-mem" onClick={() => onOpen(s.id)} title={s.name}>
+              <Face agent={s.agent} status={s.status} tiny />
+              <span class="side-mem-name">{leftName(s)}</span>
+              <span class={`side-mem-say ${s.status}`}>{s.status === 'waiting' ? '等你' : s.status === 'busy' ? '在忙' : ago(s.activityAt)}</span>
+            </button>
+            {asking === s.id && onDelete ? (
+              <>
+                <button type="button" class="link left-op danger-link" disabled={going !== null} onClick={() => run(s.id, onDelete)}>
+                  {going === s.id ? '删除中…' : '确认删除'}
+                </button>
+                <button type="button" class="link left-op" disabled={going !== null} onClick={() => setAsking(null)}>
+                  取消
+                </button>
+              </>
+            ) : (
+              <>
+                {onBack && (
+                  <button type="button" class="link left-op" disabled={going !== null} onClick={() => run(s.id, onBack)}>
+                    {going === s.id ? '召回中…' : '召回'}
+                  </button>
+                )}
+                {onDelete && s.canManage && (
+                  <button type="button" class="link left-op danger-link" disabled={going !== null} onClick={() => setAsking(s.id)}>
+                    删除
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         ))}
     </div>
   );

@@ -2133,6 +2133,24 @@ const missed = tell.length - res.sent - res.same;
     onChanged?.();
   };
 
+  const recall = async (sessionId: number) => {
+    try {
+      setDetail(await api<ProjectDetail>('POST', `/_tw/api/projects/${projectId}/recall`, { sessionId }));
+      onChanged?.();
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
+  const deleteLeft = async (sessionId: number) => {
+    try {
+      await api('DELETE', `/_tw/api/sessions/${sessionId}`);
+      onChanged?.();
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
   const confirmRemoveMember = async () => {
     if (!removeTarget || removing) return;
     setRemoving(true);
@@ -2449,7 +2467,7 @@ const missed = tell.length - res.sent - res.same;
                   })
                 )}
             </div>
-            <LeftTeam project={projectId} list={leftTeam(detail, sessions)} onOpen={onOpenSession} />
+            <LeftTeam project={projectId} list={leftTeam(detail, sessions)} onOpen={onOpenSession} onBack={recall} onDelete={deleteLeft} />
             <Quota detail={detail} sessions={sessions} />
           </BoardCard>
           <BoardCard

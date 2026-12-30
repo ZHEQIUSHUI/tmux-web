@@ -6848,6 +6848,27 @@ button.danger-link {
   font-size: 12.5px;
   text-align: left;
 }
+.left-row {
+  display: flex;
+  align-items: center;
+}
+.left-row > .side-mem {
+  flex: 1;
+  min-width: 0;
+}
+.left-row > .left-op {
+  flex: none;
+  padding: 9px 4px 9px 12px;
+  font-size: 12.5px;
+}
+.del-ask {
+  display: grid;
+  gap: 10px;
+}
+.del-ask > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .board .left-team {
   border-top: 1px solid var(--line);
 }

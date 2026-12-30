@@ -411,6 +411,12 @@ create table if not exists project_docs (
   created_at integer not null,
   unique (project_id, path)
 );
+create table if not exists project_former (
+  session_id integer primary key references sessions(id) on delete cascade,
+  project_id integer not null references projects(id) on delete cascade,
+  member text not null,
+  left_at integer not null
+);
 `);
 
 /** Tells this tmux-web apart from any other one; made up once, kept in the database. */
@@ -681,6 +687,14 @@ export const q = {
   setProjectLead: db.prepare('update project_members set is_lead = (id = ?) where project_id = ?'),
   setMemberPatrolled: db.prepare('update project_members set patrol_at = ? where id = ?'),
   setMemberSubagents: db.prepare('update project_members set subagents = ?, args = ? where id = ?'),
+  /** what it was in the team, for when it is called back */
+  saveFormer: db.prepare('insert or replace into project_former (session_id, project_id, member, left_at) values (?, ?, ?, ?)'),
+  formerBySession: db.prepare<[number, number], { member: string; left_at: number }>('select member, left_at from project_former where session_id = ? and project_id = ?'),
+  /** sessions still in the project's folder that are in no team */
+  formerSessions: db.prepare<[number, number], SessionRow>(
+    `select s.* from sessions s join session_folders f on f.session_id = s.id
+     where f.user_id = ? and f.folder_id = ? and s.agent != 'bash' and s.id not in (select session_id from project_members where session_id is not null) order by s.id`,
+  ),
   deleteProjectMember: db.prepare('delete from project_members where id = ?'),
 
   projectTasks: db.prepare<[number], ProjectTaskRow>('select * from project_tasks where project_id = ? order by updated_at desc, id desc'),

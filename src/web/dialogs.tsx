@@ -514,22 +514,19 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
       setBusy(false);
     }
   };
+  // asked in the page: a browser that keeps its own question box back would leave the button doing nothing
+  const [asking, setAsking] = useState(false);
   const remove = async () => {
-    const wtMsg = wtInfo && removeWt ? `\n\n并将同时删除 Worktree 目录（${session.cwd}）${wtInfo.dirty ? '（注意：该目录仍有未提交改动！）' : ''}。` : '';
-    if (
-      !confirm(
-        session.adopted
-          ? `停止接管「${session.name}」？你原来的 tmux 会话不受影响。`
-          : `删除会话「${session.name}」？tmux 里的进程会被结束（agent 的对话记录文件会保留）。${wtMsg}`,
-      )
-    )
-      return;
+    setBusy(true);
+    setErr('');
     try {
       await api('DELETE', `/_tw/api/sessions/${session.id}${wtInfo && removeWt ? '?removeWorktree=1' : ''}`);
       location.hash = '';
       onClose();
     } catch (e: any) {
       setErr(e.message);
+    } finally {
+      setBusy(false);
     }
   };
   return (
@@ -631,27 +628,46 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
           </label>
         )}
         {err && <p class="error">{err}</p>}
-        <div class="row-actions">
-          <button type="submit" class="primary" disabled={busy || saved}>
-            {saved ? '✓ 已保存' : busy ? '保存中…' : '保存'}
-          </button>
-          {session.access === 'control' && (
-            <button
-              type="button"
-              class={argsChanged ? 'primary' : ''}
-              disabled={busy}
-              onClick={restart}
-              title={session.adopted ? '保留原 tmux，按当前启动参数重启并继续对话' : '按当前启动参数重启会话并自动恢复当前对话'}
-            >
-              {busy ? '重启中…' : argsChanged ? '保存并重启生效' : '重启会话'}
+        {asking ? (
+          <div class="del-ask">
+            <p>
+              {session.adopted
+                ? `停止接管「${session.name}」？你原来的 tmux 会话不受影响。`
+                : `删除会话「${session.name}」？里面的程序会被结束，对话记录文件会保留。`}
+              {wtInfo && removeWt && ` 同时删除工作目录 ${session.cwd}${wtInfo.dirty ? '，里面还有没提交的改动！' : '。'}`}
+            </p>
+            <div class="row-actions">
+              <button type="button" class="danger" disabled={busy} onClick={remove}>
+                {busy ? '处理中…' : session.adopted ? '确认停止接管' : '确认删除'}
+              </button>
+              <button type="button" disabled={busy} onClick={() => setAsking(false)}>
+                取消
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div class="row-actions">
+            <button type="submit" class="primary" disabled={busy || saved}>
+              {saved ? '✓ 已保存' : busy ? '保存中…' : '保存'}
             </button>
-          )}
-          {owner && (
-            <button type="button" class="danger" disabled={busy} onClick={remove}>
-              {session.adopted ? '停止接管' : '删除'}
-            </button>
-          )}
-        </div>
+            {session.access === 'control' && (
+              <button
+                type="button"
+                class={argsChanged ? 'primary' : ''}
+                disabled={busy}
+                onClick={restart}
+                title={session.adopted ? '保留原 tmux，按当前启动参数重启并继续对话' : '按当前启动参数重启会话并自动恢复当前对话'}
+              >
+                {busy ? '重启中…' : argsChanged ? '保存并重启生效' : '重启会话'}
+              </button>
+            )}
+            {owner && (
+              <button type="button" class="danger" disabled={busy} onClick={() => setAsking(true)}>
+                {session.adopted ? '停止接管' : '删除'}
+              </button>
+            )}
+          </div>
+        )}
       </form>
     </Modal>
   );

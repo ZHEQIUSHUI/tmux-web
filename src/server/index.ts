@@ -48,6 +48,9 @@ import { deleteDoc, listDocs, readDoc, saveDoc } from './docs.js';
 import { accept, farSessions, forget, pair, unpair } from './peers.js';
 import {
   addProjectMember,
+  formerMate,
+  recalledBy,
+  recallMember,
   agentBroadcast,
   agentInfo,
   agentReport,
@@ -901,9 +904,12 @@ route('POST', '/_tw/api/agent/send', (req, res) =>
     const asked = String(b.to ?? '');
     const mate = teammate(from.row, asked);
     const now = mate ? null : successor(from.row, asked);
-    const told = await sendAndTell(sendMail(from, mate ?? now ?? asked, String(b.text ?? ''), { urgent: b.now === true, ask }));
+    const mail = sendMail(from, mate ?? now ?? formerMate(from.row, asked) ?? asked, String(b.text ?? ''), { urgent: b.now === true, ask });
+    const told = await sendAndTell(mail);
     if (told.status === 'failed') throw new HttpError(502, `没有送达：${told.error}`);
-    const text = `${now ? `「${asked.trim()}」已由「${told.to}」接替，以后直接发给它。` : ''}${told.status === 'sent' ? `已送达「${told.to}」` : `已排队，之后自动送达「${told.to}」（${told.why || '前面还有消息'}）`}`;
+    // a question is no new work; the message is out either way
+    const back = ask ? '' : await recalledBy(from.row, mail.to_id).catch((e) => (console.error('recall', e), ''));
+    const text = `${now ? `「${asked.trim()}」已由「${told.to}」接替，以后直接发给它。` : ''}${told.status === 'sent' ? `已送达「${told.to}」` : `已排队，之后自动送达「${told.to}」（${told.why || '前面还有消息'}）`}${back ? `\n${back}` : ''}`;
     mailAnswer(req, res, 200, ask ? `${told.id}\n${text}` : text, { id: told.id, to: told.to, status: told.status, why: told.why });
   }),
 );
@@ -1042,6 +1048,10 @@ route('DELETE', '/_tw/api/projects/:id', async (req, res, [id], url) => {
 
 route('POST', '/_tw/api/projects/:id/members', async (req, res, [id]) => {
   sendJson(req, res, 200, await addProjectMember(requireUser(req), Number(id), await readJson(req)));
+});
+
+route('POST', '/_tw/api/projects/:id/recall', async (req, res, [id]) => {
+  sendJson(req, res, 200, await recallMember(requireUser(req), Number(id), Number((await readJson(req)).sessionId)));
 });
 
 route('PATCH', '/_tw/api/projects/:id/members/:memberId', async (req, res, [id, memberId]) => {

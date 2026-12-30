@@ -16,6 +16,9 @@ import {
   setBoardParts,
   agentBroadcast,
   agentDismiss,
+  formerMate,
+  recalledBy,
+  recallMember,
   agentHire, agentRole,
   argsWithSubagents,
   agentInfo,
@@ -769,6 +772,31 @@ test('the PM sizes the team only when allowed, up to the limit, and lets go only
     await agentDismiss(row('经理'), '回归');
     const ui = (await agentHire(row('经理'), { role: '前端,qa', why })).member;
     assert.deepEqual([ui.roleKeys, ui.roleTitle, !!ui.worktreeBranch], [['ui', 'qa'], '界面测试', true]);
+
+    // written to again it is back as what it was, except for a goodbye, a question about its old place or a full team
+    const gone = hired[0].sessionId!;
+    const team = () => getProjectDetail(user, d.id).members;
+    db.prepare('update sessions set agent_mail = 1 where id = ?').run(gone);
+    const boss = row('经理');
+    const goneName = q.sessionById.get(gone)!.name;
+    assert.equal(await recalledBy(boss, gone), '', 'just let go');
+    db.prepare('update project_former set left_at = 0').run();
+    assert.match(await recalledBy(boss, gone), /上限 2/);
+    await agentDismiss(boss, '界面测试');
+    assert.equal(await recalledBy(row('测试'), gone), '', 'may not size the team');
+    assert.equal(formerMate(boss, hired[0].roleTitle), goneName);
+    const mails = () => (db.prepare('select count(*) n from agent_mail where to_id = ?').get(gone) as { n: number }).n;
+    const before = mails();
+    assert.match(await recalledBy(boss, gone), /自动归队/);
+    const again = team().find((m) => m.sessionId === gone)!;
+    assert.match(again.roleTitle, /^界面/); // the other one may have the name by now
+    assert.deepEqual([again.roleKeys, again.duty, again.worktreeBranch, again.hiredBy], [hired[0].roleKeys, hired[0].duty, hired[0].worktreeBranch, '经理']);
+    assert.equal(mails(), before, 'nothing new to tell it');
+    assert.equal(await recalledBy(boss, gone), '', 'in the team already');
+    await agentDismiss(boss, String(again.id));
+    await recallMember(user, d.id, gone);
+    assert.equal(team().find((m) => m.sessionId === gone)!.hiredBy, '', 'the person called it back');
+    await assert.rejects(() => recallMember(user, d.id, gone), /已经在团队里/);
 
     // one that somebody else took on isn't for it to let go
     updateProjectMember(user, d.id, d.members[2].id, { canStaff: true });
