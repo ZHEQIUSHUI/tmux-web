@@ -3,6 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { api, ApiError, type Me } from './api';
 import { applyLayout, coarsePointer, followTurns, layoutPref } from './lib';
 import { Shell } from './shell';
+import { followKeyboard } from './viewport';
 import { applyRecentPref } from './lists';
 import { chatCache, type ChatCache } from './chat';
 import { clearChats, loadChats } from './chat-store';
@@ -132,19 +133,8 @@ function App() {
   );
 }
 
-// iOS doesn't shrink the layout when the keyboard opens; size the app to the visible viewport
-// so the input box stays above the keyboard.
-const vv = window.visualViewport;
 // (not with a forced layout: the page is scaled to the screen, and keeps its full height)
-if (vv && coarsePointer && layoutPref() === 'auto') {
-  const fitViewport = () => {
-    document.documentElement.style.setProperty('--app-h', `${vv.height}px`);
-    if (vv.offsetTop) window.scrollTo(0, 0);
-  };
-  vv.addEventListener('resize', fitViewport);
-  vv.addEventListener('scroll', fitViewport);
-  fitViewport();
-}
+if (window.visualViewport && coarsePointer && layoutPref() === 'auto') followKeyboard(window.visualViewport);
 
 applyLayout();
 followTurns();
