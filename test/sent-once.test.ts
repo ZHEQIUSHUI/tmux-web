@@ -2,6 +2,7 @@ import './helpers.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { db, q } from '../src/server/db.js';
+import { Screen } from '../src/server/screen.js';
 import { LiveSession } from '../src/server/sessions.js';
 
 const host = Number(db.prepare("insert into hosts (name, kind, address, ssh_user, created_at) values ('h', 'local', 'localhost', '', 1)").run().lastInsertRowid);
@@ -81,4 +82,20 @@ test('ids count within their session, for a week, and go with it', async () => {
   assert.equal(await send(a), false);
   q.deleteSession.run(a.id);
   assert.equal((db.prepare('select count(*) n from sent_msgs where session_id = ?').get(a.id) as { n: number }).n, 0);
+});
+
+test("a bare Enter never sends the agent's dimmed suggestion unseen", async () => {
+  const sep = '─'.repeat(60);
+  const at = async (...lines: string[]) => {
+    const live = new LiveSession(session('回车'));
+    const s = (live.screen = new Screen(80, 20));
+    s.write(Buffer.from('\x1b[H\x1b[2J' + lines.join('\r\n')));
+    return live;
+  };
+  const box = (text: string) => at('● 做完了', sep, `❯ ${text}`, sep);
+  await assert.rejects(async () => (await box('\x1b[2m/auto-mode-setup\x1b[0m')).refuseHint(), (e: any) => e.status === 409 && e.message.includes('「/auto-mode-setup」'));
+  // something typed, nothing there, or a menu: Enter is what it always was
+  await (await box('写好的话')).refuseHint();
+  await (await box('')).refuseHint();
+  await (await at('Do you want to proceed?', '❯ 1. Yes', '  2. No', '', 'Esc to cancel')).refuseHint();
 });

@@ -468,10 +468,17 @@ test('agent CLI handlers: team, broadcast permissions, report notice, tasks, and
     const infoSess = q.sessionById.get(detail.members.find((m) => m.roleKey === 'info')!.sessionId!)!;
 
     // 1. agentTeam
-    const team = agentTeam(pmSess);
+    const team = await agentTeam(pmSess);
     assert.equal(team.members.length, 4);
     assert.match(team.text, /项目经理（主联系人）（你自己）/);
     assert.match(team.text, /信息管理员/);
+    // what waits for someone for minutes is told with the reason; what has only just come isn't
+    assert.doesNotMatch(team.text, /压着的消息/);
+    const stuck = sendMail({ ownerId: user.id, row: pmSess, label: pmSess.name }, devSess.name, '先看这个');
+    assert.doesNotMatch((await agentTeam(pmSess)).text, /压着的消息/);
+    db.prepare('update agent_mail set created_at = created_at - 31 * 60000 where uid = ?').run(stuck.uid);
+    assert.match((await agentTeam(pmSess)).text, /压着的消息：\n[^\n]*：\d+ 条消息没送达，最久 31 分钟。原因：会话没有连上/);
+    q.cancelMail.run(stuck.uid, devSess.id);
 
     // 2. agentBroadcast role permissions
     assert.throws(() => agentBroadcast(devSess, '大家看下'), /没有全员广播的权限/);
@@ -881,7 +888,7 @@ test('the PM sizes the team only when allowed, up to the limit, and lets go only
     await removeProjectMember(user, d.id, team().find((m) => m.sessionId === own.id)!.id);
     await assert.rejects(() => agentDismiss(boss, '外援', true), /用户自己的会话/);
     await assert.rejects(() => agentDismiss(boss, '回', true), /完整的名字/);
-    assert.match(agentTeam(boss).text, /已离队[^]*回归[^]*外援|已离队[^]*外援/);
+    assert.match((await agentTeam(boss)).text, /已离队[^]*回归[^]*外援|已离队[^]*外援/);
     assert.match((await agentRecall(boss, '回归')).text, /已归队/);
     await assert.rejects(() => agentDismiss(row('测试'), '回归', true), /没有允许/);
     const back = team().find((m) => m.roleTitle === '回归')!;
@@ -946,7 +953,7 @@ test('an existing session takes the place of a member: tasks and duty stay, mess
     assert.equal(successor(dev0, pm.sessionName), '新经理');
     assert.equal(successor(q.sessionById.get(fresh.id)!, pm.sessionName), null, 'it can ask the one before it');
     assert.equal(successor(null, pm.sessionName), null);
-    assert.throws(() => agentTeam(q.sessionById.get(pm.sessionId!)!), /不属于/);
+    await assert.rejects(() => agentTeam(q.sessionById.get(pm.sessionId!)!), /不属于/);
 
     await assert.rejects(() => replaceProjectMember(user, d.id, pm.id, dev0.id), /已在当前/);
     await assert.rejects(() => replaceProjectMember(user, d.id, pm.id, makeDirectSession(makeUser().id, '别人的').id), /不存在/);

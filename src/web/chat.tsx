@@ -243,6 +243,9 @@ export const QUICK_KEYS: [string, string[], string][] = [
   ['^C', ['C-c'], 'Ctrl+C'],
 ];
 
+/** Ticks things in menus; only there while one is up. */
+const SPACE_KEY: (typeof QUICK_KEYS)[number] = ['空格', ['Space'], '空格（勾选、切换）'];
+
 // ---------------- Claude Code controls ----------------
 
 /** Slash commands offered while typing "/". Interactive ones open a menu in the TUI. */
@@ -2360,7 +2363,8 @@ export function Composer(props: {
   const coarse = coarsePointer;
   // phones: the quick keys stay folded until needed (or the agent waits for something that isn't shown as buttons)
   const [showKeys, setShowKeys] = useState(!coarse);
-  const keysOpen = showKeys || (status === 'waiting' && !props.choosing);
+  const inMenu = status === 'waiting' && !props.choosing;
+  const keysOpen = showKeys || inMenu;
 
   useEffect(() => setText(store.get(draftKey) || ''), [draftKey]);
   // a suggestion in the empty box is sized like text, so it isn't cut off
@@ -2575,8 +2579,8 @@ export function Composer(props: {
       )}
       {keysOpen && (
         <div class="keys">
-          {QUICK_KEYS.map(([label, keys, title]) => (
-            <button key={label} title={title} class={status === 'waiting' && /^\d$/.test(label) ? 'hot' : ''} onMouseDown={(e) => e.preventDefault()} onClick={() => (hint && label === 'Tab' ? takeHint() : key(keys))}>
+          {(inMenu ? QUICK_KEYS.flatMap((k) => (k[0] === '⏎' ? [k, SPACE_KEY] : [k])) : QUICK_KEYS).map(([label, keys, title]) => (
+            <button key={label} title={title} class={status === 'waiting' && /^\d$/.test(label) ? 'hot' : ''} onMouseDown={(e) => e.preventDefault()} onClick={() => (hint && (label === 'Tab' || label === '⏎') ? takeHint() : key(keys))}>
               {label}
             </button>
           ))}

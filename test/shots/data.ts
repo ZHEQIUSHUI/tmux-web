@@ -178,6 +178,17 @@ const menus: Record<number, Choices> = {
   8: { question: '这次要回归哪些页面？', multi: true, options: [{ n: 1, label: '结算页', selected: true, checked: true }, { n: 2, label: '商品页', selected: false, checked: false }, { n: 3, label: '订单页', selected: false, checked: false }] },
 };
 
+/** a menu the server didn't make out: its text only */
+const unknownMenu = `  Teach auto mode about your environment?
+
+    How you use Claude here     Mixed
+  ❯ Also scan shell history     on
+    Also scan your other repos  off
+
+    Continue
+
+  ↑/↓ to navigate · space to toggle · esc to cancel`;
+
 /** What a live stream says when it opens. */
 export function live(path: string, query: URLSearchParams): [string, unknown][] {
   if (path === 'events') return [['folders', folders], ['sessions', sessions]];
@@ -185,6 +196,6 @@ export function live(path: string, query: URLSearchParams): [string, unknown][] 
     const sid = Number(s.split(':')[0]);
     const row = sessions.find((x) => x.id === sid);
     const stopped = sid === 12 && { autoContinue: { enabled: false, intervalMin: 30, prompt: '继续', maxRetries: 16, apiError: 'API Error: 529 Overloaded', nextAt: null, attempts: 0, lastSentAt: null, paused: false, inProject: true, alarmSet: false } satisfies AutoContinueState };
-    return row ? [['state', { sid, data: { status: row.status, preview: '', error: '', ...stopped, ...(menus[sid] && { choices: menus[sid] }) } }]] : [];
+    return row ? [['state', { sid, data: { status: row.status, preview: sid === 3 ? unknownMenu : '', error: '', ...stopped, ...(menus[sid] && { choices: menus[sid] }) } }]] : [];
   });
 }

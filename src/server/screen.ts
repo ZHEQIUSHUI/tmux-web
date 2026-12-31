@@ -21,6 +21,19 @@ const TURN_OVER = /^\s*[·✢✳✶✻✽*]\s+(?:\S+ for \d+[hms]\b|Waiting for 
 // anything, which used to leave Codex sessions stuck on "等待确认".
 // Slash-command autocomplete ("tab Complete") is excluded so typing "/" isn't treated as waiting.
 const PLAIN_CONFIRM = /(?:\(y\/n\)|Press enter to continue|Enter to confirm|enter Confirm|Do you want to .*\?|↑\/↓\s*Navigate(?![^\n]*tab Complete))/i;
+// A menu's last line says which keys work in it, and nothing else ("↑/↓ to navigate · space to toggle · esc to cancel").
+const KEY_HINT = /^(?:press )?(?:(?:ctrl|alt|shift|cmd|opt|option)\s?[+-]\s?\S+|esc|escape|enter|return|space|tab|backspace|delete|pgup\/pgdn|(?:tab\/)?arrow keys|[↑↓←→](?:\/[↑↓←→])*|[a-z0-9/?]) (?:to )?[a-z][\w'’-]*(?: [\w'’-]+)*$/i;
+const MENU_KEY = /^(?:press )?(?:(?:esc|escape) (?:to )?(?:cancel|close|go back|back|exit|skip|dismiss|return|quit|clear)\b|(?:enter|return|space) )/i;
+/** Whether the screen ends in the keys of a menu; a narrow window breaks that line. Running agents say "esc to interrupt". */
+function endsInMenuKeys(lines: string[]): boolean {
+  const last = lines.filter((l) => l.trim()).slice(-3).map((l) => l.trim());
+  return last.some((_, i) => {
+    const line = last.slice(i).join(' ');
+    if (/to interrupt|tab (?:to )?complete/i.test(line)) return false;
+    const keys = line.split(/\s+·\s+|\s{3,}|\s+or\s+(?=esc|enter)/i);
+    return keys.every((k) => KEY_HINT.test(k)) && keys.some((k) => MENU_KEY.test(k));
+  });
+}
 const MODES: [RegExp, string][] = [
   [/bypass permissions on/i, 'bypassPermissions'],
   [/accept edits on/i, 'acceptEdits'],
@@ -405,7 +418,7 @@ export class Screen {
       } else if (textAt(y)[0] === '›') {
         // older Codex: no lines around the box, only its status line ("model · folder") below, the last thing on screen
         bottom = last;
-        if (bottom <= y || !textAt(last).includes(' · ') || textAt(last - 1).trim() || /^›\s*\d+\. /.test(textAt(y))) return 'none';
+        if (bottom <= y || !textAt(last).includes(' · ') || textAt(last - 1).trim() || /^›\s*\d+\. /.test(textAt(y)) || endsInMenuKeys([textAt(last)])) return 'none';
       } else continue;
       if (/Press up to edit queued messages|\(shift\+tab to cycle\)/i.test(textAt(y))) return 'empty';
       for (let yy = y; yy < bottom; yy++) {
@@ -483,7 +496,8 @@ export class Screen {
     const update = /(Update installed|·)\s*·?\s*\/?Restart to (update|apply)/i.test(lines.slice(-8).join('\n'));
     const choices = findChoices(lines);
     const bottom = lines.filter((l) => l.trim()).slice(-3).join('\n');
-    const waiting = choices !== null || PLAIN_CONFIRM.test(bottom);
+    // AGY has "esc to cancel" below its input box while it works: only without a box is it a menu's
+    const waiting = choices !== null || PLAIN_CONFIRM.test(bottom) || (endsInMenuKeys(lines) && this.promptBox() === 'none');
 
     let end = lines.length;
     if (!waiting) {

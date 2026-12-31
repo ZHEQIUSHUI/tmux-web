@@ -903,6 +903,17 @@ export class LiveSession extends EventEmitter {
     await new Promise((r) => setTimeout(r, 150));
   }
 
+  /**
+   * Enter in an empty input box sends the agent's dimmed suggestion. A key pressed on the page must not do that
+   * unseen (it may be meant for a menu that has just closed): refused, saying what it would have sent.
+   */
+  async refuseHint(): Promise<void> {
+    if (this.row.agent === 'bash' || !this.screen) return;
+    await this.screen.flush();
+    const hint = this.screen?.analyze().suggestion;
+    if (hint) throw new HttpError(409, `没有按回车：输入框是空的，按下去会把灰色建议「${hint.slice(0, 80)}」发出去。想发它就点「补全」，看过再发送`);
+  }
+
   /** Type a message in and send it (inside serializeInput). `now`: into the turn that is running, not behind it. */
   async submitText(text: string, now: boolean, typing: Typing): Promise<void> {
     // Claude Code's Ctrl+X Ctrl+S: into the conversation right away, not queued behind the current turn.

@@ -14,7 +14,7 @@ import { ownRoles } from './roles.js';
 import { getHost } from './host.js';
 import { config } from './config.js';
 import { HttpError } from './http.js';
-import { dispatch, send as sendMail } from './mail.js';
+import { dispatch, send as sendMail, waitingFor } from './mail.js';
 import { push } from './notify.js';
 import { hub } from './sessions.js';
 import {
@@ -294,12 +294,24 @@ export async function agentDismiss(senderRow: SessionRow, ref: string, gone = fa
 
 // ---------- agent CLI handlers (`tw team/broadcast/report/task/info`) ----------
 
-export function agentTeam(senderRow: SessionRow) {
+/** Messages that wait this long for a member are worth a word to the others. */
+const HELD_MS = 3 * 60_000;
+
+/** What has been waiting for a member for a while and why, '' if nothing. For agents: "you" in the reasons is the person. */
+async function heldMail(sessionId: number | null): Promise<string> {
+  const old = sessionId ? (await waitingFor(sessionId)).filter((w) => !w.sent && Date.now() - w.at >= HELD_MS) : [];
+  if (!old.length) return '';
+  const first = old.reduce((a, b) => (b.at < a.at ? b : a));
+  return `${old.length} 条消息没送达，最久 ${Math.floor((Date.now() - first.at) / 60_000)} 分钟。原因：${(first.why || '马上送达').replaceAll('你', '用户')}`;
+}
+
+export async function agentTeam(senderRow: SessionRow) {
   const { proj, me } = requireSenderProject(senderRow);
   const members = q.projectMembers.all(proj.id);
   const tasks = q.projectTasks.all(proj.id);
 
-  const items = members.map((m) => {
+  const held = await Promise.all(members.map((m) => heldMail(m.session_id)));
+  const items = members.map((m, i) => {
     const sess = m.session_id ? q.sessionById.get(m.session_id) : undefined;
     const status = memberStatus(m.session_id);
     const openTasks = tasks.filter((t) => t.assignee_member_id === m.id && t.status !== 'done').length;
@@ -315,6 +327,7 @@ export function agentTeam(senderRow: SessionRow) {
       status,
       branch: m.worktree_branch,
       openTasks,
+      held: held[i],
       self: m.id === me.id,
     };
   });
@@ -328,6 +341,9 @@ export function agentTeam(senderRow: SessionRow) {
         `${i.roleTitle}${i.lead ? '（主联系人）' : ''}${i.self ? '（你自己）' : ''}\t${i.duties}\t${i.sessionName || '-'}\t${i.agent}\t${STATUS_ZH[i.status] ?? i.status}\t${i.branch || '-'}\t${i.openTasks}`,
     ),
   ];
+
+  const stuck = items.filter((i) => i.held);
+  if (stuck.length) lines.push('', '压着的消息：', ...stuck.map((i) => `${i.roleTitle}：${i.held}`));
 
   const left = formerOf(proj);
   if (left.length) {

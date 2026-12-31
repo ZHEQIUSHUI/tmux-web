@@ -843,6 +843,7 @@ route('POST', '/_tw/api/sessions/:id/input', async (req, res, [id]) => {
   if (typeof text !== 'string') throw new HttpError(400, 'text required');
   if (clientMsgId !== undefined && (typeof clientMsgId !== 'string' || clientMsgId.length > 128)) throw new HttpError(400, 'invalid clientMsgId');
   if (!live.alive) throw new HttpError(409, 'session 已停止');
+  if (!text && submit) await live.refuseHint();
   live.onUserInput();
   const { dedup } = await live.serializeInput(clientMsgId, async (_, typing) => {
     if (!live.alive) throw new HttpError(409, 'session 已停止');
@@ -1198,7 +1199,7 @@ route('GET', '/_tw/api/agent/team', (req, res) =>
   mailRoute(req, res, async () => {
     const me = await mailSender(req);
     if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw team');
-    const out = agentTeam(me.row);
+    const out = await agentTeam(me.row);
     mailAnswer(req, res, 200, out.text, out);
   }),
 );
@@ -1396,6 +1397,7 @@ route('POST', '/_tw/api/sessions/:id/keys', async (req, res, [id]) => {
   const { live } = sessionFor(requireUser(req), id, 'control');
   const { keys } = await readJson(req);
   if (!Array.isArray(keys) || !keys.length || keys.length > 20 || !keys.every((k) => ALLOWED_KEYS.has(k))) throw new HttpError(400, 'invalid keys');
+  if (keys.includes('Enter')) await live.refuseHint();
   live.onUserInput();
   await backend.keys(live.target, keys);
   sendJson(req, res, 200, { ok: true });

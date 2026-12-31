@@ -256,3 +256,35 @@ test('a menu over a box with a name, the agent gone, or a line of text that ends
   const both = await at([' 小标题 ─', '❯ 以前说的', '', '● 做完了', '', named, '❯ ', '─'.repeat(80), '  ⏵⏵ auto mode on']);
   assert.deepEqual([both.promptBox(), both.hasPromptInput(), both.analyze().preview], ['empty', false, '● 做完了']);
 });
+
+test('a menu that only shows its keys at the bottom waits for the person; an agent at work does not', async () => {
+  const over = (menu: string[], before = '✻ Brewed for 15s · done 2:30 PM') => screen([before, '', '❯ /cmd', '', SEP, ...menu]);
+  const menus: [string, string[]][] = [
+    ['auto-mode-setup', ['  Teach auto mode about your environment?', '', '    How you use Claude here     Mixed', '  ❯ Also scan shell history     on', '    Also scan your other repos  off', '', '    Continue', '', '  ↑/↓ to navigate · space to toggle · esc to cancel']],
+    ['窄窗口折行', ['  ❯ Also scan shell history  on', '', '  ↑/↓ to navigate · space to toggle ·', '  esc to cancel']],
+    ['export', ['  ❯ Copy to clipboard  Copy it', '    Save to file       Save it', '', '  ↑/↓ to navigate · enter to select · esc to cancel']],
+    ['config', ['    Skip the /copy picker  off', '    ↓ 25 more', '', '  ↓ to navigate · ↑ to switch tabs · esc to go back']],
+    ['permissions', ['  ❯ Add a new rule…', '', '  ↓ to navigate · ←/→ to switch · / to search · esc to close']],
+    ['resume', ['  ⌕ type to search', '', '  ctrl+a to show all projects · ctrl+w to show all worktrees · esc to close']],
+    ['help', ['  For more help: https://example.com', '', '  ←/→ to switch · esc to close']],
+    ['hooks', ['  ❯ All events', '', '  enter to view · esc to close']],
+  ];
+  for (const [what, menu] of menus) {
+    const a = (await over(menu)).analyze();
+    assert.deepEqual([a.status, a.choices, a.suggestion], ['waiting', null, ''], what);
+    assert.ok(a.preview.includes(menu[0].trim()), `${what}：看得到内容`);
+  }
+  // Codex' marker looks like its input box: nothing may be typed there
+  const codex = await screen(['  Pick one', '', '› First', '  Second', '', '  enter to select · esc to go back']);
+  assert.deepEqual([codex.analyze().status, codex.promptBox()], ['waiting', 'none']);
+
+  const busy: [string, string[]][] = [
+    ['AGY 输入框下面的 esc to cancel', ['⣷  Generating...', SEP, '> ', SEP, '  esc to cancel']],
+    ['AGY 带模型名', ['⣷  Generating...', SEP, '> ', SEP, '  esc to cancel                    auto · Gemini 4 Neon · low']],
+    ['Claude', ['✻ Working… (12s)', SEP, '❯ ', SEP, '  esc to interrupt']],
+    ['没有输入框的 Claude', ['✻ Working… (12s · esc to interrupt)']],
+  ];
+  for (const [what, l] of busy) assert.equal((await screen(l)).analyze().status, 'busy', what);
+  // the words in a reply, with the input box there, ask for nothing
+  assert.equal((await screen(['● 菜单底部写着：', '  ↑/↓ to navigate · space to toggle · esc to cancel', SEP, '❯ ', SEP, '  ⏵⏵ auto mode on (shift+tab to cycle)'])).analyze().status, 'idle');
+});
