@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { keepSize, keptSize } from './sizes';
 
 const MIN_Z = 0.5;
 const MAX_Z = 6;
@@ -12,10 +13,13 @@ export interface Painter {
 
 /**
  * Pages under each other, with a bar to turn and zoom them; two fingers zoom too. Used for PDFs
- * (a painter puts a canvas in each page) and slides (`children` is what is on a page).
+ * (a painter puts a canvas in each page) and slides (`children` is what is on a page). `size`: what its zoom is
+ * remembered under.
  */
-export function PageView({ count, ratio, painter, children, hint }: { count: number; ratio: string; painter?: Painter; children?: (i: number) => any; hint?: string }) {
+export function PageView({ count, ratio, painter, children, hint, size }: { count: number; ratio: string; painter?: Painter; children?: (i: number) => any; hint?: string; size?: string | null }) {
   const box = useRef<HTMLDivElement>(null);
+  // under a name of its own: what is around it (pinch.tsx) looks for the document's and would zoom it once more
+  const name = size && `pages:${size}`;
   const [page, setPage] = useState(1);
   const [typed, setTyped] = useState<string | null>(null);
   const [shownZ, setShownZ] = useState(1);
@@ -26,8 +30,17 @@ export function PageView({ count, ratio, painter, children, hint }: { count: num
     const list = [...el.querySelectorAll<HTMLElement>('.pdf-page')];
     const near = new Set<number>();
     const drawn = new Set<number>();
-    let z = 1;
+    let z = keptSize(name, MIN_Z, MAX_Z);
     let later: ReturnType<typeof setTimeout> | undefined;
+    el.style.setProperty('--z', String(z));
+    setShownZ(z);
+    // once it has been left alone: a wheel turns many times
+    let saving: ReturnType<typeof setTimeout> | undefined;
+    const save = () => {
+      clearTimeout(saving);
+      saving = undefined;
+      keepSize(name, Math.round(z * 100) / 100);
+    };
 
     const fit = () => {
       // a page is as wide as the place, but not wider than comfortable
@@ -69,6 +82,8 @@ export function PageView({ count, ratio, painter, children, hint }: { count: num
       el.scrollLeft = (left + x) * k - x;
       el.scrollTop = (top + y) * k - y;
       setShownZ(z);
+      clearTimeout(saving);
+      saving = setTimeout(save, 300);
       clearTimeout(later);
       later = setTimeout(drawNear, 180);
     };
@@ -117,15 +132,16 @@ export function PageView({ count, ratio, painter, children, hint }: { count: num
     el.addEventListener('wheel', wheel, { passive: false });
     return () => {
       clearTimeout(later);
+      if (saving) save();
       seen.disconnect();
       size.disconnect();
       [...drawn].forEach(drop);
     };
-  }, [painter, count]);
+  }, [painter, count, name]);
 
   const go = (n: number) => act.current.go(n);
   return (
-    <div class="pdfv">
+    <div class="pdfv" data-pinches="">
       <div class="pdf-bar">
         <button type="button" class="icon-btn" disabled={page <= 1} onClick={() => go(page - 1)} aria-label="上一页" title="上一页">
           ‹

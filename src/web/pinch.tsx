@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { followSize, keepSize, keptSize } from './sizes';
 
 const MIN = 0.35;
 const MAX = 2.5;
@@ -19,11 +20,33 @@ function measuresOwnPixels(): boolean {
   return ownPixels;
 }
 
-/** Shown while something is pinched: how far, and one tap back to normal. */
-export function PinchChip({ z, onReset }: { z: number; onReset: () => void }) {
+/** how long the chip stays once the fingers are gone: enough to read it and to reach for it */
+const STAY = 3000;
+
+/** Whether the chip shows: with two fingers down, and for a moment after. */
+export function useChip() {
+  const [on, setOn] = useState(false);
+  const timer = useRef(0);
+  const act = useMemo(
+    () => ({
+      fingers: (down: boolean) => {
+        clearTimeout(timer.current);
+        setOn(true);
+        if (!down) timer.current = window.setTimeout(() => setOn(false), STAY);
+      },
+      hide: () => (clearTimeout(timer.current), setOn(false)),
+    }),
+    [],
+  );
+  useLayoutEffect(() => () => clearTimeout(timer.current), []);
+  return { on, ...act };
+}
+
+/** How big it is now, and one tap back to normal. It would cover what is under it, so it doesn't stay. */
+export function PinchChip({ z, on, onReset }: { z: number; on: boolean; onReset: () => void }) {
   if (z === 1) return null;
   return (
-    <button type="button" class="pinch-chip" onMouseDown={(e) => e.preventDefault()} onClick={onReset} aria-label="恢复原来的大小">
+    <button type="button" class={`pinch-chip${on ? '' : ' away'}`} onMouseDown={(e) => e.preventDefault()} onClick={onReset} aria-label="恢复原来的大小">
       {Math.round(z * 100)}%<span>复原</span>
     </button>
   );
@@ -34,15 +57,18 @@ export function PinchChip({ z, onReset }: { z: number; onReset: () => void }) {
  * table on a phone's screen. The lines are laid out again at the new size, so smaller shows more.
  * The element itself is laid out larger and scaled down as a whole: with CSS `zoom` an iPhone draws
  * no letter below 9px. `inside`: `zoom` on what is in it after all, where dialogs may open in there.
- * Only for now: nothing is stored, and another `of` (or leaving) starts at the normal size.
+ * `name`: what its size is remembered under (sizes.ts); without one it is only for now.
  */
-export function PinchZoom({ of, inside }: { of?: string | number; inside?: boolean }) {
+export function PinchZoom({ name, inside }: { name?: string | null; inside?: boolean }) {
   const el = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState(1);
+  const chip = useChip();
   const reset = useRef(() => {});
-  useEffect(() => {
+  // before it is drawn: it opens at its size, and whoever scrolls it afterwards (the chat, to its end) scrolls that
+  useLayoutEffect(() => {
     const box = el.current!.nextElementSibling as HTMLElement;
     let z = 1;
+    let want = 1; // z, once the next frame is drawn
     let frame = 0;
     let pinch: { dist: number; z: number } | null = null;
     // the thing under the fingers, and where in it they are: it stays there
@@ -92,6 +118,7 @@ export function PinchZoom({ of, inside }: { of?: string | number; inside?: boole
       if (held.side) held.side.scrollLeft += (r.left + r.width * held.fx - held.x) / z;
     };
     const later = (next: number) => {
+      want = next;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => apply(next));
     };
@@ -104,6 +131,8 @@ export function PinchZoom({ of, inside }: { of?: string | number; inside?: boole
       if (!box.contains(a.target as Node) || !box.contains(b.target as Node)) return;
       if (e.cancelable) e.preventDefault();
       pinch = { dist: Math.max(1, dist(e.touches)), z };
+      want = z;
+      chip.fingers(true);
       hold((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2);
     };
     const onMove = (e: TouchEvent) => {
@@ -116,20 +145,30 @@ export function PinchZoom({ of, inside }: { of?: string | number; inside?: boole
       if (!pinch || e.touches.length > 1) return;
       pinch = null;
       // nearly the normal size is meant to be it
-      if (Math.abs(z - 1) < 0.07) later(1);
+      if (Math.abs(want - 1) < 0.07) later(1);
+      keepSize(name, want, box);
+      chip.fingers(false);
     };
     // Safari's own zoom of the whole page
     const block = (e: Event) => e.preventDefault();
 
-    reset.current = () => {
+    const set = (next: number) => {
+      cancelAnimationFrame(frame);
       const r = box.getBoundingClientRect();
       hold(r.left + r.width / 2, r.top + r.height / 2);
-      apply(1);
+      apply(next);
+    };
+    reset.current = () => {
+      set(1);
+      keepSize(name, 1, box);
     };
     // the keyboard or a growing input box changes its place
     const ro = new ResizeObserver(fill);
     ro.observe(box);
     box.dataset.pinches = '';
+    chip.hide();
+    apply(keptSize(name, MIN, MAX));
+    const unfollow = followSize(name, box, set);
     box.addEventListener('touchstart', onStart, { passive: false });
     box.addEventListener('touchmove', onMove, { passive: false });
     box.addEventListener('touchend', onEnd);
@@ -138,6 +177,7 @@ export function PinchZoom({ of, inside }: { of?: string | number; inside?: boole
     return () => {
       cancelAnimationFrame(frame);
       held = null;
+      unfollow();
       ro.disconnect();
       apply(1);
       delete box.dataset.pinches;
@@ -147,10 +187,10 @@ export function PinchZoom({ of, inside }: { of?: string | number; inside?: boole
       box.removeEventListener('touchcancel', onEnd);
       box.removeEventListener('gesturestart', block);
     };
-  }, [of]);
+  }, [name]);
   return (
     <div class="pinch" ref={el}>
-      <PinchChip z={shown} onReset={() => reset.current()} />
+      <PinchChip z={shown} on={chip.on} onReset={() => reset.current()} />
     </div>
   );
 }

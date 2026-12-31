@@ -181,6 +181,8 @@ export function SessionPane({
           target={{
             api: `/_tw/api/sessions/${session.id}`,
             key: `s${session.id}`,
+            hostId: session.hostId,
+            cwd: session.cwd,
             global: false,
             // a plain path: the agent reads it when it needs to ("@path" would pull it all in at once)
             mention: session.access === 'control' && session.agent !== 'bash' ? (p) => quotePath(p || '.') : undefined,
@@ -551,10 +553,11 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
 
   const shownProject = currentProject ?? under;
 
+  const previewOf = filePreview && sessions?.find((s) => s.id === filePreview.sid);
   if (filePreview)
     return (
       <div class="app">
-        <FilePreviewPage sid={filePreview.sid} path={filePreview.path} onBack={() => (location.hash = `#/s/${filePreview.sid}`)} />
+        <FilePreviewPage sid={filePreview.sid} path={filePreview.path} hostId={previewOf?.hostId} cwd={previewOf?.cwd} onBack={() => (location.hash = `#/s/${filePreview.sid}`)} />
       </div>
     );
 
@@ -953,7 +956,7 @@ function GlobalFiles({ narrow, onBack, onNewAt }: { narrow: boolean; onBack: () 
           </select>
         )}
       </header>
-      {hostId !== null && <FilesView key={hostId} target={{ api: `/_tw/api/hosts/${hostId}`, key: `h${hostId}`, global: true, onNewHere: (dir) => onNewAt(hostId, dir) }} />}
+      {hostId !== null && <FilesView key={hostId} target={{ api: `/_tw/api/hosts/${hostId}`, key: `h${hostId}`, hostId, global: true, onNewHere: (dir) => onNewAt(hostId, dir) }} />}
       {hosts && !hosts.length && <p class="dim pad">没有可用的主机。</p>}
     </section>
   );

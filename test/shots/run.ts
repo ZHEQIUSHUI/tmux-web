@@ -15,8 +15,9 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { WebSocketServer } from 'ws';
 import { Browser, type Tab, type View } from './browser';
-import { ANSWERS, FILE_TEXT, live, NOW } from './data';
+import { ANSWERS, FILE_TEXT, live, NOW, PDF, TERMINAL } from './data';
 
 const HOME = 'http://banyan.test/';
 type Side = 'old' | 'new';
@@ -116,6 +117,26 @@ async function stays(t: Tab, part: string, above: string, late: () => Promise<un
 }
 /** As with a picture that comes in. */
 const grow = (t: Tab, what: string) => t.eval(`(() => { const e = document.createElement('div'); e.style.height = '80px'; document.querySelector(${JSON.stringify(what)}).append(e); })()`);
+/** How big two fingers have made it. */
+const sized = (t: Tab, what: string, z: number) => t.until(`${what} 的大小 ${z}`, `Math.abs((+document.querySelector(${JSON.stringify(what)}).style.getPropertyValue('--pinch') || 1) - ${z}) < 0.03`);
+const chip = (t: Tab, yes: boolean) => t.until(yes ? '「复原」' : '「复原」淡出', `(() => { const e = document.querySelector('.pinch-chip'); return (!!e && getComputedStyle(e).visibility === 'visible') === ${yes}; })()`);
+const atEnd = (t: Tab) => t.until('最新一条', `(() => { const e = document.querySelector('.scroller'); return e.querySelector('.msg') && e.scrollHeight - e.clientHeight - e.scrollTop < 5; })()`);
+/** Notes for every frame that is drawn from the start on whether the messages are at another size, or not at their end. */
+const WATCH = `(() => {
+  window.frames_ = 0;
+  window.jumps = [];
+  const look = () => {
+    const e = document.querySelector('.scroller');
+    if (e?.querySelector('.msg')) {
+      frames_++;
+      const z = e.style.getPropertyValue('--pinch'), gap = e.scrollHeight - e.clientHeight - e.scrollTop;
+      if (!(Math.abs(z - 0.7) < 0.03) || gap > 5) jumps.push([z, gap]);
+    }
+    requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+})()`;
+const termFont = (t: Tab, px: number) => t.until(`终端字号 ${px}`, `Math.abs(parseFloat(getComputedStyle(document.querySelector('.xterm-rows')).fontSize) - ${px}) < 0.01`);
 const PAGES: Shot[] = [
   { name: '登录', out: true, go: (t) => t.see('.login-form') },
   { name: '会话列表', dark: true, go: async (t, phone) => (phone ? t.click('会话') : t.see('.s-main')) },
@@ -138,6 +159,184 @@ const PAGES: Shot[] = [
     },
   },
   { name: '对话', hash: '#/s/1', dark: true, go: (t) => t.see('.msg table') },
+  {
+    // one size for all conversations; it opens like that at once and at its end, also anew, on its side, and over a keyboard
+    name: '缩小后的对话',
+    hash: '#/s/1',
+    phone: true,
+    go: async (t) => {
+      await t.see('.msg table');
+      await t.pinch('.scroller', 0.7, false);
+      await chip(t, true);
+      await new Promise((r) => setTimeout(r, 3500));
+      await chip(t, true); // the fingers are still there
+      await t.lift();
+      await chip(t, false);
+      await sized(t, '.scroller', 0.7);
+      await atEnd(t);
+      await t.eval(`location.hash = '#/s/2'`);
+      await t.until('另一个会话', `!document.querySelector('.msg table')`);
+      await sized(t, '.scroller', 0.7);
+      await t.eval(`location.hash = '#/s/1'`);
+      await t.see('.msg table');
+      await t.reload(WATCH);
+      await t.see('.msg table');
+      await t.rest();
+      const jumps = await t.eval<unknown[]>(`frames_ ? jumps : ['没有看到']`);
+      if (jumps.length) throw new Error(`打开时跳了：${JSON.stringify(jumps.slice(0, 3))}`);
+      await chip(t, false);
+      for (const [w, h] of [[PHONE.width, 450], [PHONE.height, PHONE.width], [PHONE.width, PHONE.height]]) {
+        await t.size(PHONE, w, h);
+        await t.until('新的尺寸', `innerWidth === ${w} && innerHeight === ${h}`);
+        await t.rest();
+        await sized(t, '.scroller', 0.7);
+        await atEnd(t);
+        await t.until('排满这块地方', `(() => { const e = document.querySelector('.scroller'), r = e.getBoundingClientRect(), p = e.parentElement.getBoundingClientRect(); return Math.abs(r.width - p.width) < 2 && Math.abs(r.bottom - e.nextElementSibling.getBoundingClientRect().top) < 3; })()`);
+      }
+    },
+  },
+  {
+    name: '横屏时缩小的对话',
+    hash: '#/s/1',
+    phone: true,
+    go: async (t) => {
+      await t.see('.msg table');
+      await t.pinch('.scroller', 0.6);
+      await chip(t, false);
+      await t.size(PHONE, PHONE.height, PHONE.width);
+      await t.see('.sidebar');
+      await t.rest();
+      await sized(t, '.scroller', 0.6);
+      await atEnd(t);
+    },
+  },
+  {
+    // read further up, another size meanwhile elsewhere: the same message is still at the top
+    name: '换了大小回到读到的地方',
+    hash: '#/s/1',
+    phone: true,
+    go: async (t) => {
+      const TOP = `(() => { const top = document.querySelector('.scroller').getBoundingClientRect().top; return [...document.querySelectorAll('.messages > [data-id]')].filter((m) => m.getBoundingClientRect().top <= top + 2).pop()?.dataset.id; })()`;
+      await t.see('.msg table');
+      await t.pinch('.scroller', 1.8);
+      await t.rest();
+      await t.eval(`(() => { const e = document.querySelector('.scroller'); e.dispatchEvent(new WheelEvent('wheel', { bubbles: true })); e.querySelectorAll('.messages > [data-id]')[3].scrollIntoView({ block: 'start' }); e.scrollTop += 20; })()`);
+      await t.rest();
+      const was = await t.eval<string>(TOP);
+      await t.eval(`location.hash = '#/s/5'`);
+      await t.until('另一个会话', `!document.querySelector('.msg table')`);
+      await t.pinch('.scroller', 0.75);
+      await sized(t, '.scroller', 1.35);
+      await t.eval(`location.hash = '#/s/1'`);
+      await t.see('.msg table');
+      await t.rest();
+      const is = await t.eval<string>(TOP);
+      if (!was || is !== was) throw new Error(`原来在 ${was}，回来在 ${is}`);
+      await chip(t, false);
+    },
+  },
+  {
+    name: '缩放时的「复原」',
+    hash: '#/s/1',
+    phone: true,
+    dark: true,
+    go: async (t) => {
+      await t.see('.msg table');
+      await t.pinch('.scroller', 0.7);
+      await t.press('.pinch-chip');
+      await sized(t, '.scroller', 1);
+      if (await t.eval(`localStorage.getItem('tw:sizes')`)) throw new Error('复原后记录还在');
+      await t.pinch('.scroller', 0.97); // nearly the same: it is
+      await t.rest();
+      if (await t.eval(`document.querySelector('.scroller').dataset.pinch || localStorage.getItem('tw:sizes')`)) throw new Error('接近 100% 没有归位');
+      await t.eval(`localStorage.setItem('tw:sizes', '[["chat",9],7]')`);
+      await t.reload();
+      await t.see('.msg table');
+      await sized(t, '.scroller', 1);
+      await t.pinch('.scroller', 0.7, false);
+      await chip(t, true);
+    },
+  },
+  {
+    // each document its own, and none that of the board; the same one is the same wherever it is opened
+    name: '缩小后的看板和文档',
+    phone: true,
+    go: async (t) => {
+      await openProject(t);
+      await t.pinch('.deck', 0.8);
+      await sized(t, '.deck', 0.8);
+      const open = async (name: string) => (await t.press(`.doc-open[title$="${name}"]`), await t.see('.doc-body'), await t.rest());
+      await open('plan.md');
+      await sized(t, '.doc-body', 1);
+      await t.pinch('.doc-body', 0.5);
+      await sized(t, '.doc-body', 0.5);
+      await t.press('.doc-page .icon-btn');
+      await open('测试结果.md');
+      await sized(t, '.doc-body', 1);
+      await t.press('.doc-page .icon-btn');
+      await t.reload();
+      await t.eval(`location.hash = '#/file/1?path=docs/plan.md'`);
+      await t.see('.fv-body .fv-md');
+      await sized(t, '.fv-body', 0.5);
+      await t.eval(`location.hash = ''`);
+      await t.see('.m-home');
+      await openProject(t);
+      await sized(t, '.deck', 0.8);
+      await chip(t, false);
+    },
+  },
+  {
+    // zooms by itself, with the size in its bar: what is around it stays as it is
+    name: '放大后的 PDF',
+    phone: true,
+    go: async (t) => {
+      const pct = (n: number) => t.until(`${n}%`, `Math.abs(parseInt(document.querySelector('.pdf-pct')?.textContent) - ${n}) <= 2`);
+      await openProject(t);
+      await t.press('.doc-open[title$="需求.pdf"]');
+      await pct(100);
+      await t.pinch('.pdf-pages', 1.5);
+      await pct(150);
+      await t.rest();
+      await t.press('.doc-page .icon-btn');
+      await t.reload();
+      await openProject(t);
+      await t.press('.doc-open[title$="需求.pdf"]');
+      await pct(150);
+      await sized(t, '.doc-body', 1);
+    },
+  },
+  {
+    // what A− and A+ have set stays what it was
+    name: '缩小后的终端',
+    hash: '#/s/1',
+    phone: true,
+    go: async (t) => {
+      const setTo = async (v: string | null) => {
+        const is = await t.eval(`localStorage.getItem('tw:term-font:m')`);
+        if (is !== v) throw new Error(`终端设置的字号成了 ${is}，应为 ${v}`);
+      };
+      await t.click('终端', '.pane-head');
+      await termFont(t, 11.5);
+      await t.click('A+', '.acc-bar');
+      await termFont(t, 12.5);
+      await setTo('12.5');
+      await t.pinch('.term', 0.6);
+      await termFont(t, 7.5);
+      await t.click('A−', '.acc-bar');
+      await termFont(t, 6.5);
+      await setTo('12.5');
+      await t.reload();
+      await t.click('终端', '.pane-head');
+      await termFont(t, 6.5);
+      await t.pinch('.term', 1.15);
+      await t.press('.pinch-chip');
+      await termFont(t, 12.5);
+      await setTo('12.5');
+      await t.pinch('.term', 0.6);
+      await termFont(t, 7.5);
+      await chip(t, false);
+    },
+  },
   { name: '没删掉的会话', hash: '#/s/5', dark: true, go: (t) => t.see('.del-pending') },
   { name: '会话设置', hash: '#/s/1', go: async (t) => (await t.see('.msg table'), await t.click('设置', '.pane-head'), await t.see('.overlay form')) },
   { name: 'Claude 状态面板', hash: '#/s/1', go: async (t) => (await t.see('.cbar-quota'), await t.press('.cbar-main'), await t.see('.cp-usage')) },
@@ -481,7 +680,8 @@ async function build(dir: string, ref: string | null): Promise<string> {
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/json', '.woff2': 'font/woff2' };
 /** Both sides at one address: a tab says with a header which it is. */
 function serve(web: Record<Side, string>, missing: Set<string>) {
-  return http.createServer((req, res) => {
+  const terminals = new WebSocketServer({ noServer: true });
+  const server = http.createServer((req, res) => {
     const url = new URL(req.url!, HOME);
     const p = decodeURIComponent(url.pathname);
     if (p.startsWith('/_tw/api/')) {
@@ -495,6 +695,7 @@ function serve(web: Record<Side, string>, missing: Set<string>) {
       const json = (status: number, body: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
       if (req.headers['x-shots-out']) return json(401, { error: '未登录' });
       const hit = req.method === 'GET' ? ANSWERS.find(([re]) => re.test(name)) : undefined;
+      if (!hit && /\/files\/(read|download)$/.test(name) && url.searchParams.get('path')?.endsWith('.pdf')) return res.writeHead(200, { 'content-type': 'application/pdf', 'x-file-size': Buffer.byteLength(PDF) }).end(PDF);
       if (!hit && name.endsWith('/files/read')) return res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-file-size': Buffer.byteLength(FILE_TEXT) }).end(FILE_TEXT);
       // takes its time, so that something can happen meanwhile
       if (req.method === 'POST' && name.endsWith('/upload')) return void req.resume().on('end', () => setTimeout(() => json(200, { path: '/home/demo/a.txt', rel: 'a.txt', name: 'a.txt' }), 2500));
@@ -507,6 +708,13 @@ function serve(web: Record<Side, string>, missing: Set<string>) {
     if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) return res.writeHead(404).end();
     res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' }).end(fs.readFileSync(file));
   });
+  server.on('upgrade', (req, socket, head) =>
+    terminals.handleUpgrade(req, socket, head, (ws) => {
+      ws.send(JSON.stringify({ type: 'hello', canWrite: true, cols: 60, rows: 24 }));
+      ws.send(Buffer.from(TERMINAL));
+    }),
+  );
+  return server;
 }
 
 /** In the browser, which can read pictures: how many dots differ, and the two beside a map of where. */

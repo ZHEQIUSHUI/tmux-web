@@ -180,8 +180,8 @@ export class Tab {
   ) {}
 
   on = (method: string, p: any) => {
-    // a live stream never ends: not waited for
-    if (method === 'Network.requestWillBeSent' && p.type !== 'EventSource') (this.asked++, this.loading.add(p.requestId));
+    // a live stream never ends, and of a worker's script only the worker is told: not waited for
+    if (method === 'Network.requestWillBeSent' && p.type !== 'EventSource' && !/-worker-\w+\.m?js$/.test(p.request.url)) (this.asked++, this.loading.add(p.requestId));
     else if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') this.loading.delete(p.requestId);
     else if (method === 'Runtime.exceptionThrown') this.errors.push(String(p.exceptionDetails.exception?.description ?? p.exceptionDetails.text).split('\n')[0]);
     else if (method === 'Page.javascriptDialogOpening') void this.send('Page.handleJavaScriptDialog', { accept: false });
@@ -210,6 +210,29 @@ export class Tab {
   size = (v: View, width: number, height: number) => this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: v.scale, mobile: v.phone });
 
   goto = (url: string) => this.send('Page.navigate', { url });
+
+  /** Loads the page anew; `first` runs before anything of it does. */
+  async reload(first = '') {
+    await this.rest(); // what is broken off is never told to have ended
+    if (first) await this.send('Page.addScriptToEvaluateOnNewDocument', { source: first });
+    await this.eval(`window.old = true`);
+    await this.send('Page.reload');
+    await this.until('重新打开的页面', `!window.old && document.readyState === 'complete'`);
+    await this.rest();
+  }
+
+  /** Two fingers on it, this many times as far apart in the end; `lift`: and off again. */
+  async pinch(selector: string, times: number, lift = true) {
+    await this.see(selector);
+    await this.rest();
+    const [x, y] = await this.eval<number[]>(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.left + r.width / 2, (Math.max(0, r.top) + Math.min(innerHeight, r.bottom)) / 2]; })()`);
+    const from = times > 1 ? 40 : 120;
+    const at = (d: number) => [{ x: x - d / 2, y, id: 0 }, { x: x + d / 2, y, id: 1 }];
+    await this.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(from) });
+    for (let i = 1; i <= 5; i++) await this.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(from * (1 + ((times - 1) * i) / 5)) });
+    if (lift) await this.lift();
+  }
+  lift = () => this.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 
   async until(what: string, expression: string) {
     for (const end = Date.now() + 8000; Date.now() < end; await sleep(40)) if (await this.eval(expression).catch(() => false)) return;

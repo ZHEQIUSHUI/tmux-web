@@ -19,7 +19,7 @@ const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
 const reason = (e: any) =>
   e?.name === 'PasswordException' ? '这个 PDF 设了密码，不能在这里看。' : e?.name === 'InvalidPDFException' || e?.name === 'FormatError' ? '这个 PDF 打不开，文件可能已损坏或不完整。' : `这个 PDF 打不开：${e?.message || '未知原因'}`;
 
-export function PdfView({ api, path, rev, total, other }: { api: string; path: string; rev: number; total: number; other: (why: string, more?: string) => any }) {
+export function PdfView({ api, path, rev, size, total, other }: { api: string; path: string; rev: number; size?: string | null; total: number; other: (why: string, more?: string) => any }) {
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [first, setFirst] = useState<{ w: number; h: number } | null>(null);
   const [done, setDone] = useState(0);
@@ -73,12 +73,12 @@ export function PdfView({ api, path, rev, total, other }: { api: string; path: s
         读取中…{done > 0 && total > 0 && ` ${mb(done)} / ${mb(total)}`}
       </p>
     );
-  return <Pages doc={doc} first={first} />;
+  return <Pages doc={doc} first={first} size={size} />;
 }
 
-function Pages({ doc, first }: { doc: PDFDocumentProxy; first: { w: number; h: number } }) {
+function Pages({ doc, first, size }: { doc: PDFDocumentProxy; first: { w: number; h: number }; size?: string | null }) {
   const painter = useMemo(() => paint(doc), [doc]);
-  return <PageView count={doc.numPages} ratio={`${first.w} / ${first.h}`} painter={painter} />;
+  return <PageView count={doc.numPages} ratio={`${first.w} / ${first.h}`} painter={painter} size={size} />;
 }
 
 function paint(doc: PDFDocumentProxy): Painter {

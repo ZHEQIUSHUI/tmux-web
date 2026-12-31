@@ -984,6 +984,8 @@ export interface ChatCache {
   at: number;
   /** null = was pinned to the bottom */
   scrollTop: number | null;
+  /** the message at the top then, how far into it, and at what size: at another one everything lies elsewhere */
+  topAt?: { id: string; part: number; z: number };
   claude: ClaudeState | null;
   /** the session's activity time when this was taken: unchanged activity = still current */
   activityAt: number;
@@ -991,6 +993,21 @@ export interface ChatCache {
   log?: string;
 }
 export const chatCache = new Map<number, ChatCache>();
+
+const scaleOf = (el: HTMLElement) => el.getBoundingClientRect().width / (el.offsetWidth || 1) || 1;
+/** What is read at the top of a conversation. */
+function messageAtTop(el: HTMLElement): ChatCache['topAt'] | null {
+  const top = el.getBoundingClientRect().top;
+  const at = [...el.querySelectorAll<HTMLElement>('.messages > [data-id]')].reverse().find((m) => m.getBoundingClientRect().top <= top + 1);
+  const r = at?.getBoundingClientRect();
+  return r ? { id: at!.dataset.id!, part: (top - r.top) / (r.height || 1), z: scaleOf(el) } : null;
+}
+/** The same place again, if the size is another one by now (sizes.ts: all conversations share it). */
+function bringToTop(el: HTMLElement, was: NonNullable<ChatCache['topAt']>) {
+  const z = scaleOf(el);
+  const r = Math.abs(z - was.z) > 0.005 && el.querySelector(`.messages > [data-id="${was.id}"]`)?.getBoundingClientRect();
+  if (r) el.scrollTop += (r.top + r.height * was.part - el.getBoundingClientRect().top) / z;
+}
 
 /** Remember a chat view, in memory and in this browser's storage. */
 export function putCache(id: number, c: ChatCache) {
@@ -1535,13 +1552,14 @@ export function ChatView({
   // remember the view for next time
   useEffect(() => {
     if (!page) return;
-    putCache(id, { items, page, end: endRef.current, at: Date.now(), scrollTop: chatCache.get(id)?.scrollTop ?? null, claude, activityAt: Math.max(session.activityAt, Date.now()), log: logRef.current });
+    putCache(id, { items, page, end: endRef.current, at: Date.now(), scrollTop: chatCache.get(id)?.scrollTop ?? null, topAt: chatCache.get(id)?.topAt, claude, activityAt: Math.max(session.activityAt, Date.now()), log: logRef.current });
   }, [items, page, claude]);
   useEffect(
     () => () => {
       const c = chatCache.get(id);
       if (c) {
         c.scrollTop = stick.current ? null : lastTop.current;
+        c.topAt = (!stick.current && scroller.current && messageAtTop(scroller.current)) || undefined;
         saveChat(id, c);
       }
     },
@@ -1908,6 +1926,7 @@ export function ChatView({
     if (!el) return;
     if (restoreTop.current !== null) {
       el.scrollTop = restoreTop.current;
+      if (cached?.topAt) bringToTop(el, cached.topAt);
       restoreTop.current = null;
     } else if (anchor.current) {
       el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height);
@@ -2037,7 +2056,7 @@ export function ChatView({
         />
       )}
       {search && <ChatSearch sid={id} onQuery={setQuery} onPick={jump} onClose={() => onSearchClose?.()} />}
-      <PinchZoom of={id} />
+      <PinchZoom name="chat" />
       <div class="scroller" ref={scroller} onScroll={onScroll} onTouchStart={byHand} onWheel={byHand}>
         <div class="messages" ref={messages}>
           {page?.hasMore && (

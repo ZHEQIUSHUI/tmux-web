@@ -38,7 +38,7 @@ const WHY: Record<string, [string, string?]> = {
   empty: ['这个演示文稿里没有幻灯片。'],
 };
 
-export function OfficeView({ api, path, rev, total, kind, cell, other }: { api: string; path: string; rev: number; total: number; kind: OfficeKind; cell: Cell; other: (why: string, more?: string) => any }) {
+export function OfficeView({ api, path, rev, size, total, kind, cell, other }: { api: string; path: string; rev: number; size?: string | null; total: number; kind: OfficeKind; cell: Cell; other: (why: string, more?: string) => any }) {
   const [file, setFile] = useState<OfficeFile | null>(null);
   const [err, setErr] = useState('');
   const tooBig = total > MAX_FILE;
@@ -58,7 +58,7 @@ export function OfficeView({ api, path, rev, total, kind, cell, other }: { api: 
   if (err) return other(...(WHY[err] ?? (/[\u4e00-\u9fff]/.test(err) ? [err] : (['这个文件打不开，可能已损坏或不完整。'] as [string]))));
   if (!file) return <p class="dim rf-msg">读取中…</p>;
   if (file.kind === 'xlsx') return <Book sheets={file.sheets} hidden={file.hidden} cell={cell} />;
-  if (file.kind === 'pptx') return <Slides deck={file} />;
+  if (file.kind === 'pptx') return <Slides deck={file} size={size} />;
   return <Words html={file.html} />;
 }
 
@@ -189,7 +189,7 @@ function Book({ sheets, hidden, cell }: { sheets: Sheet[]; hidden: number; cell:
   );
 }
 
-function Slides({ deck }: { deck: Deck }) {
+function Slides({ deck, size }: { deck: Deck; size?: string | null }) {
   const [urls, setUrls] = useState<Record<string, string>>({});
   useEffect(() => {
     const made = Object.fromEntries(Object.entries(deck.images).map(([k, v]) => [k, URL.createObjectURL(new Blob([v.bytes as BlobPart], { type: v.type }))]));
@@ -199,7 +199,7 @@ function Slides({ deck }: { deck: Deck }) {
   // kept, so that turning a page doesn't compare them all
   const slides = useMemo(() => deck.slides.map((_, i) => <Slide deck={deck} i={i} urls={urls} />), [deck, urls]);
   return (
-    <PageView count={deck.slides.length} ratio={`${deck.w} / ${deck.h}`} hint={`版式可能和原文件不同，图表和动画不显示${deck.total > deck.slides.length ? `；共 ${deck.total} 页，只显示了前 ${deck.slides.length} 页` : ''}`}>
+    <PageView size={size} count={deck.slides.length} ratio={`${deck.w} / ${deck.h}`} hint={`版式可能和原文件不同，图表和动画不显示${deck.total > deck.slides.length ? `；共 ${deck.total} 页，只显示了前 ${deck.slides.length} 页` : ''}`}>
       {(i) => slides[i]}
     </PageView>
   );

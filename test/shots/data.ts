@@ -110,6 +110,10 @@ const entry = (name: string, type: 'd' | 'f', size = 0, minutes = 100) => ({ nam
 const files = { dir: '/home/demo/shop', truncated: false, entries: [entry('src', 'd'), entry('public', 'd', 0, 5000), entry('README.md', 'f', 2400, 3000), entry('package.json', 'f', 900, 700), entry('checkout.tsx', 'f', 15_300, 4), entry('首页设计.png', 'f', 1_250_000, 9000)] };
 /** what is in every file */
 export const FILE_TEXT = "import { useState } from 'preact/hooks';\n\n// 结算：先填地址，再付款\nexport function useCheckout() {\n  const [step, setStep] = useState<'address' | 'pay'>('address');\n  return { step, next: () => setStep('pay') };\n}\n";
+/** what is in every PDF: two empty pages */
+export const PDF = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 2/Kids[3 0 R 4 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>endobj\n4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n';
+/** what is in every terminal */
+export const TERMINAL = ['$ npm test', '# tests 48', '# pass 48', '# fail 0', '$ git status --short', ' M src/pages/checkout.tsx', '?? src/pages/address.tsx', '$ '].join('\r\n');
 const GB = 2 ** 30;
 const stats = {
   at: NOW, hostname: 'demo', uptime: 12 * 86400, cpu: { usage: 37, cores: 16, load: [2.1, 1.8, 1.5] }, mem: { total: 64 * GB, available: 14 * GB, swapTotal: 8 * GB, swapFree: 8 * GB },

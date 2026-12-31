@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { coarsePointer } from './lib';
-import { PinchChip } from './pinch';
+import { PinchChip, useChip } from './pinch';
 import { Icon } from './ui';
 
 // ---------------- terminal tab ----------------
@@ -39,13 +39,16 @@ export function TerminalView({ sessionId, canWrite }: { sessionId: number; canWr
   const [mods, setMods] = useState({ ctrl: false, alt: false });
   const [kb, setKb] = useState(false);
   const [z, setZ] = useState(1);
+  const chip = useChip();
   useEffect(() => {
-    setZ(1);
     let cancelled = false;
     import('./terminal')
       .then(({ mountTerminal }) => {
         if (cancelled || !el.current) return;
-        handle.current = mountTerminal(el.current, sessionId, setState, () => setMods({ ctrl: false, alt: false }), ios && canWrite, setZ);
+        handle.current = mountTerminal(el.current, sessionId, setState, () => setMods({ ctrl: false, alt: false }), ios && canWrite, (size, fingers) => {
+          setZ(size);
+          if (fingers !== undefined) chip.fingers(fingers);
+        });
         // on phones, focusing would pop the keyboard over the screen right away
         if (!coarsePointer) handle.current.focus();
       })
@@ -72,6 +75,10 @@ export function TerminalView({ sessionId, canWrite }: { sessionId: number; canWr
     }
     if (text) handle.current?.send(text);
   };
+  const size = (delta: number) => {
+    handle.current?.zoom(delta);
+    chip.fingers(false); // shown only while it is pinched
+  };
   // keep focus where it is: tapping a key must not close (or open) the phone keyboard
   const noBlur = (e: Event) => e.preventDefault();
   return (
@@ -88,7 +95,7 @@ export function TerminalView({ sessionId, canWrite }: { sessionId: number; canWr
           state && <div class="term-state">{state}</div>
         )}
         <div class="term" ref={el} />
-        <PinchChip z={z} onReset={() => handle.current?.unpinch()} />
+        <PinchChip z={z} on={chip.on} onReset={() => handle.current?.unpinch()} />
       </div>
       {coarsePointer && canWrite && (
         <div class="acc-bar">
@@ -115,10 +122,10 @@ export function TerminalView({ sessionId, canWrite }: { sessionId: number; canWr
             <button class="acc" onMouseDown={noBlur} onClick={paste}>
               粘贴
             </button>
-            <button class="acc" onMouseDown={noBlur} onClick={() => handle.current?.zoom(-1)}>
+            <button class="acc" onMouseDown={noBlur} onClick={() => size(-1)}>
               A−
             </button>
-            <button class="acc" onMouseDown={noBlur} onClick={() => handle.current?.zoom(1)}>
+            <button class="acc" onMouseDown={noBlur} onClick={() => size(1)}>
               A+
             </button>
           </div>

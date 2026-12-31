@@ -7,6 +7,7 @@ import { ago, coarsePointer } from './lib';
 import { BoardCard } from './project-board';
 import { type DocView } from './doc-kind';
 import { PinchZoom } from './pinch';
+import { docName } from './sizes';
 import { downloadHref, RichFile } from './rich-file';
 import { isUnsure, newClientMsgId } from './send-queue';
 import { CopyBtn, Icon, Modal } from './ui';
@@ -300,6 +301,7 @@ function Reader({ detail, doc, onClose, onTakeOff }: { detail: ProjectDetail; do
   const [telling, setTelling] = useState(false);
   const md = /\.(md|markdown)$/i.test(doc.path);
   const sid = detail.members.find((m) => m.sessionId !== null)?.sessionId ?? 0;
+  const size = docName(detail.hostId, detail.cwd, doc.path);
   const body = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -338,7 +340,7 @@ function Reader({ detail, doc, onClose, onTakeOff }: { detail: ProjectDetail; do
           </button>
         )}
       </header>
-      <PinchZoom of={doc.path} />
+      <PinchZoom name={size} />
       <div class={`doc-body${view === 'pdf' || view === 'html' || view === 'pptx' ? ' fill' : ''}`} ref={body} tabIndex={-1}>
         {doc.missing ? (
           <p class="error">文件不在了，可能被移动或删除。</p>
@@ -347,6 +349,7 @@ function Reader({ detail, doc, onClose, onTakeOff }: { detail: ProjectDetail; do
             api={docsApi(project)}
             path={doc.path}
             rev={doc.updatedAt}
+            size={size}
             onView={setView}
             text={(t, cut) => (
               <>

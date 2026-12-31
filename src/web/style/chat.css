@@ -662,7 +662,7 @@
   display: none;
 }
 
-/* two fingers: smaller or bigger for now (pinch.tsx) */
+/* two fingers: smaller or bigger (pinch.tsx) */
 .pinch {
   position: relative;
   z-index: 6;
@@ -686,6 +686,13 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.14);
+}
+.pinch-chip.away {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.4s,
+    visibility 0.4s;
 }
 .pinch-chip > span {
   color: var(--accent);

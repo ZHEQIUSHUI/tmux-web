@@ -1,6 +1,7 @@
 // Loaded on demand (separate chunk): xterm.js is the heaviest asset, so the chat view never pays for it.
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { followSize, keepSize, keptSize } from './sizes';
 
 export interface TermHandle {
   dispose(): void;
@@ -12,9 +13,9 @@ export interface TermHandle {
   setModifiers(m: { ctrl: boolean; alt: boolean }): void;
   /** show/hide the phone keyboard (focus/blur the terminal's input) */
   toggleKeyboard(): boolean;
-  /** change the font size by delta (pixels); returns the new size */
+  /** A− and A+: what is seen gets bigger or smaller by delta (pixels); returns the new size */
   zoom(delta: number): number;
-  /** back to the size from before the pinch */
+  /** back to the font size that was set, before any pinch */
   unpinch(): void;
 }
 
@@ -33,11 +34,16 @@ function savedFont(narrow: boolean): number {
   return narrow ? 11.5 : 13;
 }
 
-export function mountTerminal(el: HTMLElement, sessionId: number, onState: (s: string) => void, onModifiersUsed: () => void, ownInput = false, onZoom: (z: number) => void = () => {}): TermHandle {
+export function mountTerminal(el: HTMLElement, sessionId: number, onState: (s: string) => void, onModifiersUsed: () => void, ownInput = false, onZoom: (z: number, fingers?: boolean) => void = () => {}): TermHandle {
   const narrow = matchMedia('(max-width: 760px)').matches;
+  // the font size that was set (A− and A+), and how many times that two fingers have made it: kept apart, so that
+  // pinching never changes what was set
+  let base = savedFont(narrow);
+  let ratio = keptSize('term', MIN_PINCH / MAX_FONT, MAX_FONT / MIN_FONT);
+  const fontSize = () => Math.max(ratio === 1 ? MIN_FONT : MIN_PINCH, Math.min(MAX_FONT, Math.round(base * ratio * 2) / 2));
   // always dark, like a real terminal app: agent TUIs are designed for it
   const term = new Terminal({
-    fontSize: savedFont(narrow),
+    fontSize: fontSize(),
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono CJK SC", monospace',
     cursorBlink: true,
     scrollback: 2000,
@@ -47,7 +53,7 @@ export function mountTerminal(el: HTMLElement, sessionId: number, onState: (s: s
   term.loadAddon(fit);
   term.open(el);
 
-  let base = term.options.fontSize!;
+  onZoom(ratio);
   let ws: WebSocket | null = null;
   let disposed = false;
   let retry = 0;
@@ -147,22 +153,36 @@ export function mountTerminal(el: HTMLElement, sessionId: number, onState: (s: s
   };
   term.onData(typed);
 
-  // `keep`: the next terminal opens at this size too (the A− A+ keys); two fingers are only for now
-  const zoom = (delta: number, keep = true) => {
-    const size = Math.max(keep ? MIN_FONT : MIN_PINCH, Math.min(MAX_FONT, Math.round((term.options.fontSize! + delta) * 2) / 2));
-    term.options.fontSize = size;
-    if (keep) {
-      base = size;
-      try {
-        localStorage.setItem(FONT_KEY + (narrow ? ':m' : ''), String(size));
-      } catch {
-        /* storage unavailable */
-      }
-    }
-    onZoom(size / base);
+  const show = () => {
+    const size = fontSize();
+    if (size !== term.options.fontSize) term.options.fontSize = size;
+    onZoom(ratio);
     refit();
     return size;
   };
+  const pinchTo = (size: number) => {
+    ratio = Math.max(MIN_PINCH, Math.min(MAX_FONT, Math.round(size * 2) / 2)) / base;
+    return show();
+  };
+  // pinched, the keys change what is seen and leave what was set alone; otherwise they set it
+  const zoom = (delta: number) => {
+    if (ratio !== 1) {
+      const size = pinchTo(term.options.fontSize! + delta);
+      keepSize('term', ratio, term);
+      return size;
+    }
+    base = Math.max(MIN_FONT, Math.min(MAX_FONT, Math.round((base + delta) * 2) / 2));
+    try {
+      localStorage.setItem(FONT_KEY + (narrow ? ':m' : ''), String(base));
+    } catch {
+      /* storage unavailable */
+    }
+    return show();
+  };
+  const unfollow = followSize('term', term, (z) => {
+    ratio = z;
+    show();
+  });
 
   // pinch to zoom the font, like a native terminal app
   let pinch: { dist: number; size: number } | null = null;
@@ -185,14 +205,17 @@ export function mountTerminal(el: HTMLElement, sessionId: number, onState: (s: s
   const onTouchStart = (e: TouchEvent) => {
     cancelAnimationFrame(glide);
     swipe = null;
-    if (e.touches.length === 2) pinch = { dist: dist(e.touches), size: term.options.fontSize! };
+    if (e.touches.length === 2) {
+      pinch = { dist: dist(e.touches), size: term.options.fontSize! };
+      onZoom(ratio, true);
+    }
     else if (e.touches.length === 1) swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY, on: false, rest: 0, v: 0, t: e.timeStamp };
   };
   const onTouchMove = (e: TouchEvent) => {
     if (pinch && e.touches.length === 2) {
       e.preventDefault();
       const target = pinch.size * (dist(e.touches) / pinch.dist);
-      if (Math.abs(target - term.options.fontSize!) >= 0.5) zoom(target - term.options.fontSize!, false);
+      if (Math.abs(target - term.options.fontSize!) >= 0.5) pinchTo(target);
       return;
     }
     if (!swipe || e.touches.length !== 1) return;
@@ -217,7 +240,14 @@ export function mountTerminal(el: HTMLElement, sessionId: number, onState: (s: s
     scrollBy(-dy);
   };
   const onTouchEnd = (e: TouchEvent) => {
-    if (e.touches.length < 2) pinch = null;
+    if (pinch && e.touches.length < 2) {
+      pinch = null;
+      // nearly the size that was set is meant to be it
+      if (Math.abs(ratio - 1) < 0.07) ratio = 1;
+      show();
+      keepSize('term', ratio, term);
+      onZoom(ratio, false);
+    }
     if (!swipe?.on || e.touches.length) return;
     let v = swipe.v;
     let last = performance.now();
@@ -233,6 +263,7 @@ export function mountTerminal(el: HTMLElement, sessionId: number, onState: (s: s
   el.addEventListener('touchstart', onTouchStart, { passive: true });
   el.addEventListener('touchmove', onTouchMove, { passive: false });
   el.addEventListener('touchend', onTouchEnd);
+  el.addEventListener('touchcancel', onTouchEnd);
 
   let resizeTimer = 0;
   const ro = new ResizeObserver(() => {
@@ -304,6 +335,7 @@ export function mountTerminal(el: HTMLElement, sessionId: number, onState: (s: s
   return {
     dispose() {
       disposed = true;
+      unfollow();
       ro.disconnect();
       document.removeEventListener('visibilitychange', onVisible);
       removeEventListener('online', onVisible);
@@ -329,6 +361,10 @@ export function mountTerminal(el: HTMLElement, sessionId: number, onState: (s: s
       return true;
     },
     zoom: (delta) => zoom(delta),
-    unpinch: () => void zoom(base - term.options.fontSize!, false),
+    unpinch: () => {
+      ratio = 1;
+      show();
+      keepSize('term', 1, term);
+    },
   };
 }

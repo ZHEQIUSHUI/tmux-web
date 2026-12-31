@@ -30,6 +30,7 @@ export function RichFile({
   api,
   path,
   rev = 0,
+  size,
   text,
   onView,
 }: {
@@ -37,6 +38,8 @@ export function RichFile({
   path: string;
   /** changes when the file did */
   rev?: number;
+  /** what the size of its pages is remembered under */
+  size?: string | null;
   /** shows text (Markdown, code …) */
   text: (text: string, cut: boolean) => any;
   onView?: (v: DocView | null, total: number) => void;
@@ -135,11 +138,11 @@ export function RichFile({
         </div>
       );
     case 'pdf':
-      return <Pdf api={api} path={path} rev={rev} total={got.total} other={other} />;
+      return <Pdf api={api} path={path} rev={rev} size={size} total={got.total} other={other} />;
     case 'docx':
     case 'xlsx':
     case 'pptx':
-      return <Office api={api} path={path} rev={rev} total={got.total} kind={pick.view} cell={cell} other={other} />;
+      return <Office api={api} path={path} rev={rev} size={size} total={got.total} kind={pick.view} cell={cell} other={other} />;
     case 'table': {
       const [head, ...rows] = table!.rows;
       const limits = [table!.more || cut ? `前 ${rows.length} 行` : '', table!.wide ? `前 ${MAX_COLS} 列` : ''].filter(Boolean).join('、');
@@ -186,7 +189,7 @@ export function RichFile({
   }
 }
 
-type Props = { api: string; path: string; rev: number; total: number; other: (why: string, more?: string) => any };
+type Props = { api: string; path: string; rev: number; size?: string | null; total: number; other: (why: string, more?: string) => any };
 /** A viewer that is big: fetched the first time such a file is opened. */
 function later<P extends Props>(load: () => Promise<(p: P) => any>) {
   let viewer: Promise<(p: P) => any> | null = null;

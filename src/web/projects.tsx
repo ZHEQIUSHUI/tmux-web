@@ -2427,7 +2427,7 @@ const missed = tell.length - res.sent - res.same;
         </div>
       )}
 
-      {tab === 'over' && <PinchZoom of={projectId} inside />}
+      {tab === 'over' && <PinchZoom name="board" inside />}
       {tab === 'over' && (
         <div class={`deck${wide ? ' wide' : ''}`}>
           <ProjectBoard

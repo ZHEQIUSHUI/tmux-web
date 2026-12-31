@@ -5,6 +5,7 @@ import { decodeText, looksBinary, viewOf } from './doc-kind';
 import { renderMarkdown } from './markdown';
 import { formatDiffNotesPrompt, parseDiffLines, readDiffNotes, writeDiffNotes, type DiffLine, type DiffNote } from './diff-notes';
 import { PinchZoom } from './pinch';
+import { docName } from './sizes';
 import { downloadHref, RichFile } from './rich-file';
 import { CopyBtn, Icon, Modal } from './ui';
 
@@ -16,6 +17,9 @@ import { CopyBtn, Icon, Modal } from './ui';
 export interface FilesTarget {
   /** route prefix: /_tw/api/sessions/<id> or /_tw/api/hosts/<id> */
   api: string;
+  hostId?: number;
+  /** what relative paths start from; a whole host's home is found out */
+  cwd?: string;
   /** remembers where you were, per target */
   key: string;
   /** a whole host: starts in the home directory and may go to "/" */
@@ -60,7 +64,7 @@ interface Changes {
 type Doc = { kind: 'file'; path: string } | { kind: 'diff'; path: string; repoPath: string; dir: string; status: string };
 
 /** Where you were in each browser, kept while the page is open. */
-const places = new Map<string, { mode: 'files' | 'changes'; dir: string; doc: Doc | null }>();
+const places = new Map<string, { mode: 'files' | 'changes'; dir: string; doc: Doc | null; root: string }>();
 
 const MARKDOWN = /\.(md|markdown|mdx)$/i;
 const CHUNK = 64 * 1024;
@@ -85,7 +89,7 @@ export function FilesView({ target }: { target: FilesTarget }) {
   const [mode, setMode] = useState<'files' | 'changes'>(saved?.mode ?? 'files');
   const [dir, setDir] = useState(saved?.dir ?? '');
   const [doc, setDoc] = useState<Doc | null>(saved?.doc ?? null);
-  const [root, setRoot] = useState(''); // absolute base directory, for full paths
+  const [root, setRoot] = useState(saved?.root ?? ''); // absolute base directory, for full paths
   const [actions, setActions] = useState<{ path: string; dir: boolean } | null>(null);
   const [toast, setToast] = useState('');
   const canAnnotate = !target.global && !!target.onInsert;
@@ -106,7 +110,8 @@ export function FilesView({ target }: { target: FilesTarget }) {
     if (!prompt || !target.onInsert) return;
     target.onInsert(prompt);
   };
-  useEffect(() => void places.set(target.key, { mode, dir, doc }), [target.key, mode, dir, doc]);
+  useEffect(() => void places.set(target.key, { mode, dir, doc, root }), [target.key, mode, dir, doc, root]);
+  const sizeName = doc && docName(target.hostId, target.cwd || root, doc.path, doc.kind === 'diff' ? 'diff' : 'doc');
   const top = () => document.querySelector('.fv-body')?.scrollTo(0, 0);
 
   const flash = (t: string) => {
@@ -150,10 +155,10 @@ export function FilesView({ target }: { target: FilesTarget }) {
           </div>
         )}
       </div>
-      <PinchZoom of={doc?.path} />
+      <PinchZoom name={sizeName} />
       <div class="fv-body">
         {doc?.kind === 'file' ? (
-          <FileViewer api={target.api} path={doc.path} onBack={() => (setDoc(null), top())} onActions={() => setActions({ path: doc.path, dir: false })} />
+          <FileViewer api={target.api} path={doc.path} sizeName={sizeName} onBack={() => (setDoc(null), top())} onActions={() => setActions({ path: doc.path, dir: false })} />
         ) : doc?.kind === 'diff' ? (
           <DiffViewer
             api={target.api}
@@ -380,12 +385,15 @@ function Row({ name, dir, meta, onOpen, onActions, onPick }: { name: string; dir
 export function FileViewer({
   api: base,
   path,
+  sizeName,
   onBack,
   onActions,
   standalone = false,
 }: {
   api: string;
   path: string;
+  /** what the size of it is remembered under */
+  sizeName?: string | null;
   onBack: () => void;
   onActions?: () => void;
   /** a page of its own: show download and a "back to the chat" hint */
@@ -483,7 +491,7 @@ export function FileViewer({
       </div>
       {error && <p class="error pad">{error}</p>}
       {rich ? (
-        <RichFile api={base} path={path} text={(t) => <pre class={`fv-text ${wrap ? 'wrap' : ''}`}>{t}</pre>} onView={(_, n) => setTotal(n)} />
+        <RichFile api={base} path={path} size={sizeName} text={(t) => <pre class={`fv-text ${wrap ? 'wrap' : ''}`}>{t}</pre>} onView={(_, n) => setTotal(n)} />
       ) : !bytes ? (
         !error && <p class="dim small pad">加载中…</p>
       ) : binary ? (
@@ -523,13 +531,14 @@ export function FileViewer({
 }
 
 /** One attached file, opened in a tab of its own (#/file/<session>?path=...). */
-export function FilePreviewPage({ sid, path, onBack }: { sid: number; path: string; onBack: () => void }) {
+export function FilePreviewPage({ sid, path, hostId, cwd, onBack }: { sid: number; path: string; hostId?: number; cwd?: string; onBack: () => void }) {
+  const sizeName = docName(hostId, cwd, path);
   return (
     <section class="pane preview-page">
       <div class="files">
-        <PinchZoom of={path} />
+        <PinchZoom name={sizeName} />
         <div class="fv-body">
-          <FileViewer api={`/_tw/api/sessions/${sid}`} path={path} onBack={onBack} standalone />
+          <FileViewer api={`/_tw/api/sessions/${sid}`} path={path} sizeName={sizeName} onBack={onBack} standalone />
         </div>
       </div>
     </section>
