@@ -176,7 +176,7 @@ object Updater {
         this.info = info
         quickest = quick
         hidden = false
-        ui = Ui.Offer(info.optString("version"), info.optString("notes").ifBlank { "当前版本 ${BuildConfig.VERSION_NAME}" })
+        ui = Ui.Offer(android.optString("version"), android.optString("notes").ifBlank { "当前版本 ${BuildConfig.VERSION_NAME}" })
       }
     }.start()
   }
@@ -209,7 +209,7 @@ object Updater {
   fun download(a: Activity, channel: String? = null) {
     val info = info ?: return
     val android = info.optJSONObject("android") ?: return
-    val version = info.optString("version")
+    val version = android.optString("version")
     val name = android.optString("file", "tmux-web-android.apk")
     val sha = android.optString("sha256")
     val size = android.optLong("size", -1)

@@ -147,7 +147,7 @@ echo 内容 | tw send <会话名> -  从标准输入读
 | GET | `admin/hosts` | 管理员管理全部主机时使用；普通的主机接口仍然只返回当前账号可用的主机 |
 | GET | `hosts`, `hosts/:id/dirs`, `hosts/:id/ports`, `hosts/:id/tmux`, `hosts/:id/claude-history`, `hosts/:id/codex-history`, `hosts/:id/agy-history`, `hosts/:id/codex-profiles` | 主机、目录建议、监听中的端口、已有的 tmux 会话、Claude / Codex / AGY 历史对话，以及可用的 Codex profile（来自 `~/.codex/*.config.toml`） |
 | GET | `hosts/:id/stats` | 资源占用：CPU（采样半秒）、内存和交换分区、显卡（有 `nvidia-smi` 时）、磁盘、当前最占 CPU 的进程。结果缓存 2 秒 |
-| GET | `app/version.json` | App 的最新版本信息（转发自 GitHub 最新 Release 的 version.json，缓存 10 分钟）。不需要登录 |
+| GET | `app/version.json` | App 的最新版本信息（转发自 GitHub 最新 Release 的 version.json，缓存 10 分钟）。`mac`、`android`、`windows` 里各有自己的 `version`、`notes`、`commit`（用哪个提交编译的）、`file`、`sha256`、`size`，安卓另有 `versionCode`；最外层的 `version` 是这次发布的，只给旧版 App 用。不需要登录 |
 | GET | `app/download/<文件名>` | 下载最新版 App 的安装包（服务器从 GitHub 下载一次后缓存）。不需要登录 |
 | POST | `hosts/:id/adopt` | 接管已有的 tmux 会话：`{name, socket?: "default"}` |
 

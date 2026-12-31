@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
 
-// The Mac and Android apps check for updates here, through the SSH forward they already have:
+// The Mac, Android and Windows apps check for updates here, through the SSH forward they already have:
 // GitHub may be slow or unreachable from a phone, the server usually gets there fine. version.json
 // of the latest release is cached for a while; the files themselves on disk (by checksum).
 //
@@ -23,10 +23,16 @@ const dir = path.join(config.dataDir, 'app-cache');
 
 interface AppFile {
   file: string;
+  /** each app's own: a release may have a new package for one and the same one as before for the others */
+  version?: string;
+  notes?: string;
+  /** what it was built from (for CI) */
+  commit?: string;
   sha256?: string;
   size?: number;
 }
 export interface VersionInfo {
+  /** of the release: tells which version.json is newer (apps from before each had its own go by it too) */
   version: string;
   notes?: string;
   mac?: AppFile;
@@ -111,8 +117,8 @@ async function fetchVersion(): Promise<VersionInfo> {
 
 let cached: { at: number; info: VersionInfo } | null = null;
 
-export async function latestVersion(): Promise<VersionInfo> {
-  if (cached && Date.now() - cached.at < FRESH_MS) return cached.info;
+export async function latestVersion(now = false): Promise<VersionInfo> {
+  if (!now && cached && Date.now() - cached.at < FRESH_MS) return cached.info;
   try {
     const info = await fetchVersion();
     cached = { at: Date.now(), info };
@@ -193,13 +199,24 @@ export async function raceDownload(list: Source[], sha?: string, head = 512 * 10
 
 /** A file of the latest release (only those version.json names), downloaded once and kept. */
 export async function releaseFile(name: string): Promise<{ path: string; size: number }> {
-  const info = await latestVersion();
-  const entry = [info.mac, info.android, info.windows].find((f) => f?.file === name);
-  if (!entry) throw Object.assign(new Error('没有这个文件'), { status: 404 });
+  const find = (info: VersionInfo) => {
+    const entry = [info.mac, info.android, info.windows].find((f) => f?.file === name);
+    if (!entry) throw Object.assign(new Error('没有这个文件'), { status: 404 });
+    return { entry, file: path.join(dir, `${entry.sha256 || entry.version || info.version}-${name}`) };
+  };
+  let { entry, file } = find(await latestVersion());
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `${entry.sha256 || info.version}-${name}`);
   if (!fs.existsSync(file)) {
-    const data = await raceDownload(await sources(name, entry.sha256), entry.sha256);
+    let data: Buffer;
+    try {
+      data = await raceDownload(await sources(name, entry.sha256), entry.sha256);
+    } catch (e) {
+      // a new release since we looked: what's there now is not the file we knew
+      const now = find(await latestVersion(true));
+      if (now.file === file) throw e;
+      ({ entry, file } = now);
+      data = await raceDownload(await sources(name, entry.sha256), entry.sha256);
+    }
     fs.writeFileSync(file + '.part', data);
     fs.renameSync(file + '.part', file);
     // older versions of this file go

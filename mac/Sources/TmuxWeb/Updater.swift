@@ -88,6 +88,12 @@ enum Updater {
   private static let every: TimeInterval = 6 * 3600
   static var current: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0" }
 
+  /// The Mac's part of version.json, if it's newer (the other apps have versions of their own)
+  static func update(in info: [String: Any], over current: String) -> (mac: [String: Any], version: String, notes: String)? {
+    guard let mac = info["mac"] as? [String: Any], let version = mac["version"] as? String, newer(version, than: current) else { return nil }
+    return (mac, version, mac["notes"] as? String ?? "")
+  }
+
   /// Look for a new version (at most every 6 hours unless asked); not asked: say nothing if none.
   /// `base`: a connected server's address (nil: the mirrors only)
   static func check(base: String?, window: NSWindow, asked: Bool = false) {
@@ -120,8 +126,7 @@ enum Updater {
           return
         }
         d.set(Date().timeIntervalSince1970, forKey: "updateChecked")
-        let version = info["version"] as? String ?? ""
-        guard newer(version, than: current), let mac = info["mac"] as? [String: Any] else {
+        guard let (mac, version, notes) = update(in: info, over: current) else {
           if asked { model.state = .latest }
           return
         }
@@ -129,7 +134,6 @@ enum Updater {
         offer = Offer(base: base, mac: mac, version: version, quickest: quick)
         // a server picked last time, none connected now
         if !channels.contains(where: { $0.0 == model.channel }) { model.channel = "auto" }
-        let notes = (info["notes"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? ""
         if asked { model.state = .offer(version, notes) } else { present(.offer(version, notes), over: window) }
       }
     }

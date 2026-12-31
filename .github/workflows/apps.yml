@@ -1,16 +1,22 @@
-# Builds the Mac, Android and Windows apps into the one release "latest" (replaced each time, no version
-# numbers to manage), with version.json for the apps' update check. Runs when the app code changes
-# (mac/, android/, windows/) or by hand (Actions → Apps → Run workflow); the web page's changes don't.
+# Releases the Mac, Android and Windows apps. Every release has all three packages and version.json
+# (the apps' update check); only the apps whose code changed since their last release are built, the
+# others keep their package and version (scripts/app-release.mjs decides, and says why in the log).
+# By hand (Actions → Apps → Run workflow): tick the ones to build again; none ticked: what changed.
 name: Apps
 
 on:
   push:
     branches: [main]
-    paths: ['mac/**', 'android/**', 'app-scene/**', 'windows/**', '.github/workflows/apps.yml']
+    # only when to look; what to build is worked out in "plan" (a change to this file builds nothing by
+    # itself, but makes up for a build that failed)
+    paths: ['mac/**', 'android/**', 'app-scene/**', 'windows/**', 'src/web/public/icon-*.png', 'LICENSE', 'scripts/app-release.mjs', '.github/workflows/apps.yml']
   workflow_dispatch:
     inputs:
+      mac: { description: 重编 Mac, type: boolean, default: false }
+      android: { description: 重编安卓, type: boolean, default: false }
+      windows: { description: 重编 Windows, type: boolean, default: false }
       notes:
-        description: 更新说明（可选）
+        description: 更新说明（可选，写给这次编译的平台）
         required: false
 
 permissions:
@@ -18,35 +24,68 @@ permissions:
   packages: write # the same files in GHCR (mirrored in mainland China)
   actions: write # to delete the build artifacts once released
 
+# stopping a run at any point is safe: a release only shows once it is complete
 concurrency:
   group: apps
   cancel-in-progress: true
 
 jobs:
-  version:
+  plan:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     outputs:
       version: ${{ steps.v.outputs.version }}
       code: ${{ steps.v.outputs.code }}
+      prev: ${{ steps.prev.outputs.tag }}
+      built: ${{ steps.plan.outputs.built }}
+      mac: ${{ steps.plan.outputs.mac }}
+      android: ${{ steps.plan.outputs.android }}
+      windows: ${{ steps.plan.outputs.windows }}
     steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 } # to compare with the commits released last
       # date + build number: always growing, nothing to keep track of (2026.10.8.12)
       - id: v
         run: |
           echo "version=$(TZ=Asia/Shanghai date +%Y.%-m.%-d).${{ github.run_number }}" >> "$GITHUB_OUTPUT"
           echo "code=$((20000 + ${{ github.run_number }}))" >> "$GITHUB_OUTPUT"
+      # none, or not to be had: everything is built
+      - id: prev
+        name: 上一次发布
+        run: |
+          mkdir prev
+          for i in 1 2 3; do
+            if gh release view --json tagName,assets > prev/release.json; then
+              tag=$(jq -r .tagName prev/release.json)
+              jq .assets prev/release.json > prev/assets.json
+              if gh release download "$tag" --pattern version.json --dir prev --clobber; then
+                echo "tag=$tag" >> "$GITHUB_OUTPUT"
+                break
+              fi
+            fi
+            sleep 5
+          done
+      - id: plan
+        name: 编译哪些
+        env:
+          ONLY: ${{ inputs.mac && 'mac' || '' }} ${{ inputs.android && 'android' || '' }} ${{ inputs.windows && 'windows' || '' }}
+        run: node scripts/app-release.mjs plan
 
   mac:
-    needs: version
+    needs: plan
+    if: needs.plan.outputs.mac == 'true'
     # Intel: the Apple silicon runners can be out of capacity for hours; the app is built for both anyway
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
-      - run: VERSION=${{ needs.version.outputs.version }} ./mac/build.sh
+      - run: VERSION=${{ needs.plan.outputs.version }} ./mac/build.sh
       - uses: actions/upload-artifact@v4
         with: { name: mac, path: mac/build/tmux-web-mac.zip, retention-days: 1, compression-level: 0 }
 
   android:
-    needs: version
+    needs: plan
+    if: needs.plan.outputs.android == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -74,7 +113,7 @@ jobs:
         working-directory: android
         run: |
           set -o pipefail
-          build() { ./gradlew --no-daemon assembleRelease -PversionName=${{ needs.version.outputs.version }} -PversionCode=${{ needs.version.outputs.code }} 2>&1 | tee build.log; }
+          build() { ./gradlew --no-daemon assembleRelease -PversionName=${{ needs.plan.outputs.version }} -PversionCode=${{ needs.plan.outputs.code }} 2>&1 | tee build.log; }
           # once more if it fails (downloads do); what went wrong as an annotation, readable without logging in
           why() { grep -E -A4 '^e: |What went wrong|error:' build.log | head -12 | tr '\n' ' ' | sed "s/^/::$1::/"; echo; }
           build || { why warning; sleep 20; build; } || { why error; exit 1; }
@@ -83,103 +122,45 @@ jobs:
         with: { name: android, path: tmux-web-android.apk, retention-days: 1, compression-level: 0 }
 
   windows:
-    needs: version
+    needs: plan
+    if: needs.plan.outputs.windows == 'true'
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       # Visual Studio's C# compiler and .NET Framework 4.8 come with the runner image
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File windows\build.ps1
-        env: { VERSION: '${{ needs.version.outputs.version }}' }
+        env: { VERSION: '${{ needs.plan.outputs.version }}' }
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: windows/build/tmux-web-windows.zip, retention-days: 1, compression-level: 0 }
 
   release:
-    needs: [version, mac, android, windows]
+    needs: [plan, mac, android, windows]
+    # the ones not built are "skipped"; one that failed: no release, the next run makes up for it
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.plan.outputs.built != '' }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      CODE: ${{ needs.plan.outputs.code }}
+      BUILT: ${{ needs.plan.outputs.built }}
+      PREV_TAG: ${{ needs.plan.outputs.prev }}
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 20 }
+        with: { fetch-depth: 0 }
       - uses: actions/download-artifact@v4
         with: { path: out, merge-multiple: true }
+      - name: 没重编的沿用上一次发布的安装包
+        run: |
+          [ -n "$PREV_TAG" ] || exit 0
+          gh release download "$PREV_TAG" --pattern version.json --dir prev
+          gh release download "$PREV_TAG" --pattern 'tmux-web-*' --dir out --skip-existing
       - name: version.json 和发布说明
         env:
-          NOTES_INPUT: ${{ github.event.inputs.notes }}
-        run: |
-          V=${{ needs.version.outputs.version }}
-          NOTES="$NOTES_INPUT"
-          # by default: the app changes since the last build
-          [ -n "$NOTES" ] || NOTES=$(git log --format='- %s' -n 8 ${{ github.event.before || 'HEAD~1' }}..HEAD -- mac android windows 2>/dev/null | head -8)
-          [ -n "$NOTES" ] || NOTES="App 更新"
-          sha() { sha256sum "out/$1" | cut -d' ' -f1; }
-          size() { stat -c %s "out/$1"; }
-          python3 - "$V" "${{ needs.version.outputs.code }}" "$NOTES" "$(sha tmux-web-mac.zip)" "$(size tmux-web-mac.zip)" "$(sha tmux-web-android.apk)" "$(size tmux-web-android.apk)" "$(sha tmux-web-windows.zip)" "$(size tmux-web-windows.zip)" > out/version.json <<'PY'
-          import json, sys
-          v, code, notes, msha, msize, asha, asize, wsha, wsize = sys.argv[1:]
-          print(json.dumps({
-            "version": v, "notes": notes,
-            "mac": {"file": "tmux-web-mac.zip", "sha256": msha, "size": int(msize)},
-            "android": {"file": "tmux-web-android.apk", "versionCode": int(code), "sha256": asha, "size": int(asize)},
-            "windows": {"file": "tmux-web-windows.zip", "sha256": wsha, "size": int(wsize)},
-          }, ensure_ascii=False, indent=2))
-          PY
-          cat > out/body.md <<MD
-          **最近一次更新：$V**
-
-          $NOTES
-
-          ### 下载
-
-          - **Mac**：[tmux-web-mac.zip](https://github.com/${{ github.repository }}/releases/latest/download/tmux-web-mac.zip)（Apple 芯片和 Intel，macOS 13 起）
-            1. 解压，把 Banyan（文件名 \`tmux-web.app\`）拖进「应用程序」
-            2. **在终端执行一次**（App 没有苹果开发者签名，不执行的话系统会拦着不让打开）：
-               \`\`\`
-               xattr -c /Applications/tmux-web.app
-               \`\`\`
-          - **Windows**：[tmux-web-windows.zip](https://github.com/${{ github.repository }}/releases/latest/download/tmux-web-windows.zip)（Windows 10/11，64 位）。解压到自己的文件夹（比如「文档」里），打开里面的 \`tmux-web.exe\`（就是 Banyan）。第一次打开时 SmartScreen 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」。
-          - **安卓**：[tmux-web-android.apk](https://github.com/${{ github.repository }}/releases/latest/download/tmux-web-android.apk)（Android 8 起）。下载后点开安装，系统可能会要求允许「安装未知应用」。
-
-          ### 更新
-
-          这个发布每次都会被新版本替换，下载链接不变。已经装好的 App 会自己检查新版本（通过你的 Banyan 服务器，连不上时直接访问 GitHub），提示后一键更新。
-
-          本项目按现状提供，不承担任何责任。安卓签名密钥是公开的，请只从这里下载安装包。
-          MD
-          cat out/version.json
-      # one release, "latest": the old one goes, a new one in its place (and the old numbered ones)
+          NOTES: ${{ inputs.notes }}
+        run: node scripts/app-release.mjs compose
+      # a draft with everything in it, then made "latest" in one step; then the older ones go
       - name: 发布
-        run: |
-          for t in $(gh release list --limit 100 --json tagName --jq '.[].tagName'); do
-            case "$t" in latest|app-v*) gh release delete "$t" --yes --cleanup-tag || true ;; esac
-          done
-          gh release create latest out/tmux-web-mac.zip out/tmux-web-android.apk out/tmux-web-windows.zip out/version.json \
-            --target "$GITHUB_SHA" --title "Banyan App（最新版）" --notes-file out/body.md --latest
-      # the same release as an OCI artifact in GHCR: Nanjing University mirrors GHCR
-      # (ghcr.nju.edu.cn), which mainland China reaches far better than GitHub's downloads.
-      # version.json goes into the manifest; each file is a blob named by its SHA-256.
-      - uses: oras-project/setup-oras@v1
-      - name: GHCR
-        continue-on-error: true # the release above is what counts; this is the mirror
-        run: |
-          echo "$GH_TOKEN" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
-          python3 - > out/annotations.json <<'PY'
-          import json
-          v = json.load(open("out/version.json"))
-          print(json.dumps({"$manifest": {
-            "tw.version": json.dumps(v, ensure_ascii=False, separators=(",", ":")),
-            "org.opencontainers.image.source": "https://github.com/${{ github.repository }}",
-            "org.opencontainers.image.description": "Banyan App " + v["version"],
-          }}, ensure_ascii=False))
-          PY
-          cd out
-          oras push ghcr.io/zheqiushui/tmux-web-app:latest --artifact-type application/vnd.tmuxweb.app \
-            --annotation-file annotations.json \
-            tmux-web-mac.zip:application/zip tmux-web-android.apk:application/vnd.android.package-archive tmux-web-windows.zip:application/zip version.json:application/json
-      # only the newest stays (the others would just pile up)
-      - uses: actions/delete-package-versions@v5
-        continue-on-error: true
-        with: { package-name: tmux-web-app, package-type: container, min-versions-to-keep: 1 }
+        run: node scripts/app-release.mjs publish
       # the builds only pass through artifacts on the way to the release: don't keep them, this run's
       # or older runs' (storage is limited)
       - name: 删除临时构件
@@ -188,3 +169,39 @@ jobs:
           for id in $(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" --jq '.artifacts[].id'); do
             gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || true
           done
+
+  # the same release as an OCI artifact in GHCR: Nanjing University mirrors GHCR (ghcr.nju.edu.cn),
+  # which mainland China reaches far better than GitHub's downloads. version.json goes into the
+  # manifest; each file is a blob named by its SHA-256. The manifest goes up last, so the mirror has
+  # the old release or the whole new one. Also when nothing was released: if an earlier run was
+  # stopped before this, it is made up for.
+  mirror:
+    needs: [plan, release]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.release.result != 'failure' }}
+    continue-on-error: true # the release above is what counts
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ghcr.io/zheqiushui/tmux-web-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oras-project/setup-oras@v1
+      - name: GHCR
+        run: |
+          echo "$GH_TOKEN" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
+          TAG=$(gh release view --json tagName --jq .tagName)
+          gh release download "$TAG" --dir out
+          have=$(oras manifest fetch "$IMAGE:latest" 2>/dev/null | jq -r '.annotations["tw.version"] // "{}" | fromjson | .version // ""' || true)
+          if [ "$have" = "$(jq -r .version out/version.json)" ]; then echo "已经是 $have"; exit 0; fi
+          node scripts/app-release.mjs annotations
+          cd out
+          for i in 1 2 3; do
+            oras push "$IMAGE:latest" --artifact-type application/vnd.tmuxweb.app --annotation-file annotations.json \
+              tmux-web-mac.zip:application/zip tmux-web-android.apk:application/vnd.android.package-archive tmux-web-windows.zip:application/zip version.json:application/json && exit 0
+            sleep 15
+          done
+          exit 1
+      # the newest and the one before (someone may be downloading it); the others would just pile up
+      - uses: actions/delete-package-versions@v5
+        continue-on-error: true
+        with: { package-name: tmux-web-app, package-type: container, min-versions-to-keep: 2 }

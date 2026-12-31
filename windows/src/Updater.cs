@@ -123,9 +123,10 @@ namespace TmuxWeb
           return;
         }
         Store.SetSetting("updateChecked", Now.ToString());
-        var version = info.TryGetValue("version", out var v) ? v as string : null;
+        // our part of it: the other apps have versions of their own
         var win = info.TryGetValue("windows", out var w) ? w as Dictionary<string, object> : null;
-        if (version == null || win == null || !Newer(version, Current))
+        var version = win != null && win.TryGetValue("version", out var v) ? v as string : null;
+        if (version == null || !Newer(version, Current))
         {
           if (asked) Say(form, "latest");
           return;
@@ -135,7 +136,7 @@ namespace TmuxWeb
         {
           server = from,
           version = version,
-          notes = info.TryGetValue("notes", out var n) ? n as string : "",
+          notes = win.TryGetValue("notes", out var n) ? n as string : "",
           file = win.TryGetValue("file", out var f) ? f as string : "tmux-web-windows.zip",
           sha256 = (win.TryGetValue("sha256", out var sh) ? sh as string : "")?.ToLowerInvariant(),
           size = win.TryGetValue("size", out var sz) ? Convert.ToInt64(sz) : 0,

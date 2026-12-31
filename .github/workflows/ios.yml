@@ -1,20 +1,23 @@
 # Builds the iOS app as an unsigned .ipa into the release "ios" (replaced each time). It has no
 # Apple signature: a sideloading tool (爱思助手 / 3uTools, AltStore, Sideloadly …) signs it with
-# your own Apple ID when installing. Runs when ios/ changes, or by hand (Actions → iOS → Run workflow).
+# your own Apple ID when installing. Runs when what goes into the app changes, or by hand
+# (Actions → iOS → Run workflow; also after fixing this file). It always builds all of main, so a
+# failed build is made up for by the next one.
 name: iOS
 
 on:
   push:
     branches: [main]
-    paths: ['ios/**', 'app-scene/**', '.github/workflows/ios.yml']
+    paths: ['ios/**', '!ios/README.md', '!ios/.gitignore', 'app-scene/**']
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# one at a time and never stopped halfway (of the ones waiting GitHub keeps the newest)
 concurrency:
   group: ios
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   ios:
@@ -68,6 +71,19 @@ jobs:
 
           安装包没有苹果签名，用爱思助手（3uTools）等侧载工具安装，安装时会用你自己的 Apple ID 签名。免费 Apple ID 签的 App 7 天后会打不开，重新签一次即可；付费开发者账号签的可以用一年。详见 [ios/README.md](https://github.com/${{ github.repository }}/blob/main/ios/README.md)。
           MD
-          gh release delete ios --yes --cleanup-tag || true
-          gh release create ios ios/build/tmux-web-ios.ipa --target "$GITHUB_SHA" \
-            --title "Banyan iOS（测试版）" --notes-file notes.md --prerelease
+          TITLE="Banyan iOS（测试版）"
+          if ! gh release view ios > /dev/null 2>&1; then
+            gh release create ios ios/build/tmux-web-ios.ipa --target "$GITHUB_SHA" --title "$TITLE" --notes-file notes.md --prerelease
+            exit 0
+          fi
+          # the new package goes up under another name first, then takes the old one's place
+          R="repos/${{ github.repository }}"
+          asset() { gh api "$R/releases/tags/ios" --jq ".assets[] | select(.name == \"$1\") | .id"; }
+          mv ios/build/tmux-web-ios.ipa ios/build/tmux-web-ios-new.ipa
+          gh release upload ios ios/build/tmux-web-ios-new.ipa --clobber
+          old=$(asset tmux-web-ios.ipa)
+          new=$(asset tmux-web-ios-new.ipa)
+          [ -z "$old" ] || gh api -X DELETE "$R/releases/assets/$old"
+          gh api -X PATCH "$R/releases/assets/$new" -f name=tmux-web-ios.ipa > /dev/null
+          gh api -X PATCH "$R/git/refs/tags/ios" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          gh release edit ios --title "$TITLE" --notes-file notes.md --prerelease
