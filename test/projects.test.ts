@@ -1410,6 +1410,18 @@ test('alarms: the lead sets them for anybody, others for themselves; each goes o
     assert.equal(runAlarms(soon), 0);
     assert.equal((await list()).find((a) => a.id === daily.id)!.lastErr, '错过了');
 
+    // one every so often to a member that has ended: not kept waiting for it to get idle, and it says why
+    await addProjectAlarm(user, d.id, { every: 30, text: '看一眼', memberId: mem('开发').id } as any);
+    const ev = (await list()).find((a) => a.every)!;
+    const n = got(dev.id).length;
+    assert.equal(runAlarms(ev.nextAt, () => 'busy'), 0);
+    assert.equal((await list()).find((a) => a.id === ev.id)!.nextAt, ev.nextAt, '在忙就等着');
+    assert.equal(runAlarms(ev.nextAt, () => 'dead'), 0);
+    assert.match((await list()).find((a) => a.id === ev.id)!.lastErr, /已退出，没有发/);
+    assert.ok((await list()).find((a) => a.id === ev.id)!.nextAt > ev.nextAt);
+    assert.equal(got(dev.id).length, n);
+    db.prepare('delete from project_alarms where id = ?').run(ev.id);
+
     // off and on, changed; its member gone, the lead gets it
     await updateProjectAlarm(user, d.id, daily.id, { on: false });
     assert.equal((await list()).find((a) => a.id === daily.id)!.on, false);

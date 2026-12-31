@@ -396,7 +396,9 @@ route('POST', '/_tw/api/sessions/:id/restart-agent', async (req, res, [id]) => {
   const b = await readJson(req).catch(() => ({}));
   const args = typeof b.args === 'string' ? b.args.replace(/[\r\n]/g, ' ').trim().slice(0, 500) : undefined;
   try {
-    await live.restartAgent(!!b.force, args);
+    // it has ended: nothing there to restart, so all of it is started again (one taken over is the person's own tmux: 404, the page asks)
+    if (!live.adopted && (await live.isGone())) await restartSession(live.row.id, args);
+    else await live.restartAgent(!!b.force, args);
   } catch (e: any) {
     // 409: background tasks are running; repeat with {"force": true} to restart anyway
     // 404: it isn't running in the pane

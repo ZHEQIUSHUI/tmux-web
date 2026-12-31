@@ -10,7 +10,7 @@ import { watchExits } from '../src/server/exits.js';
 import { Host } from '../src/server/host.js';
 import { holdUp, send, waitingFor } from '../src/server/mail.js';
 import { notices, type Notice } from '../src/server/notify.js';
-import { agentHeld, agentRestart, agentTeam } from '../src/server/project-cli.js';
+import { agentDismiss, agentHeld, agentRecall, agentRestart, agentTeam } from '../src/server/project-cli.js';
 import { addProjectMember, createProject } from '../src/server/projects.js';
 import { createSession, getLive, LiveSession, lookAt, pollAgents, setLiveForTest } from '../src/server/sessions.js';
 
@@ -27,7 +27,7 @@ async function until(what: string, ok: () => boolean) {
 fs.mkdirSync(path.join(HOME, 'bin'), { recursive: true });
 fs.writeFileSync(path.join(HOME, '.bash_profile'), `export PATH="${HOME}/bin:$PATH"\n`);
 // draws its box and stays; "/exit" ends it as a person would
-fs.writeFileSync(path.join(HOME, 'bin/claude'), `#!/bin/bash\nprintf '%s\\n' '────────────────────' '❯ ' '────────────────────' '  esc to interrupt'\nwhile :; do read -r -t 0.1 l; [[ $l == *"/exit"* ]] && exit 0; done\n`, { mode: 0o755 });
+fs.writeFileSync(path.join(HOME, 'bin/claude'), `#!/bin/bash\nprintf '%s\\n' '────────────────────' '❯ ' '────────────────────' '  esc to cancel'\nwhile :; do read -r -t 0.1 l; [[ $l == *"/exit"* ]] && exit 0; done\n`, { mode: 0o755 });
 const hostId = Number(db.prepare("insert into hosts (name, kind, address, ssh_user, created_at) values ('机器', 'local', 'localhost', '', 1)").run().lastInsertRowid);
 const user = q.userById.get(Number(db.prepare("insert into users (username, password_hash, created_at) values ('ex', 'x', 1)").run().lastInsertRowid))!;
 const seen: Notice[] = [];
@@ -56,7 +56,7 @@ test('members that end are told to their lead once, together; typed into no more
   await nap(300);
   assert.equal(getLive(a)!.status, 'busy');
 
-  // killed: what it drew last stays, "esc to interrupt" and all
+  // killed: what it drew last stays, "esc to cancel" and all
   kill9(a, b);
   await until('只剩命令行', () => !child(a) && !child(b));
   const before = screenOf(a);
@@ -114,6 +114,33 @@ test('members that end are told to their lead once, together; typed into no more
   await twoLooks();
   assert.deepEqual(alarms().map((x) => x.title).sort(), ['Claude 已退出', '项目「退出」有 1 名成员退出了'].sort());
   assert.match(alarms().find((x) => x.projectId)!.text, /负责人（主联系人）/);
+});
+
+test('a member that was killed can be let go at once, whatever its screen still says; one at work cannot', { skip }, async () => {
+  const [boss, a, b, c] = await Promise.all(['头儿2', '丙', '丁', '戊'].map(start));
+  await Promise.all([boss, a, b, c].map(running));
+  const proj = await createProject(user, { name: '裁员', hostId, cwd: HOME, members: [{ sessionId: boss, roleKey: 'pm', roleTitle: '负责人', agent: 'claude', useWorktree: false }] } as any);
+  for (const [id, title] of [[a, '丙'], [b, '丁'], [c, '戊']] as const) await addProjectMember(user, proj.id, { sessionId: id, roleKey: 'dev', roleTitle: title });
+  const me = q.projectMembers.all(proj.id).find((m) => m.session_id === boss)!;
+  // as if the lead had hired them, and the project made their sessions
+  db.prepare('update project_members set by_pm = 1, hired_by = ? where project_id = ? and id <> ?').run(me.id, proj.id, me.id);
+  db.prepare('update project_members set can_staff = 1 where id = ?').run(me.id);
+  for (const n of ['丙', '丁', '戊']) q.insertProjectEvent.run({ project_id: proj.id, kind: 'system', title: '项目创建', content: '', from_name: '', targets: JSON.stringify([n]), created_at: 1 });
+  const lead = q.sessionById.get(boss)!;
+  await until('都在忙', () => [a, b, c].every((id) => getLive(id)!.status === 'busy'));
+  kill9(a, b);
+  await until('只剩命令行', () => !child(a) && !child(b));
+  assert.match(screenOf(a), /esc to cancel/);
+  assert.equal(getLive(a)!.status, 'busy', '定期检查还没轮到');
+  const [x, y] = await Promise.all([agentDismiss(lead, '丙', true), agentDismiss(lead, '丁')]);
+  assert.match(x.text, /已删除会话「丙」/);
+  assert.match(y.text, /移出团队/);
+  assert.equal(q.sessionById.get(a), undefined);
+  await assert.rejects(agentDismiss(lead, '戊', true), /运行中，等它空闲/);
+  // called back and started again without waiting for anything
+  assert.match((await agentRecall(lead, '丁')).text, /已归队/);
+  assert.match((await agentRestart(lead, '丁')).text, /已重启/);
+  await running(b);
 });
 
 test('ended by the person in the usual way: the state says so, nobody is told', { skip }, async () => {

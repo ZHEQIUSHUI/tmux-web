@@ -444,6 +444,16 @@ export class LiveSession extends EventEmitter {
     return look.left;
   }
 
+  /** Its status with the processes looked at just now: for what is refused while it is at work. */
+  async nowStatus(): Promise<AgentStatus> {
+    await this.isGone();
+    if (this.maybeGone()) {
+      await new Promise((r) => setTimeout(r, BETWEEN_LOOKS_MS + 100));
+      await this.isGone();
+    }
+    return this.status;
+  }
+
   /** when it was first seen to have ended, 0 while it runs */
   private leftAt = 0;
   private seenRunning = false;

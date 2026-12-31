@@ -16,7 +16,7 @@ import { config } from './config.js';
 import { HttpError } from './http.js';
 import { dispatch, parked, pump, send as sendMail, waitingFor } from './mail.js';
 import { push } from './notify.js';
-import { hub } from './sessions.js';
+import { getLive, hub } from './sessions.js';
 import {
   addProjectMember,
   BY_MEMBER,
@@ -252,9 +252,11 @@ function madeHere(proj: ProjectRow, sess: SessionRow): boolean {
 }
 
 /** A session nobody needs any more goes for good; its log and its branch stay. */
+const statusNow = async (id: number | null) => (id && (await getLive(id)?.nowStatus())) || memberStatus(id);
+
 async function deleteFormer(proj: ProjectRow, me: ProjectMemberRow, f: { sess: SessionRow; title: string }) {
   if (!madeHere(proj, f.sess)) throw new HttpError(403, `「${f.sess.name}」是用户自己的会话，不能删`);
-  const status = memberStatus(f.sess.id);
+  const status = await statusNow(f.sess.id);
   if (status === 'busy' || status === 'waiting') throw new HttpError(409, `「${f.title}」${STATUS_ZH[status] ?? status}，等它空闲再删`);
   const kept = await sessionOps.deleteSession(f.sess.id, { removeWorktree: 'clean' });
   const note = kept ? `；工作目录里有没提交的改动，已保留：${kept}` : '';
@@ -285,7 +287,7 @@ export async function agentDismiss(senderRow: SessionRow, ref: string, gone = fa
   if (by && by.id !== me.id && by.project_id === proj.id) throw new HttpError(403, `「${m.role_title}」是「${by.role_title}」增加的，由它来裁`);
   const open = q.projectTasks.all(proj.id).filter((t) => t.assignee_member_id === m.id && t.status !== 'done');
   if (open.length) throw new HttpError(409, `「${m.role_title}」还有 ${open.length} 项没完成的任务（${open.map((t) => `#${t.id}`).join('、')}），先完成或转给别人`);
-  const status = memberStatus(m.session_id);
+  const status = await statusNow(m.session_id);
   if (status === 'busy' || status === 'waiting') throw new HttpError(409, `「${m.role_title}」${STATUS_ZH[status] ?? status}，等它空闲再裁`);
   const name = m.session_id ? (q.sessionById.get(m.session_id)?.name ?? '') : '';
   await removeProjectMember(owner, proj.id, m.id, false, BY_MEMBER);
@@ -312,7 +314,8 @@ const heldText = (name: string, list: ReturnType<typeof heldList>) =>
 /** The program of a member has ended: start it again, on with its conversation. */
 export async function agentRestart(senderRow: SessionRow, ref: string): Promise<{ ok: boolean; text: string }> {
   const { proj, me, m, sess } = memberToRevive(senderRow, ref);
-  if (memberStatus(sess.id) !== 'dead') throw new HttpError(409, `「${m.role_title}」${STATUS_ZH[memberStatus(sess.id)] ?? ''}，没有退出，不用重启`);
+  const status = await statusNow(sess.id);
+  if (status !== 'dead') throw new HttpError(409, `「${m.role_title}」${STATUS_ZH[status] ?? ''}，没有退出，不用重启`);
   if (sess.adopted) throw new HttpError(403, `「${sess.name}」是用户接管进来的 tmux 会话，请用户来重启`);
   await sessionOps.restartSession(sess.id);
   q.insertProjectEvent.run({ project_id: proj.id, kind: 'system', title: '重启成员', content: `${m.role_title}（${sess.name}）已退出，由「${me.role_title}」重启`, from_name: BY_MEMBER, targets: JSON.stringify([sess.name]), created_at: Date.now() });

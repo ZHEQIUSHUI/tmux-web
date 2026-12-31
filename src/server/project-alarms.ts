@@ -469,7 +469,9 @@ export function runAlarms(now = Date.now(), statusOf = memberStatus): number {
     const to = target(members, a);
     const sess = to?.session_id ? q.sessionById.get(to.session_id) : undefined;
     const note = a.patrol && to ? patrolNote(proj, to, members) : '';
-    if ((a.every_min || a.patrol) && sess && note !== null && late <= TOO_LATE && statusOf(sess.id) !== 'idle') continue;
+    // one that has ended won't get idle: said once, instead of waiting for it
+    const ended = (a.every_min || a.patrol) && sess && statusOf(sess.id) === 'dead';
+    if (!ended && (a.every_min || a.patrol) && sess && note !== null && late <= TOO_LATE && statusOf(sess.id) !== 'idle') continue;
     // noted before it is sent: whatever happens, it does not go off twice
     const before = a.last_err;
     a.last_err = '';
@@ -478,6 +480,7 @@ export function runAlarms(now = Date.now(), statusOf = memberStatus): number {
     if (late > TOO_LATE) a.last_err = '错过了';
     else if (!to || !sess) a.last_err = '没有人可以收';
     else if (note === null) a.last_err = NO_TASKS;
+    else if (ended) a.last_err = `「${to.role_title}」已退出，没有发`;
     a.last_at = now;
     q.updateProjectAlarm.run(a);
     if (!a.last_err) {
@@ -580,7 +583,7 @@ function lookAtErrors(a: ProjectAlarmRow, c: Extract<AlarmCond, { kind: 'error' 
     const error = look.errorOf(m.session_id);
     const had = was[m.id];
     // over only once it has finished something: while it tries again it's still the same trouble
-    if (!error && !(had && look.statusOf(m.session_id) !== 'idle')) continue;
+    if (!error && !(had && !['idle', 'dead'].includes(look.statusOf(m.session_id)))) continue;
     const t = (is[m.id] = had ? { ...had } : { n: 0, at: now + c.every * MINUTE });
     const to = c.self ? m : target(members, a);
     const sess = sessionOf(to);
