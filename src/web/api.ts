@@ -81,6 +81,8 @@ export interface SessionInfo {
   tmux: string | null;
   access: 'view' | 'control';
   status: Status;
+  /** could not be deleted, its machine is away: tried again until it works */
+  deleting?: { error: string; at: number };
   /** when the session last did something (ms) */
   activityAt: number;
   /** the conversation's title (Claude Code), '' if none */

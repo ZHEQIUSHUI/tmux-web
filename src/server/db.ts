@@ -527,6 +527,14 @@ db.transaction(() => {
     db.exec(`insert into agent_mail (uid, owner_id, from_id, from_name, to_id, to_name, text, urgent, status, error, created_at, sent_at)
       select uid, owner_id, from_id, from_name, to_id, to_name, text, urgent, status, error, created_at, sent_at from agent_mail_1; drop table agent_mail_1`);
 })();
+// Sessions that could not be deleted because their machine was away: still to be done.
+// worktree: '' leaves its directory, anything else removes it if nothing would be lost by then
+db.exec(`create table if not exists session_deletes (
+  session_id integer primary key references sessions(id) on delete cascade,
+  worktree text not null default '',
+  error text not null default '',
+  at integer not null
+)`);
 // What the page sent, by the id it gave it, so that a retry after a restart isn't typed in twice.
 // typing: begun, and unknown whether it got there (the server went away, or the machine did)
 db.exec(`create table if not exists sent_msgs (
@@ -611,6 +619,13 @@ export function separateNames() {
 }
 separateNames();
 
+export interface PendingDelete {
+  session_id: number;
+  worktree: string;
+  error: string;
+  at: number;
+}
+
 export const q = {
   userById: db.prepare<[number], UserRow>('select * from users where id = ?'),
   setPrefs: db.prepare<[string, number]>('update users set prefs = ? where id = ?'),
@@ -642,6 +657,10 @@ export const q = {
      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ),
   deleteSession: db.prepare('delete from sessions where id = ?'),
+  pendingDeletes: db.prepare<[], PendingDelete>('select * from session_deletes order by at'),
+  pendingDelete: db.prepare<[number], PendingDelete>('select * from session_deletes where session_id = ?'),
+  notePendingDelete: db.prepare('insert into session_deletes (session_id, worktree, error, at) values (?, ?, ?, ?) on conflict (session_id) do update set worktree = excluded.worktree, error = excluded.error'),
+  dropPendingDelete: db.prepare('delete from session_deletes where session_id = ?'),
   sentMsg: db.prepare<[number, string, number], { state: 'typing' | 'sent' }>('select state from sent_msgs where session_id = ? and client_id = ? and at > ?'),
   noteSentMsg: db.prepare('insert into sent_msgs (session_id, client_id, state, at) values (?, ?, ?, ?) on conflict (session_id, client_id) do update set state = excluded.state, at = excluded.at'),
   dropSentMsg: db.prepare('delete from sent_msgs where session_id = ? and client_id = ?'),

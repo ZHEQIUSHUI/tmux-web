@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { q, type UserRow } from './db.js';
+import { q, type SessionRow, type UserRow } from './db.js';
 import { accessOf, getLive, hub } from './sessions.js';
 import { readPage } from './transcript.js';
 import type { AgentStatus } from './screen.js';
@@ -24,6 +24,8 @@ export interface Notice {
   messageId?: string;
   /** Transcript byte offset fallback for jumping when messageId is not yet resolved. */
   offset?: number;
+  /** whose session it was, of one that is gone */
+  ownerId?: number;
 }
 
 const KEEP = 400;
@@ -114,6 +116,12 @@ hub.on('status', (id: number, status: AgentStatus) => {
   }
 });
 
+hub.on('deletedLater', (row: SessionRow, kept?: string) => {
+  const text = `机器恢复了，已接着删完${kept ? `。工作目录里有没提交的改动，或别的会话在用（也可能没能确认），已保留：${kept}` : ''}`;
+  console.log(`session ${row.id}: ${text}`);
+  push({ sessionId: row.id, ownerId: row.owner_id, kind: 'ended', title: '会话已删除', text });
+});
+
 hub.on('autoContinue', async (id: number, info: { prompt: string; attempt: number; maxRetries: number; apiError: string; beforeOffset?: number }) => {
   const count = info.maxRetries > 0 ? `第 ${info.attempt}/${info.maxRetries} 次` : `第 ${info.attempt} 次`;
   const afterOffset = typeof info.beforeOffset === 'number' ? info.beforeOffset : 0;
@@ -151,5 +159,5 @@ export function noticesFor(user: UserRow, after = 0, limit = KEEP): Notice[] {
 
 export function visible(user: UserRow, n: Notice): boolean {
   const row = q.sessionById.get(n.sessionId);
-  return !!row && accessOf(user, row) !== 'none';
+  return row ? accessOf(user, row) !== 'none' : n.ownerId === user.id;
 }

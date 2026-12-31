@@ -21,6 +21,9 @@ import {
   listExistingTmux,
   createSession,
   deleteSession,
+  dropRecord,
+  goingAway,
+  keepSession,
   canUseHost,
   deleteSessionsOf,
   getLive,
@@ -362,8 +365,21 @@ route('DELETE', '/_tw/api/sessions/:id', async (req, res, [id], url) => {
   const user = requireUser(req);
   const { row } = sessionFor(user, id, 'control');
   if (!canManageSession(user, row)) throw new HttpError(403, '只有创建者可以删除');
-  const removeWorktree = url.searchParams.get('removeWorktree') === '1';
-  await deleteSession(row.id, { removeWorktree });
+  // its machine won't come back: only the record here (of one already waiting to be deleted)
+  if (url.searchParams.get('recordOnly') === '1') await dropRecord(row.id);
+  else {
+    const keptWorktree = await deleteSession(row.id, { removeWorktree: url.searchParams.get('removeWorktree') === '1' });
+    return sendJson(req, res, 200, { ok: true, ...(keptWorktree ? { keptWorktree } : {}) });
+  }
+  sendJson(req, res, 200, { ok: true });
+});
+
+/** Not to be deleted after all. */
+route('POST', '/_tw/api/sessions/:id/keep', async (req, res, [id]) => {
+  const user = requireUser(req);
+  const { row } = sessionFor(user, id, 'control');
+  if (!canManageSession(user, row)) throw new HttpError(403, '只有创建者可以取消删除');
+  await keepSession(row.id);
   sendJson(req, res, 200, { ok: true });
 });
 
@@ -817,6 +833,7 @@ route('POST', '/_tw/api/sessions/:id/auto-continue/action', async (req, res, [id
 route('POST', '/_tw/api/sessions/:id/input', async (req, res, [id]) => {
   const { live } = sessionFor(requireUser(req), id, 'control');
   const { text, submit = true, now = false, clientMsgId } = await readJson(req);
+  if (goingAway(live.row.id)) throw new HttpError(409, '这个会话正在等待删除，没有发出去');
   if (typeof text !== 'string') throw new HttpError(400, 'text required');
   if (clientMsgId !== undefined && (typeof clientMsgId !== 'string' || clientMsgId.length > 128)) throw new HttpError(400, 'invalid clientMsgId');
   if (!live.alive) throw new HttpError(409, 'session 已停止');

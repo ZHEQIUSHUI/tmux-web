@@ -614,7 +614,7 @@ export function Sidebar(props: {
             {s.title ? ` · ${s.title}` : ''}
           </span>
         </span>
-        <span class="s-time">{ago(s.activityAt)}</span>
+        {s.deleting ? <span class="s-time undeleted">没删掉</span> : <span class="s-time">{ago(s.activityAt)}</span>}
       </button>
     </div>
   );
@@ -639,7 +639,7 @@ export function Sidebar(props: {
             `${AGENT_LABEL[s.agent]}${multiHost ? ` · ${s.host}` : ''}${s.owner !== me.username ? ` · ${s.owner}` : ''}${s.access === 'view' ? ' · 只读' : ''}`}
         </span>
       </span>
-      <span class="s-time">{ago(s.activityAt)}</span>
+      {s.deleting ? <span class="s-time undeleted">没删掉</span> : <span class="s-time">{ago(s.activityAt)}</span>}
     </button>
   );
   // each page has its own search box and, while searching, finds both kinds
@@ -877,7 +877,7 @@ export function MobileHome(props: {
           {s.title ? ` · ${s.title}` : ''}
         </span>
       </span>
-      {s.status !== 'idle' ? <span class={`m-pill ${s.status}`}>{STATUS_LABEL[s.status]}</span> : <span class="m-time">{ago(s.activityAt)}</span>}
+      {s.status !== 'idle' ? <span class={`m-pill ${s.status}`}>{s.deleting ? '没删掉' : STATUS_LABEL[s.status]}</span> : <span class="m-time">{ago(s.activityAt)}</span>}
     </button>
   );
   const count = (st: Status) => (sessions || []).filter((s) => s.status === st).length;
@@ -909,7 +909,7 @@ export function MobileHome(props: {
           )}
         </span>
       </span>
-      {s.status !== 'idle' ? <span class={`m-pill ${s.status}`}>{STATUS_LABEL[s.status]}</span> : <span class="m-time">{ago(s.activityAt)}</span>}
+      {s.status !== 'idle' ? <span class={`m-pill ${s.status}`}>{s.deleting ? '没删掉' : STATUS_LABEL[s.status]}</span> : <span class="m-time">{ago(s.activityAt)}</span>}
       <span class="m-chev">
         <Chevron open={false} />
       </span>

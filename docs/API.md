@@ -19,7 +19,8 @@
 | POST | `sessions` | 新建：`{agent: "claude"\|"codex"\|"agy"\|"bash", hostId, cwd, name?, args?, resumeId?, fork?, groupId?, share?}`。`resumeId` 可以是 Claude、Codex 或 AGY 的历史会话 id。`cwd` 省略或留空时使用 `~/workspace`（不存在会自动创建） |
 | PATCH | `sessions/:id` | 修改 `{name?, note?, groupId?, share?, agentMail?}`（有操作权限的人都能改 `note`） |
 | PUT | `sessions/:id/folder` | 放进你的某个文件夹：`{folderId \| null}` |
-| DELETE | `sessions/:id` | 删除（导入的 tmux 会话只是取消接管，原会话不会被关掉） |
+| DELETE | `sessions/:id` | 删除（导入的 tmux 会话只是取消接管，原会话不会被关掉）。机器连不上时返回 409（`code: "delete-pending"`）：没删掉，会话留在列表里（`deleting` 写着原因），机器恢复后自动接着删，那时目录里有没提交的改动就保留。`?recordOnly=1`：对没删掉的会话只移除记录，那台机器上的 agent 要自己去关 |
+| POST | `sessions/:id/keep` | 取消还没做完的删除，变回普通会话 |
 | POST | `sessions/:id/restart` | 重建整个 tmux 会话（导入的会话会迁移进 Banyan） |
 | POST | `sessions/:id/restart-agent` | 只重启 claude 或 agy 进程并接着原来的对话。有后台任务在跑时返回 409，带 `{force: true}` 可以强制重启。进程重新起来后才返回 |
 
@@ -41,7 +42,7 @@
 | GET | `sessions/:id/agy-usage` | AGY 账号额度（Gemini / Claude & GPT 的 5 小时与每周剩余/已用额度，每主机缓存 30 分钟） |
 | GET | `sessions/:id/image?off=<偏移>&n=<序号>&w=<宽度>` | 对话里嵌入的图片。消息里嵌入的 base64 图片会被替换成 `tw-img:<序号>`，`off` 是条目 `id` 的前半部分。带 `w` 时大图会压缩成适合这个宽度的 WebP |
 | GET | `sessions/:id/file-image?path=<路径>&w=<宽度>` | 主机上的图片文件（相对路径从会话的工作目录算起；工作目录以外的路径需要操作权限；最大 20MB）。`w` 同上 |
-| POST | `sessions/:id/input` | 发送文字并回车：`{text, submit?: true, now?: false}`；`now` 只对 Claude 会话有效，用 Ctrl+X Ctrl+S 立即插入对话而不是排队 |
+| POST | `sessions/:id/input` | 发送文字并回车：`{text, submit?: true, now?: false}`；`now` 只对 Claude 会话有效，用 Ctrl+X Ctrl+S 立即插入对话而不是排队。带上 `clientMsgId`（每条消息一个，重试时不变）就不会重复打进去，7 天内有效，服务重启也算；409 且 `code: "unsure"` 表示发送中途断了、不确定有没有发出，让用户看过对话再决定，要再发得换新编号 |
 | POST | `sessions/:id/keys` | 发送按键：`{keys: ["Escape"]}`。允许的键：Enter Escape Tab BTab Up Down Left Right Space BSpace C-c C-d C-l y n 1–9 |
 | POST | `sessions/:id/upload` | 上传文件（请求体是文件内容，文件名放在 `X-File-Name` 头里，需 URL 编码）。返回 `{path, rel, name, size}`，`rel` 是相对工作目录的路径 |
 | WS | `sessions/:id/term` | 终端：服务端发来的二进制帧是终端原始输出（第一帧是屏幕快照），文本帧是 JSON（`hello`/`size`/`pong`）。客户端发二进制帧是按键，文本帧是 `{type:"resize",cols,rows}` / `{type:"ping"}` |

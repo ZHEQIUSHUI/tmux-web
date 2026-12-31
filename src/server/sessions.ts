@@ -6,6 +6,7 @@ import { TmuxBackend } from './backend/tmux.js';
 import type { PaneStream, PaneTarget, SessionBackend } from './backend/types.js';
 import { getHost, mayHaveRun, shq, type Host } from './host.js';
 import { HttpError } from './http.js';
+import { sessionToken } from './session-token.js';
 import { SCROLLBACK, Screen, type AgentStatus, type Choices } from './screen.js';
 import { agyTranscript, claudeTranscript, codexThreadOf, codexTranscript, codexUserText, findAgyConversation, findCodexRollout } from './transcript.js';
 
@@ -224,6 +225,8 @@ export class LiveSession extends EventEmitter {
 
   /** Attach to the tmux session, (re)creating it if needed. */
   start(resume: boolean, fork = false): Promise<void> {
+    // also a page that opens it, or a retry: what is to go must not come back
+    if (goingAway(this.row.id)) return Promise.reject(new HttpError(409, WAITS_TO_GO));
     this.stopped = false;
     this.starting ??= this.doStart(resume, fork).finally(() => (this.starting = null));
     return this.starting;
@@ -1018,6 +1021,13 @@ export class LiveSession extends EventEmitter {
     return found.file;
   }
 
+  /** Could not be deleted: left alone until it can. */
+  awaitDelete(error: string) {
+    this.stop();
+    this.error = error;
+    this.setStatus('offline', '');
+  }
+
   stop() {
     this.stopped = true;
     this.clearAcTimers();
@@ -1070,6 +1080,7 @@ export function sessionView(user: UserRow) {
   const owners = new Map(q.users.all().map((u) => [u.id, u.username]));
   const hostNames = new Map(q.hosts.all().map((h) => [h.id, h.name]));
   const waitingMail = new Map<number, number>();
+  const waiting = new Map(q.pendingDeletes.all().map((d) => [d.session_id, { error: d.error, at: d.at }]));
   for (const m of q.mailPending.all()) if (m.to_id) waitingMail.set(m.to_id, (waitingMail.get(m.to_id) ?? 0) + 1);
   return q.sessions
     .all()
@@ -1099,6 +1110,8 @@ export function sessionView(user: UserRow) {
       tmux: row.adopted ? `${row.tmux_socket === 'default' ? '' : `-L ${row.tmux_socket} `}${row.tmux_name}` : null,
       access,
       status: live.get(row.id)?.status ?? 'dead',
+      /** should be gone, but its machine is away: why, and since when */
+      deleting: waiting.get(row.id),
       activityAt: live.get(row.id)?.activityAt || row.created_at,
       title: live.get(row.id)?.title || '',
     }));
@@ -1246,12 +1259,19 @@ export async function restoreAll() {
   for (const row of q.sessions.all()) {
     const s = new LiveSession(row);
     live.set(row.id, s);
+    const pending = q.pendingDelete.get(row.id);
+    if (pending) {
+      s.awaitDelete(pending.error);
+      continue;
+    }
     s.start(true).catch((e) => {
       console.error(`session ${row.id} failed to start:`, e.message);
       s.error = e.message;
       s.status = 'dead';
     });
   }
+  void finishDeletes();
+  setInterval(() => void finishDeletes(), 60_000).unref();
 }
 
 /**
@@ -1435,6 +1455,7 @@ export async function createSession(
 export async function restartSession(id: number, newArgs?: string) {
   const s = live.get(id);
   if (!s) return;
+  if (goingAway(id)) throw new HttpError(409, WAITS_TO_GO);
   // Sync the active conversation ID before killing tmux so AGY/Codex/Claude always resume the same conversation.
   await s.syncAgentSession().catch(() => {});
   if (newArgs !== undefined) {
@@ -1448,32 +1469,97 @@ export async function restartSession(id: number, newArgs?: string) {
   hub.emit('list');
 }
 
+const WAITS_TO_GO = '这个会话没删掉，正在等机器恢复后接着删。要继续用它，先取消删除';
+const deletions = new Map<number, Promise<string | undefined>>();
+/** Being deleted, or waiting for its machine to come back for that. */
+export const goingAway = (id: number) => deletions.has(id) || !!q.pendingDelete.get(id);
+
 /**
  * `removeWorktree`: true deletes its worktree whatever is in it, 'clean' only if nothing would be lost.
  * Returns the worktree that was therefore left in place, if any.
+ *
+ * Only once its program is known to have ended does it leave the list. If that can't be made sure of (its
+ * machine is away) this throws, and it is tried again until it works: see finishDeletes.
  */
-export async function deleteSession(id: number, opts?: { removeWorktree?: boolean | 'clean' }): Promise<string | undefined> {
+export function deleteSession(id: number, opts?: { removeWorktree?: boolean | 'clean' }): Promise<string | undefined> {
+  let p = deletions.get(id);
+  if (!p) {
+    p = endAndForget(id, opts?.removeWorktree || false).finally(() => deletions.delete(id));
+    deletions.set(id, p);
+  }
+  return p;
+}
+
+async function endAndForget(id: number, removeWorktree: boolean | 'clean'): Promise<string | undefined> {
   const row = q.sessionById.get(id);
-  const hostId = row?.host_id;
+  if (!row) return;
   const s = live.get(id);
-  const host = s?.host ?? (hostId !== undefined ? getHost(hostId) : null);
-  const adopted = s ? s.adopted : !!row?.adopted;
-  if (s) {
-    s.stop();
-    // an adopted session belongs to the user's own tmux: just stop watching it
-    if (s.host && !s.adopted) await backend.kill(s.target).catch(() => {});
-    live.delete(id);
-  }
-  q.deleteSession.run(id);
+  const pending = q.pendingDelete.get(id);
+  // what was true of the directory when it was chosen may not be by now
+  const worktree = pending ? (pending.worktree || removeWorktree) && 'clean' : removeWorktree;
+  s?.stop();
   let kept: string | undefined;
-  if (opts?.removeWorktree && !adopted && host && row?.cwd) {
-    if (opts.removeWorktree === 'clean') {
-      if (!(await removeCleanWorktree(host, row.cwd))) kept = row.cwd;
-    } else await removeGitWorktree(host, row.cwd).catch(() => {});
+  // an adopted session belongs to the user's own tmux: just stop watching it
+  if (!row.adopted) {
+    const where = q.hostById.get(row.host_id)?.name ?? '它的机器';
+    let host: Host;
+    try {
+      host = await readyHost(row.host_id);
+      if ((await backend.end(paneOf(row, host), sessionToken(row), !pending)) === 'unsure') throw new Error('那里有同名的 tmux 会话，认不出是不是它，没有动');
+    } catch (e: any) {
+      const away = e instanceof HostDown || e.ssh;
+      const error = `没删掉：${away ? `「${where}」连不上` : `在「${where}」上没关掉它`}，agent 可能还在跑（${String(e.message).trim().slice(0, 200)}）`;
+      q.notePendingDelete.run(id, worktree ? 'clean' : '', error, Date.now());
+      s?.awaitDelete(error);
+      hub.emit('list');
+      throw new HttpError(409, `${error}。它还在列表里，机器恢复后会自动接着删`, 'delete-pending');
+    }
+    if (worktree && row.cwd) {
+      const used = pending && q.sessions.all().some((o) => o.id !== id && o.host_id === row.host_id && (o.cwd === row.cwd || o.cwd.startsWith(`${row.cwd}/`)));
+      if (worktree === 'clean') {
+        if (used || !(await removeCleanWorktree(host, row.cwd))) kept = row.cwd;
+      } else await removeGitWorktree(host, row.cwd).catch(() => {});
+    }
   }
-  if (hostId !== undefined) clearHistoryCaches(hostId);
-  hub.emit('list');
+  if (pending) hub.emit('deletedLater', row, kept);
+  forget(row);
   return kept;
+}
+
+function forget(row: SessionRow) {
+  live.get(row.id)?.stop();
+  live.delete(row.id);
+  q.deleteSession.run(row.id);
+  clearHistoryCaches(row.host_id);
+  hub.emit('list');
+}
+
+/** Go on with the deletes that had to wait for their machine. */
+export async function finishDeletes() {
+  await Promise.all(q.pendingDeletes.all().map((d) => deleteSession(d.session_id).catch(() => {})));
+}
+
+/** One still waiting, and not being worked on at this moment. */
+async function waitingDelete(id: number): Promise<SessionRow> {
+  await deletions.get(id)?.catch(() => {});
+  const row = q.sessionById.get(id);
+  if (!row) throw new HttpError(409, '已经删掉了');
+  if (!q.pendingDelete.get(id)) throw new HttpError(409, '它没有在等待删除');
+  return row;
+}
+
+/** Changed their mind: an ordinary session again. */
+export async function keepSession(id: number) {
+  await waitingDelete(id);
+  q.dropPendingDelete.run(id);
+  const s = live.get(id);
+  void s?.start(true).catch((e) => Object.assign(s, { error: e.message, status: 'dead' }));
+  hub.emit('list');
+}
+
+/** The machine won't come back: only our record goes. Whatever still runs there is the person's to end. */
+export async function dropRecord(id: number) {
+  forget(await waitingDelete(id));
 }
 
 export function updateSessionAutoContinue(id: number, patch: unknown): AutoContinueConfig | null {
@@ -1501,7 +1587,9 @@ export function updateSession(id: number, patch: { name?: string; groupId?: numb
 }
 
 export async function deleteSessionsOf(userId: number) {
-  for (const row of q.sessions.all().filter((r) => r.owner_id === userId)) await deleteSession(row.id);
+  const left: string[] = [];
+  for (const row of q.sessions.all().filter((r) => r.owner_id === userId)) await deleteSession(row.id).catch(() => left.push(row.name));
+  if (left.length) throw new HttpError(409, `这些会话没删掉，机器连不上，agent 可能还在跑：${left.join('、')}。机器恢复后会接着删，删完再来删用户；机器不会回来的，在会话里选「只移除记录」`);
 }
 
 // ---------- adopting existing tmux sessions ----------

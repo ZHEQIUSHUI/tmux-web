@@ -2367,7 +2367,7 @@ export function ChatView({
         </div>
       )}
       {!online && <div class="banner">连接中断，正在重连…</div>}
-      {online && state.status === 'offline' && <div class="banner error">主机离线{state.error ? `：${state.error}` : ''}，恢复后会自动重连</div>}
+      {online && state.status === 'offline' && !session.deleting && <div class="banner error">主机离线{state.error ? `：${state.error}` : ''}，恢复后会自动重连</div>}
       {state.autoContinue && (state.autoContinue.nextAt || state.autoContinue.paused) && (
         <div class="banner ac-banner">
           <div class="ac-banner-text">

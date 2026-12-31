@@ -2,8 +2,9 @@ import crypto from 'node:crypto';
 import { config } from './config.js';
 import { db, instanceId, q, type Agent, type MailRow, type PeerRow, type SessionRow } from './db.js';
 import type { Host } from './host.js';
-import { backend, getLive, hub, mailUnread, type LiveSession } from './sessions.js';
+import { backend, getLive, goingAway, hub, mailUnread, type LiveSession } from './sessions.js';
 import { push } from './notify.js';
+import { sessionOfToken, sessionToken } from './session-token.js';
 import { TW_SCRIPT } from './mail-cli.js';
 import { projectBudgetPause } from './projects.js';
 import { codexTranscript, readFull, readPage, readTalk, searchLog, type ChatItem } from './transcript.js';
@@ -36,25 +37,7 @@ export class MailError extends Error {
 
 // ---------- who is sending ----------
 
-const key = (() => {
-  db.prepare("insert or ignore into meta (key, value) values ('mail_key', ?)").run(crypto.randomBytes(32).toString('hex'));
-  return (db.prepare("select value from meta where key = 'mail_key'").get() as { value: string }).value;
-})();
-const sign = (row: SessionRow) => crypto.createHmac('sha256', key).update(`${row.id}:${row.created_at}`).digest('hex').slice(0, 40);
-
-/** What a session shows to say which one it is; kept as an option of its tmux session, where only its own user can read it. */
-export const sessionToken = (row: SessionRow) => `${row.id}.${sign(row)}`;
-
-export function sessionOfToken(token: string): SessionRow | null {
-  const [id, mac] = token.split('.');
-  const row = q.sessionById.get(Number(id) || 0);
-  if (!row || !mac) return null;
-  const want = Buffer.from(sign(row));
-  const got = Buffer.from(mac);
-  if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;
-  const owner = q.userById.get(row.owner_id);
-  return owner && !owner.disabled ? row : null;
-}
+export { sessionOfToken, sessionToken };
 
 /**
  * Codex's commands only know their conversation: the session on the same host that has it open.
@@ -272,6 +255,7 @@ export function send(from: Sender, to: string, text: string, opts: SendOptions =
   if (row) {
     if (from.row?.id === row.id) throw new MailError(400, '这是你自己的会话');
     if (row.agent === 'bash') throw new MailError(409, `「${row.name}」是普通终端，不是 agent，不能发消息`);
+    if (goingAway(row.id)) throw new MailError(409, `「${row.name}」正在等待删除（它的机器连不上），不能再收消息`);
     if (!row.agent_mail) throw new MailError(403, `「${row.name}」不接收其他 agent 的消息（用户关掉了）`);
   } else if (!far) throw new MailError(404, `没有叫「${to.trim()}」的会话，运行 tw list 看看有哪些`);
   const who = from.peer ? `p${from.peer.id}/${from.label}` : from.row ? `s${from.row.id}` : `u${from.ownerId}`;

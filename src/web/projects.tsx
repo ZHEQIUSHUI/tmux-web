@@ -2153,9 +2153,9 @@ const missed = tell.length - res.sent - res.same;
     setRemoving(true);
     try {
       const q = removeSessionToo ? '?deleteSession=1' : '';
-      const { keptWorktrees, ...updated } = await api<ProjectDetail & { keptWorktrees?: string[] }>('DELETE', `/_tw/api/projects/${projectId}/members/${removeTarget.id}${q}`);
+      const { keptWorktrees, notDeleted, ...updated } = await api<ProjectDetail & { keptWorktrees?: string[]; notDeleted?: string[] }>('DELETE', `/_tw/api/projects/${projectId}/members/${removeTarget.id}${q}`);
       setDetail(updated);
-      tellKept(keptWorktrees);
+      tellKept(keptWorktrees, notDeleted);
       setRemoveTarget(null);
       setRemoveSessionToo(false);
       onChanged?.();
@@ -2171,9 +2171,9 @@ const missed = tell.length - res.sent - res.same;
     setDeleting(true);
     try {
       const q = deleteSessions ? '?deleteSessions=1' : '';
-      const { keptWorktrees } = await api<{ ok: true; keptWorktrees?: string[] }>('DELETE', `/_tw/api/projects/${projectId}${q}`);
+      const { keptWorktrees, notDeleted } = await api<{ ok: true; keptWorktrees?: string[]; notDeleted?: string[] }>('DELETE', `/_tw/api/projects/${projectId}${q}`);
       setDeleteOpen(false);
-      tellKept(keptWorktrees);
+      tellKept(keptWorktrees, notDeleted);
       onChanged?.();
       onDeleted();
     } catch (e: any) {
@@ -2895,7 +2895,8 @@ const missed = tell.length - res.sent - res.same;
 
 // ---------------- Worktrees of members about to be deleted ----------------
 
-function tellKept(dirs?: string[]) {
+function tellKept(dirs?: string[], notDeleted?: string[]) {
+  if (notDeleted?.length) alert(`这些会话还没删掉：\n\n${notDeleted.join('\n')}`);
   if (dirs?.length) alert(`下面的工作目录里有没提交的改动（或没能确认），已保留，没有删除：\n\n${dirs.join('\n')}`);
 }
 

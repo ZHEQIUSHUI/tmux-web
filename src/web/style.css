@@ -8276,3 +8276,17 @@ input::-webkit-date-and-time-value {
   margin: 0;
   text-align: left;
 }
+.del-pending {
+  display: grid;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+.del-pending > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.s-time.undeleted {
+  color: var(--danger);
+}

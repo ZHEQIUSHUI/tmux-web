@@ -119,7 +119,7 @@ export function SessionPane({
         <div class="title">
           <span class="t-name">{session.name}</span>
           <span class="t-sub">
-            <span class={`dot ${session.status}`} /> {STATUS_LABEL[session.status]}
+            <span class={`dot ${session.status}`} /> {session.deleting ? '没删掉' : STATUS_LABEL[session.status]}
             {narrow ? '' : ` · ${session.host}:${session.cwd}`}
           </span>
         </div>
@@ -155,6 +155,7 @@ export function SessionPane({
           </button>
         )}
       </header>
+      {session.deleting && <DeletePending session={session} />}
       {tab === 'chat' && (
         <ChatView
           key={session.id}
@@ -186,6 +187,61 @@ export function SessionPane({
       {tab === 'preview' && <PreviewView key={session.id} session={session} onInsert={session.access === 'control' && session.agent !== 'bash' ? insert : undefined} />}
       {settings && <SessionSettings me={me} session={session} folders={folders} onClose={() => setSettings(false)} />}
     </section>
+  );
+}
+
+/** Over a session that could not be deleted: why, and what can be done about it. */
+function DeletePending({ session }: { session: SessionInfo }) {
+  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [err, setErr] = useState('');
+  const act = async (method: string, path: string) => {
+    if (busy) return;
+    setBusy(true);
+    setErr('');
+    try {
+      await api(method, `/_tw/api/sessions/${session.id}${path}`);
+    } catch (e: any) {
+      if (e.code !== 'delete-pending') setErr(e.message); // that one is what is shown already
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div class="del-pending" role="status">
+      {asking ? (
+        <p>只移除这里的记录？「{session.host}」上的 agent 可能还在跑，之后要你自己去那台机器上关掉。</p>
+      ) : (
+        <p>{session.deleting!.error}。机器恢复后会自动接着删；在那之前它不收消息，也不会执行定时任务。</p>
+      )}
+      {err && <p class="error">{err}</p>}
+      {session.canManage && (
+        <div class="row-actions">
+          {asking ? (
+            <>
+              <button class="danger" disabled={busy} onClick={() => act('DELETE', '?recordOnly=1')}>
+                确认移除记录
+              </button>
+              <button disabled={busy} onClick={() => setAsking(false)}>
+                返回
+              </button>
+            </>
+          ) : (
+            <>
+              <button disabled={busy} onClick={() => act('POST', '/keep')}>
+                取消删除
+              </button>
+              <button disabled={busy} onClick={() => act('DELETE', '')}>
+                {busy ? '处理中…' : '再试一次'}
+              </button>
+              <button class="danger" disabled={busy} onClick={() => setAsking(true)}>
+                只移除记录
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -520,7 +520,8 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
     setBusy(true);
     setErr('');
     try {
-      await api('DELETE', `/_tw/api/sessions/${session.id}${wtInfo && removeWt ? '?removeWorktree=1' : ''}`);
+      const { keptWorktree } = await api<{ keptWorktree?: string }>('DELETE', `/_tw/api/sessions/${session.id}${wtInfo && removeWt ? '?removeWorktree=1' : ''}`);
+      if (keptWorktree) alert(`工作目录里有没提交的改动（或没能确认），已保留：${keptWorktree}`);
       location.hash = '';
       onClose();
     } catch (e: any) {
