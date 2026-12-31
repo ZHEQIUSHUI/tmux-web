@@ -9,7 +9,7 @@ import { db, q, type SessionRow } from '../src/server/db.js';
 import { forgetHost } from '../src/server/host.js';
 import { send, sessionToken } from '../src/server/mail.js';
 import { noticesFor } from '../src/server/notify.js';
-import { deleteSession, deleteSessionsOf, dropRecord, finishDeletes, keepSession, LiveSession, sessionView } from '../src/server/sessions.js';
+import { backend, deleteSession, deleteSessionsOf, dropRecord, finishDeletes, keepSession, LiveSession, sessionView } from '../src/server/sessions.js';
 
 const owner = Number(db.prepare("insert into users (username, password_hash, created_at) values ('del', 'x', 1)").run().lastInsertRowid);
 let n = 0;
@@ -137,4 +137,16 @@ test('a user whose sessions could not be deleted stays too; with the machine the
   back(row);
   await deleteSessionsOf(other);
   assert.ok(!q.sessionById.get(row.id));
+});
+
+test('the terminal server is just going, its last session having ended: asked again, not taken for a failure', async () => {
+  const answers = ['server exited unexpectedly', 'lost server', 'no server running on /tmp/x'];
+  let asked = 0;
+  const host = { exec: async () => Promise.reject(Object.assign(new Error(answers[Math.min(asked++, 2)]), { code: 1 })) };
+  assert.equal(await backend.end({ name: 'tw-1', socket: 'x', host: host as any }, 't', true), 'gone');
+  assert.equal(asked, 3);
+  // it keeps saying so: then it is not known
+  answers[2] = answers[0];
+  asked = 0;
+  await assert.rejects(() => backend.end({ name: 'tw-1', socket: 'x', host: host as any }, 't', true), /server exited/);
 });

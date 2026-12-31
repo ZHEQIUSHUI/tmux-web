@@ -182,19 +182,25 @@ export class TmuxBackend implements SessionBackend {
 
   async end(t: PaneTarget, token: string, trusting: boolean) {
     const none = (e: any) => !e.ssh && e.code !== -1 && (e.code === 127 || /no server running|can't find session|error connecting to .*\((No such file or directory|Connection refused)\)/.test(e.message));
-    let list: string;
-    try {
-      list = await run(t, ['list-sessions', '-F', '#{session_id}|#{@tw_session}|#{session_name}']);
-    } catch (e) {
-      if (none(e)) return 'gone';
-      throw e;
+    let list = '';
+    for (let tries = 1; ; tries++) {
+      try {
+        list = await run(t, ['list-sessions', '-F', '#{session_id}|#{@tw_session}|#{session_name}']);
+        break;
+      } catch (e: any) {
+        if (none(e)) return 'gone';
+        // it was just ending, with its last session: a moment later it says plainly that it is not there
+        if (e.ssh || tries === 5 || !/server exited|lost server/.test(e.message)) throw e;
+        await new Promise((r) => setTimeout(r, 100 * tries));
+      }
     }
     const [id, theirs] = list.split('\n').map((l) => l.split('|')).find((f) => f.slice(2).join('|') === t.name) ?? [];
     if (!id || (theirs && theirs !== token)) return 'gone';
     if (!theirs && !trusting) return 'unsure';
     // by its id: the name could go to another one in between
     await run(t, ['kill-session', '-t', id]).catch((e) => {
-      if (!none(e)) throw e;
+      // the server may go with its last session before it has answered
+      if (!none(e) && (e.ssh || !/server exited|lost server/.test(e.message))) throw e;
     });
     return 'gone';
   }
