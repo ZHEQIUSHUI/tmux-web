@@ -227,9 +227,15 @@ export class LiveSession extends EventEmitter {
   start(resume: boolean, fork = false): Promise<void> {
     // also a page that opens it, or a retry: what is to go must not come back
     if (goingAway(this.row.id)) return Promise.reject(new HttpError(409, WAITS_TO_GO));
+    if (!q.sessionById.get(this.row.id)) return Promise.reject(new HttpError(404, '会话已经删掉了'));
     this.stopped = false;
     this.starting ??= this.doStart(resume, fork).finally(() => (this.starting = null));
     return this.starting;
+  }
+
+  /** Nothing is being started any more. */
+  async settled() {
+    await this.starting?.catch(() => {});
   }
 
   private async doStart(resume: boolean, fork = false) {
@@ -245,7 +251,9 @@ export class LiveSession extends EventEmitter {
         resume = true;
         hub.emit('list');
       }
-      if (!(await backend.has(t))) {
+      const there = await backend.has(t);
+      if (this.stopped) return;
+      if (!there) {
         await backend.create(t, {
           cwd: this.row.cwd,
           command: agentCommand(this.row, resume, fork),
@@ -254,6 +262,7 @@ export class LiveSession extends EventEmitter {
           term: host.status.term || 'screen-256color',
         });
       }
+      if (this.stopped) return;
       this.retries = 0;
       this.error = '';
       this.attach(t);
@@ -1464,7 +1473,9 @@ export async function restartSession(id: number, newArgs?: string) {
   }
   s.stop();
   if (s.host) await backend.kill(s.target).catch(() => {});
-  s.row = q.sessionById.get(id)!;
+  const row = q.sessionById.get(id);
+  if (!row) throw new HttpError(404, '会话已经删掉了');
+  s.row = row;
   await s.start(true);
   hub.emit('list');
 }
@@ -1497,6 +1508,9 @@ async function endAndForget(id: number, removeWorktree: boolean | 'clean'): Prom
   const pending = q.pendingDelete.get(id);
   // what was true of the directory when it was chosen may not be by now
   const worktree = pending ? (pending.worktree || removeWorktree) && 'clean' : removeWorktree;
+  s?.stop();
+  // a restart may be about to make its tmux session: only after that is there certainly nothing more to end
+  await s?.settled();
   s?.stop();
   let kept: string | undefined;
   // an adopted session belongs to the user's own tmux: just stop watching it
