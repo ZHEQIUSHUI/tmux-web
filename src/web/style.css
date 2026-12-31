@@ -7382,7 +7382,7 @@ button.danger-link {
 .rf-note {
   margin: 0 0 10px;
 }
-.fill > .rf-msg {
+.fill > :is(.rf-msg, .rf-none) {
   margin: 20px 28px;
 }
 .md-img.rf-image,
@@ -7457,6 +7457,114 @@ button.danger-link {
   height: calc(var(--app-h, 100dvh) - 170px);
   min-height: 320px;
 }
+/* Word, Excel, PowerPoint (office-view.tsx) */
+.fv-file > :is(.of-doc, .of-book) {
+  margin: 12px;
+}
+.of-words img {
+  max-width: min(100%, 720px);
+  height: auto;
+}
+.of-words table {
+  max-width: 100%;
+}
+.of-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+}
+.of-tabs button {
+  flex: none;
+  padding: 7px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.of-tabs button.on {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+.of-book th {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  color: var(--dim);
+  font-weight: 400;
+  text-align: center;
+}
+.of-slide {
+  height: 100%;
+  overflow: hidden;
+  color: #000;
+}
+.of-slide > div {
+  position: relative;
+  transform-origin: 0 0;
+}
+.of-item {
+  position: absolute;
+}
+.of-item > :is(svg, .of-fill, .of-pic, .of-note, .of-text) {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+}
+.of-item > svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.of-pic {
+  overflow: hidden;
+}
+.of-pic img {
+  position: absolute;
+  max-width: none;
+}
+.of-note {
+  display: grid;
+  place-items: center;
+  border: 1px dashed #999;
+  background: #f4f4f4;
+  color: #666;
+  font-size: 18px;
+}
+.of-text {
+  display: flex;
+  flex-direction: column;
+}
+.of-text.at-ctr {
+  justify-content: center;
+}
+.of-text.at-b {
+  justify-content: flex-end;
+}
+.of-item p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.of-text[style*='pre'] p {
+  white-space: pre;
+}
+.of-bullet {
+  display: inline-block;
+  text-indent: 0;
+}
+.of-item table {
+  background: none;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.of-item td {
+  padding: 4px 9px;
+  border: 1px solid;
+  vertical-align: middle;
+}
 .pdfv {
   flex: 1;
   min-height: 0;
@@ -7490,6 +7598,10 @@ button.danger-link {
 }
 .pdf-gap {
   flex: 1;
+}
+.pdf-hint {
+  margin: 0;
+  padding: 4px 12px;
 }
 .pdf-pct {
   min-width: 4em;

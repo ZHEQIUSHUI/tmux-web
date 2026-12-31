@@ -136,6 +136,10 @@ export function RichFile({
       );
     case 'pdf':
       return <Pdf api={api} path={path} rev={rev} total={got.total} other={other} />;
+    case 'docx':
+    case 'xlsx':
+    case 'pptx':
+      return <Office api={api} path={path} rev={rev} total={got.total} kind={pick.view} cell={cell} other={other} />;
     case 'table': {
       const [head, ...rows] = table!.rows;
       const limits = [table!.more || cut ? `前 ${rows.length} 行` : '', table!.wide ? `前 ${MAX_COLS} 列` : ''].filter(Boolean).join('、');
@@ -182,23 +186,28 @@ export function RichFile({
   }
 }
 
-/** pdf.js is big: fetched the first time a PDF is opened. */
-let viewer: Promise<typeof import('./pdf-view')> | null = null;
-function Pdf(props: { api: string; path: string; rev: number; total: number; other: (why: string, more?: string) => any }) {
-  const [mod, setMod] = useState<typeof import('./pdf-view') | null>(null);
-  const [err, setErr] = useState('');
-  useEffect(() => {
-    let gone = false;
-    viewer ??= import('./pdf-view');
-    viewer.then(
-      (m) => !gone && setMod(m),
-      () => {
-        viewer = null;
-        if (!gone) setErr('PDF 阅读器没有加载成功，刷新页面再试。');
-      },
-    );
-    return () => void (gone = true);
-  }, []);
-  if (err) return props.other(err);
-  return mod ? <mod.PdfView {...props} /> : <p class="dim rf-msg">读取中…</p>;
+type Props = { api: string; path: string; rev: number; total: number; other: (why: string, more?: string) => any };
+/** A viewer that is big: fetched the first time such a file is opened. */
+function later<P extends Props>(load: () => Promise<(p: P) => any>) {
+  let viewer: Promise<(p: P) => any> | null = null;
+  return (props: P) => {
+    const [View, setView] = useState<((p: P) => any) | null>(null);
+    const [err, setErr] = useState(false);
+    useEffect(() => {
+      let gone = false;
+      viewer ??= load();
+      viewer.then(
+        (v) => !gone && setView(() => v),
+        () => {
+          viewer = null;
+          if (!gone) setErr(true);
+        },
+      );
+      return () => void (gone = true);
+    }, []);
+    if (err) return props.other('阅读器没有加载成功，刷新页面再试。');
+    return View ? <View {...props} /> : <p class="dim rf-msg">读取中…</p>;
+  };
 }
+const Pdf = later<Props>(async () => (await import('./pdf-view')).PdfView);
+const Office = later<Props & { kind: 'docx' | 'xlsx' | 'pptx'; cell: typeof cell }>(async () => (await import('./office-view')).OfficeView);

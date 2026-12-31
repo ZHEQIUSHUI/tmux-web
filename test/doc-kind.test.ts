@@ -11,7 +11,7 @@ test('a file is shown by its ending when its content agrees', () => {
   for (const [f, head, view] of [
     ['a.PNG', PNG, 'image'], ['a.svg', b('<?xml version="1.0"?><svg xmlns="x">'), 'image'], ['a.pdf', b('%PDF-1.7\n'), 'pdf'], ['a.csv', b('a,b'), 'table'], ['a.tsv', b('a\tb'), 'table'],
     ['a.mp4', MP4, 'video'], ['a.m4a', MP4, 'audio'], ['a.mp3', b('ID3xx'), 'audio'], ['a.html', b('<p>x'), 'html'], ['a.json', b('{}'), 'text'], ['a.log', b('x'), 'text'], ['Makefile', b('all:'), 'text'],
-    ['a.docx', ZIP, 'none'], ['a.xls', new Uint8Array([0xd0, 0xcf]), 'none'], ['a.zip', ZIP, 'none'], ['a.heic', PNG, 'none'],
+    ['a.docx', ZIP, 'docx'], ['a.xls', new Uint8Array([0xd0, 0xcf]), 'none'], ['a.zip', ZIP, 'none'], ['a.heic', PNG, 'none'],
   ] as const) assert.deepEqual(pickView(f, head), { view, note: '' }, f);
   assert.equal(viewOf('x/a.csv'), 'table');
   assert.deepEqual(pickView('a.md', new Uint8Array()), { view: 'text', note: '' });

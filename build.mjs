@@ -24,7 +24,7 @@ const serverOptions = {
 const workerFiles = {
   name: 'worker',
   setup(build) {
-    build.onResolve({ filter: /^worker:/ }, (a) => ({ path: 'worker.mjs', namespace: 'worker', pluginData: path.resolve(a.resolveDir, a.path.slice(7)) }));
+    build.onResolve({ filter: /^worker:/ }, (a) => ({ path: `${path.basename(a.path, '.ts')}.mjs`, namespace: 'worker', pluginData: path.resolve(a.resolveDir, a.path.slice(7)) }));
     build.onLoad({ filter: /.*/, namespace: 'worker' }, async (a) => {
       const { target, minify } = webOptions;
       const r = await esbuild.build({ entryPoints: [a.pluginData], bundle: true, format: 'esm', target, minify, write: false, metafile: true, logLevel: 'warning' });
@@ -118,6 +118,7 @@ for (const d of ['cmaps', 'standard_fonts', 'iccs', 'wasm'])
   fs.cpSync(path.join('node_modules/pdfjs-dist', d), path.join(webOut, '_tw', 'pdfjs', d), { recursive: true, filter: (f) => !/quickjs/i.test(f) });
 
 fs.cpSync('node_modules/pdfjs-dist/LICENSE', path.join(webOut, '_tw', 'pdfjs', 'LICENSE'));
+for (const p of ['mammoth', 'fflate', '@xmldom/xmldom']) fs.cpSync(path.join('node_modules', p, 'LICENSE'), path.join(webOut, '_tw', 'licenses', `${p.split('/').pop()}.txt`));
 
 if (watch) {
   const webPlugin = {

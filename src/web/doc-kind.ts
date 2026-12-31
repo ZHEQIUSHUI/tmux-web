@@ -2,7 +2,7 @@ import { classifyPath, extensionOf } from './attachment';
 
 // What a file is shown as. The ending says what it is meant to be, its first bytes whether it is.
 
-export type DocView = 'image' | 'audio' | 'video' | 'pdf' | 'table' | 'html' | 'text' | 'none';
+export type DocView = 'image' | 'audio' | 'video' | 'pdf' | 'table' | 'html' | 'docx' | 'xlsx' | 'pptx' | 'text' | 'none';
 
 /** the picture types the server hands out (see IMAGE_TYPES there) */
 const SHOWN_IMAGE = /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i;
@@ -15,6 +15,9 @@ export function viewOf(path: string): DocView {
   if (kind === 'audio' || kind === 'video' || kind === 'pdf') return kind;
   if (ext === 'csv' || ext === 'tsv') return 'table';
   if (ext === 'html' || ext === 'htm') return 'html';
+  // the same files with macros (never run) or as templates
+  const office = /^(doc|xls|ppt|dot|xlt|pot|pps)[xm]$/.test(ext) && ({ d: 'docx', x: 'xlsx', p: 'pptx' } as const)[ext[0] as 'd' | 'x' | 'p'];
+  if (office) return office;
   if (kind === 'archive' || kind === 'document' || kind === 'sheet' || kind === 'slides') return 'none';
   return 'text';
 }
@@ -81,6 +84,9 @@ export function pickView(path: string, head: Uint8Array): { view: DocView; note:
   } else if (want === 'audio' || want === 'video') {
     // too many kinds to know them all: the player says so when it can't
     if (is === 'media' || is === 'binary') return { view: want, note: '' };
+  } else if (want === 'docx' || want === 'xlsx' || want === 'pptx') {
+    // one with a password is not a zip: the viewer says so
+    if (is === 'zip' || (head[0] === 0xd0 && head[1] === 0xcf)) return { view: want, note: '' };
   } else if (want === 'pdf') {
     if (is === 'pdf') return { view: 'pdf', note: '' };
   } else if (is === 'text') return { view: want, note: '' };

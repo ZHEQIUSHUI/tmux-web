@@ -339,7 +339,7 @@ function Reader({ detail, doc, onClose, onTakeOff }: { detail: ProjectDetail; do
         )}
       </header>
       <PinchZoom of={doc.path} />
-      <div class={`doc-body${view === 'pdf' || view === 'html' ? ' fill' : ''}`} ref={body} tabIndex={-1}>
+      <div class={`doc-body${view === 'pdf' || view === 'html' || view === 'pptx' ? ' fill' : ''}`} ref={body} tabIndex={-1}>
         {doc.missing ? (
           <p class="error">文件不在了，可能被移动或删除。</p>
         ) : (
