@@ -171,7 +171,6 @@
 .proj-roster-dir {
   overflow-wrap: anywhere;
 }
-.proj-no-limit,
 .proj-modal p.warn {
   color: var(--waiting);
 }
@@ -319,38 +318,6 @@
   flex-wrap: wrap;
 }
 
-.proj-guard-box {
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  overflow: hidden;
-}
-.proj-guard-toggle {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 9px 12px;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.proj-guard-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--dim);
-}
-.proj-guard-fields {
-  padding: 10px 12px 12px;
-  border-top: 1px solid var(--line);
-  background: color-mix(in srgb, var(--side) 45%, var(--panel));
-}
 .proj-modal-foot {
   display: flex;
   justify-content: flex-end;
@@ -424,9 +391,6 @@
   font-size: 12.5px;
   border-bottom: 1px solid var(--line);
   background: color-mix(in srgb, var(--waiting) 10%, var(--panel));
-}
-.proj-banner.warn {
-  background: color-mix(in srgb, var(--danger) 9%, var(--panel));
 }
 .proj-banner-text {
   flex: 1;

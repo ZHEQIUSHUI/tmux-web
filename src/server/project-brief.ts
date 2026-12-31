@@ -7,6 +7,10 @@ import { devLimitOf, dutiesOf, DUTY_ZH, HIREABLE, keeperOf, leadOf, rolesOf, SUB
 
 export const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
+/** How members write to each other: nothing else holds them back, there is no limit. */
+export const TALK =
+  '- 给队友发消息：只发对方必须知道、或需要对方做事的内容，只发给需要的人，一次说全；不发客套、确认收到和重复的进展。不需要回复就写明「不用回」，收到不用回的就不回。每条都会消耗对方的额度';
+
 // ---------- onboarding prompt builder ----------
 
 /** What a member may do and whom it answers to: in its instructions, and again when the documents changed. */
@@ -56,7 +60,7 @@ function permsOf(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRo
  * What members are told of how things work, by its version: raise one when the thing itself changed and they
  * should hear of it again. Saying it in other words is no reason to.
  */
-export const FEATURES: Record<string, number> = { lead: 1, board: 1, parts: 1, docs: 1, broadcast: 1, alarm: 1, every: 1, cond: 1, tidy: 1 };
+export const FEATURES: Record<string, number> = { lead: 1, board: 1, parts: 1, docs: 1, broadcast: 1, alarm: 1, every: 1, cond: 1, tidy: 1, talk: 1 };
 export const versionsOf = (parts: string[]) => Object.fromEntries(parts.filter((k) => FEATURES[k]).map((k) => [`${k}#v`, String(FEATURES[k])]));
 
 /** Has it been told of this, as it is now? Noted without a version: that was the first. */
@@ -73,6 +77,7 @@ export const briefOf = (proj: ProjectRow, m: ProjectMemberRow, members: ProjectM
   ...(m.worktree_branch ? { branch: `- 你的专属 Git Worktree 分支：${m.worktree_branch}` } : {}),
   ...(folderOf(proj) === FIRST ? {} : { files: ownFolder(folderOf(proj)) }),
   ...(m.subagents ? {} : { alone: `- 限制：${SUBAGENT_RULE}` }),
+  talk: TALK,
   ...Object.fromEntries(permsOf(proj, m, members)),
 });
 
@@ -216,10 +221,11 @@ export function buildOnboardingPrompt(
     '提示：/compact 或重启后忘了配置，先运行 `tw info list` / `tw info get <名称>`。',
     '',
     `【协作规范与边界】`,
-    '1. 严格围绕自身职责与任务看板推进，避免无意义的来回寒暄（系统设有连续消息熔断保护）。',
+    '1. 严格围绕自身职责与任务看板推进。',
     '2. 涉及高风险/不可逆操作或关键产品决策时，不要擅自拍板，请汇总方案后通过主联系人或 `tw report` 请用户确认。',
-    '   日常进展只由主联系人向用户汇报；其他成员更新看板、把结果发给主联系人即可，用户点名要你汇报时除外。消息只发给需要的人，每条都会消耗对方的额度。',
+    '   日常进展只由主联系人向用户汇报；其他成员更新看板、把结果发给主联系人即可，用户点名要你汇报时除外。',
     '3. 请先确认你已理解项目目标与职责，并查看工作目录现状；如果你负责项目管理，请准备拆解任务并在看板建立初始任务。',
+    TALK.replace('- ', '4. '),
   ].join('\n');
 }
 

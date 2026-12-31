@@ -6,7 +6,7 @@ import { backend, getLive, goingAway, hub, mailUnread, type LiveSession } from '
 import { push } from './notify.js';
 import { sessionOfToken, sessionToken } from './session-token.js';
 import { TW_SCRIPT } from './mail-cli.js';
-import { projectBudgetPause, sameProject } from './projects.js';
+import { projectPaused, sameProject } from './projects.js';
 import { codexTranscript, readFull, readPage, readTalk, searchLog, type ChatItem } from './transcript.js';
 
 /**
@@ -548,7 +548,7 @@ export function roundsOf(ownerId: number): number {
 
 /** The number of rounds reached, if that is where the two have to wait; 0 if they may go on. */
 function roundsUp(m: MailRow): number {
-  if (sameProject(m.from_id, m.to_id)) return 0; // the project's own limit counts there (projectBudgetPause)
+  if (sameProject(m.from_id, m.to_id)) return 0; // they have no limit
   const rounds = roundsOf(m.owner_id);
   return rounds && exchanged(m) >= rounds * 2 ? rounds : 0;
 }
@@ -568,10 +568,8 @@ const lostBox = (id: number) => Date.now() - (boxless.get(id) ?? Infinity) >= BO
 /** Why a message can't be typed in right now, or '' if it can. */
 export async function holdUp(live: Pick<LiveSession, 'row' | 'alive' | 'status' | 'typedAt' | 'screen'>, m: MailRow): Promise<string> {
   const id = live.row.id;
-  if (m.to_id) {
-    const projPause = projectBudgetPause(m.from_id, m.to_id);
-    if (projPause.paused) return projPause.reason || '项目协作已暂停';
-  }
+  const paused = projectPaused(m.from_id, m.to_id);
+  if (paused) return paused;
   const rounds = roundsUp(m);
   if (rounds) return `已经来回 ${rounds} 轮，等你同意后继续`;
   if (!live.alive || !live.screen || !['idle', 'busy', 'waiting'].includes(live.status)) return '会话没有连上';
@@ -612,7 +610,7 @@ const answering = (id: number) => q.openAsks.all(id).some((a) => Date.now() - (a
  * reply to the prompt is its answer.
  */
 export function nextBatch(id: number, busy: boolean): MailRow[] {
-  const free = q.mailQueued.all(id).filter((m) => !held.has(m.uid) && !roundsUp(m) && !(m.to_id && projectBudgetPause(m.from_id, m.to_id).paused));
+  const free = q.mailQueued.all(id).filter((m) => !held.has(m.uid) && !roundsUp(m) && !projectPaused(m.from_id, m.to_id));
   const urgent = free.filter((m) => m.urgent);
   const out: MailRow[] = [];
   let size = 0;
@@ -644,7 +642,7 @@ async function pumpOnce(id: number) {
   if (!live) return;
   for (const m of q.mailQueued.all(id)) {
     if (held.has(m.uid)) continue;
-    if (m.to_id && projectBudgetPause(m.from_id, m.to_id).paused) continue;
+    if (projectPaused(m.from_id, m.to_id)) continue;
     const rounds = roundsUp(m);
     if (!rounds || told.has(m.uid)) continue;
     told.add(m.uid);
@@ -717,7 +715,7 @@ export async function waitingFor(id: number) {
       at: m.created_at,
       why: live ? await holdUp(live, m) : '会话没有连上',
       stuck: !!live?.alive && lostBox(id),
-      paused: roundsUp(m) > 0 || (m.to_id ? projectBudgetPause(m.from_id, m.to_id).paused : false),
+      paused: roundsUp(m) > 0 || !!projectPaused(m.from_id, m.to_id),
       sent: false,
     })),
   );
@@ -738,8 +736,9 @@ export function allowMore(id: number) {
 }
 
 /** Nudge queued mails for a session (used when a project resumes or a teammate gets human input). */
-export function resumeSessionMail(sessionId: number) {
-  if (q.mailQueued.all(sessionId).length) later(sessionId, 300);
+/** What was waiting when the program ended goes on its way, also to those who are at work just now. */
+export function resumeMail() {
+  for (const id of new Set(q.mailPending.all().map((m) => m.to_id))) if (id) later(id, 300);
 }
 
 // ---------- the `tw` command on the hosts ----------

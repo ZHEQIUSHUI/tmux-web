@@ -20,6 +20,7 @@ import {
   settleFolders,
   tellAlarms,
   tellFolders,
+  tellTalk,
   tellTidying,
   formerMate,
   recallMember,
@@ -35,7 +36,6 @@ import {
   getProjectPresets,
   saveOwnRole,
   listProjects,
-  projectBudgetPause,
   projectFor,
   removeProjectMember,
   replaceProjectMember,
@@ -171,7 +171,6 @@ test('project lifecycle: create, list, detail, access control, update, member bi
       hostId: localHostId,
       cwd: workDir,
       baseBranch: 'main',
-      maxRounds: 20,
       members: [
         { roleKey: 'pm', roleTitle: 'PM', agent: 'agy', useWorktree: false },
         { roleKey: 'dev', roleTitle: '后端开发', agent: 'claude', useWorktree: true, worktreeBranch: 'feat/backend' },
@@ -182,8 +181,6 @@ test('project lifecycle: create, list, detail, access control, update, member bi
     assert.equal(detail.name, '核心重构');
     assert.equal(detail.members.length, 3);
     assert.ok(detail.folderId);
-    assert.equal(detail.roundsUsed, 0);
-    assert.equal(detail.budgetPaused, false);
     assert.deepEqual(detail.kv, []);
     assert.ok(detail.timeline.some((e) => e.source === 'event' && e.kind === 'system'));
     // Onboarding mails were queued for each member
@@ -203,10 +200,9 @@ test('project lifecycle: create, list, detail, access control, update, member bi
     assert.equal(projectFor(superAdmin, detail.id).id, detail.id);
 
     // Update project
-    const updated = updateProject(alice, detail.id, { name: '核心重构V2', goal: '目标升级', maxRounds: 12 });
+    const updated = updateProject(alice, detail.id, { name: '核心重构V2', goal: '目标升级' });
     assert.equal(updated.name, '核心重构V2');
     assert.equal(updated.goal, '目标升级');
-    assert.equal(updated.maxRounds, 12);
 
     // Add member by binding an existing session
     const existing = makeDirectSession(alice.id, 'info-keeper', 'agy');
@@ -313,13 +309,11 @@ test('tasks CRUD, BOARD.md/PROJECT.md rendering, broadcast/meeting, and status p
 
     const paused = await setProjectStatus(user, detail.id, 'paused');
     assert.equal(paused.status, 'paused');
-    assert.equal(paused.budgetPaused, true);
     assert.equal(q.mailByUid.get(internalMail.uid)!.status, 'cancelled');
 
     // Resume sets active and resets human_at
     const resumed = await setProjectStatus(user, detail.id, 'active');
     assert.equal(resumed.status, 'active');
-    assert.equal(resumed.budgetPaused, false);
     assert.ok(q.sessionById.get(dev.sessionId!)!.human_at > 0);
 
     // Delete task
@@ -332,78 +326,111 @@ test('tasks CRUD, BOARD.md/PROJECT.md rendering, broadcast/meeting, and status p
   }
 });
 
-test('project circuit breaker pauses after max_rounds across 3 agents and resets on human activity', async () => {
+test('members of a project may write to each other without end, whatever limit was once set; a pause by the person holds them', async () => {
   installMockSessions();
   const user = makeUser();
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-cb-'));
-  const seenNotices: Notice[] = [];
-  const onNotice = (n: Notice) => seenNotices.push(n);
+  const seen: Notice[] = [];
+  const onNotice = (n: Notice) => seen.push(n);
   notices.on('notice', onNotice);
-
   try {
     const detail = await createProject(user, {
-      name: '熔断测试',
+      name: '不限',
       hostId: localHostId,
       cwd: workDir,
-      maxRounds: 4,
       members: [
         { roleKey: 'pm', roleTitle: 'PM', agent: 'agy', useWorktree: false },
         { roleKey: 'dev', roleTitle: 'DEV', agent: 'claude', useWorktree: false },
-        { roleKey: 'qa', roleTitle: 'QA', agent: 'codex', useWorktree: false },
       ],
     });
-    const [a, b, c] = detail.members.map((m) => q.sessionById.get(m.sessionId!)!);
-    // Clear onboarding queued mails so nextBatch only sees our test mail
-    for (const s of [a, b, c]) {
-      for (const qm of q.mailQueued.all(s.id)) q.cancelMail.run(qm.uid, s.id);
+    const [a, b] = detail.members.map((m) => q.sessionById.get(m.sessionId!)!);
+    for (const s of [a, b]) for (const m of q.mailQueued.all(s.id)) q.cancelMail.run(m.uid, s.id);
+    // from before: a limit, reached long ago, and a message that waits for that
+    db.prepare('update projects set max_rounds = 4 where id = ?').run(detail.id);
+    for (let i = 0; i < 40; i++) {
+      const [from, to] = i % 2 ? [a, b] : [b, a];
+      q.mailSent.run(Date.now() - 200_000 + i, sendMail({ ownerId: user.id, row: from, label: from.name }, to.name, `msg-${i}`).uid);
     }
+    db.prepare("update agent_mail set created_at = created_at - 200000 where to_id in (?, ?)").run(a.id, b.id);
+    const waits = sendMail({ ownerId: user.id, row: b, label: b.name }, a.name, 'one more');
+    const live = { row: a, alive: true, status: 'busy' as const, typedAt: 0, screen: await makeScreen() };
+    assert.equal(await holdUp(live, waits), '');
+    assert.deepEqual(nextBatch(a.id, false).map((m) => m.uid), [waits.uid]);
+    assert.deepEqual(seen.filter((n) => n.projectId === detail.id), [], '不再通知');
+    updateProject(user, detail.id, { name: '改名' });
+    assert.equal((db.prepare('select max_rounds n from projects where id = ?').get(detail.id) as { n: number }).n, 4, '旧字段原样留着');
 
-    const baseTs = Date.now() + 1000;
-    const pairs: [typeof a, typeof a][] = [
-      [a, b],
-      [b, c],
-      [c, a],
-      [a, c],
-    ];
-    for (let i = 0; i < pairs.length; i++) {
-      const [from, to] = pairs[i];
-      const m = sendMail({ ownerId: user.id, row: from, label: from.name }, to.name, `msg-${i}`);
-      q.mailSent.run(baseTs + i * 10, m.uid);
-    }
-
-    // 5th inter-agent message triggers project budget pause
-    const blocked = sendMail({ ownerId: user.id, row: b, label: b.name }, a.name, 'one more');
-    const check1 = projectBudgetPause(b.id, a.id);
-    assert.equal(check1.paused, true);
-    assert.equal(check1.projectId, detail.id);
-    assert.match(check1.reason!, /4 条上限/);
-
-    // Notice emitted once (deduplicated)
-    const check2 = projectBudgetPause(b.id, a.id);
-    assert.equal(check2.paused, true);
-    const cbNotices = seenNotices.filter((n) => n.projectId === detail.id && n.kind === 'waiting');
-    assert.equal(cbNotices.length, 1);
-
-    // Mail holdUp & nextBatch respect projectBudgetPause
-    const liveA = { row: a, alive: true, status: 'busy' as const, typedAt: 0, screen: await makeScreen() };
-    assert.match(await holdUp(liveA, blocked), /上限/);
+    // stopped by hand they still are
+    db.prepare("update projects set status = 'paused' where id = ?").run(detail.id);
+    assert.match(await holdUp(live, waits), /已暂停/);
     assert.deepEqual(nextBatch(a.id, false), []);
-
-    // Detail reflects roundsUsed=4 and budgetPaused=true
-    const d1 = getProjectDetail(user, detail.id);
-    assert.equal(d1.roundsUsed, 4);
-    assert.equal(d1.budgetPaused, true);
-
-    // Human activity on ANY member session resets the circuit breaker
-    q.setHuman.run(baseTs + 10_000, c.id);
-    assert.equal(projectBudgetPause(b.id, a.id).paused, false);
-    assert.equal(await holdUp(liveA, blocked), '');
-    assert.deepEqual(
-      nextBatch(a.id, false).map((m) => m.uid),
-      [blocked.uid],
-    );
   } finally {
     notices.off('notice', onNotice);
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('how to write to each other is in the instructions once, and those who were there before hear of it once', async () => {
+  installMockSessions();
+  const user = makeUser();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-talk-'));
+  try {
+    const detail = await createProject(user, {
+      name: '说一次',
+      hostId: localHostId,
+      cwd: workDir,
+      members: [
+        { roleKey: 'pm', roleTitle: '负责人', agent: 'claude', useWorktree: false },
+        { roleKey: 'dev', roleTitle: '开发', agent: 'claude', useWorktree: false },
+        { roleKey: 'qa', roleTitle: '测试', agent: 'claude', useWorktree: false },
+      ],
+    });
+    const ids = detail.members.map((m) => m.sessionId!);
+    const mails = (id: number) => (db.prepare("select text from agent_mail where to_id = ? order by rowid").all(id) as { text: string }[]).map((m) => m.text);
+    const news = (id: number) => mails(id).filter((t) => t.startsWith('项目成员之间互发消息不再有条数上限'));
+    for (const id of ids) {
+      const text = mails(id)[0];
+      assert.equal(text.split('给队友发消息').length, 2);
+      assert.equal(text.split('消耗对方的额度').length, 2, '只说一处');
+      assert.doesNotMatch(text, /熔断/);
+    }
+    tellTalk();
+    assert.deepEqual(ids.map((id) => news(id).length), [0, 0, 0], '新成员的说明里已经有');
+
+    // from before: told of everything else, or from when that wasn't noted
+    const old = (text: string) => text.split('\n').filter((l) => !l.includes('给队友发消息')).join('\n');
+    for (const id of ids) {
+      db.prepare("update agent_mail set text = ?, status = 'sent' where to_id = ?").run(old(mails(id)[0]), id);
+      const m = db.prepare('select id, told from project_members where session_id = ?').get(id) as { id: number; told: string };
+      const { talk, 'talk#v': v, ...told } = JSON.parse(m.told);
+      assert.ok(talk && v);
+      db.prepare('update project_members set told = ?, created_at = 1 where id = ?').run(id === ids[2] ? '' : JSON.stringify(told), m.id);
+    }
+    db.prepare('update sessions set agent_mail = 0 where id = ?').run(ids[1]);
+    db.prepare("update projects set status = 'paused' where id = ?").run(detail.id);
+    tellTalk();
+    assert.deepEqual(ids.map((id) => news(id).length), [0, 0, 0], '暂停的项目先不打扰');
+    db.prepare("update projects set status = 'active' where id = ?").run(detail.id);
+    tellTalk();
+    tellTalk();
+    assert.deepEqual(ids.map((id) => news(id).length), [1, 0, 1]);
+    db.prepare('update sessions set agent_mail = 1 where id = ?').run(ids[1]);
+    tellTalk();
+    tellTalk();
+    assert.deepEqual(ids.map((id) => news(id).length), [1, 1, 1], '能收消息了再告诉它');
+    assert.match(news(ids[0])[0], /不需要回复就写明「不用回」[^]*知道就行，不用回复。$/);
+
+    // left and called back: it has heard
+    db.prepare("update agent_mail set status = 'sent' where to_id = ?").run(ids[1]);
+    const dev = detail.members[1];
+    await removeProjectMember(user, detail.id, dev.id);
+    await addProjectMember(user, detail.id, { sessionId: ids[1], roleKey: 'dev', roleTitle: '开发' } as any);
+    db.prepare('update project_members set created_at = 1 where session_id = ?').run(ids[1]);
+    tellTalk();
+    assert.equal(news(ids[1]).length, 1);
+  } finally {
     setProjectSessionOpsForTest();
     await docsSettled();
     fs.rmSync(workDir, { recursive: true, force: true });

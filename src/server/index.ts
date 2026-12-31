@@ -48,7 +48,7 @@ import { shrink, thumbWidth } from './thumb.js';
 import { hostStats } from './stats.js';
 import { latestVersion, releaseFile } from './app-updates.js';
 import { notices, noticesFor, visible, visible as visibleNotice, type Notice } from './notify.js';
-import { allowMore, awaitAnswer, dispatch, MailError, markMail, send as sendMail, sendNow, peerFetch, sessionOfThread, sessionOfToken, waitingFor, whatPeerSaid } from './mail.js';
+import { allowMore, awaitAnswer, dispatch, MailError, markMail, send as sendMail, sendNow, peerFetch, resumeMail, sessionOfThread, sessionOfToken, waitingFor, whatPeerSaid } from './mail.js';
 import { deleteDoc, listDocs, readDoc, saveDoc } from './docs.js';
 import { accept, farSessions, forget, pair, unpair } from './peers.js';
 import {
@@ -57,6 +57,7 @@ import {
   recallMember,
   startFolders,
   tellAlarms,
+  tellTalk,
   tellTidying,
   setBoardParts,
   broadcastProject,
@@ -1991,7 +1992,7 @@ for (const h of q.hosts.all()) {
 await restoreAll();
 startAlarms();
 startFolders();
-setTimeout(() => (tellTidying(), tellAlarms()), 30_000).unref(); // the sessions are connected by then
+setTimeout(() => (resumeMail(), tellTidying(), tellAlarms(), tellTalk()), 30_000).unref(); // the sessions are connected by then
 server.listen(config.port, config.host, () => {
   console.log(`Banyan listening on http://${config.host}:${config.port}`);
 });

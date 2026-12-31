@@ -289,13 +289,11 @@ const PAGES: Shot[] = [
     },
   },
   {
-    name: '新建项目不设消息上限',
+    name: '新建项目最多加几人',
     go: async (t, phone) => {
       await newProject(t, phone);
-      await t.click('协作护栏');
-      await t.type('.proj-guard-fields input', '0');
-      await t.see('.proj-no-limit');
-      await t.show('.proj-guard-box');
+      await t.until('最多加几人', `document.querySelector('.proj-form').innerText.includes('成员自己最多加几个人')`);
+      await t.show('.proj-modal-foot');
     },
   },
   {

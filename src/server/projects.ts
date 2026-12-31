@@ -19,7 +19,7 @@ import { ownRoles, saveRole } from './roles.js';
 import { type HeldFile, heldFiles, putUpload, withFiles } from './attach.js';
 import { getHost, type Host } from './host.js';
 import { HttpError } from './http.js';
-import { dispatch, pump, resumeSessionMail, send as sendMail } from './mail.js';
+import { dispatch, pump, send as sendMail } from './mail.js';
 import { push } from './notify.js';
 import type { AgentStatus } from './screen.js';
 import {
@@ -79,6 +79,7 @@ import {
   ON_COND,
   shq,
   TIDYING,
+  TALK,
   toldTo,
   versionsOf,
 } from './project-brief.js';
@@ -252,43 +253,9 @@ export function projectFor(user: UserRow, id: number | string): ProjectRow {
 
 // ---------- project budget / circuit breaker ----------
 
-const budgetNotified = new Map<number, number>();
 
 /** Who a system event is from when a member brought it about (hired, let go, took on a duty). */
 export const BY_MEMBER = '成员';
-
-function projectBudgetUsage(proj: ProjectRow, members = q.projectMembers.all(proj.id)): { since: number; count: number; sessionIds: number[] } {
-  const sessionIds = members.map((m) => m.session_id).filter((id): id is number => id !== null);
-  if (!sessionIds.length) return { since: 0, count: 0, sessionIds };
-
-  let since = 0;
-  for (const sid of sessionIds) {
-    const h = q.sessionById.get(sid)?.human_at ?? 0;
-    if (h > since) since = h;
-  }
-  const lastUserEv = db
-    .prepare<[number], { t: number | null }>(
-      `select max(created_at) as t from project_events
-       where project_id = ? and (
-         (kind = 'system' and from_name <> '${BY_MEMBER}')
-         or (kind in ('meeting', 'broadcast') and from_name = '用户')
-       )`,
-    )
-    .get(proj.id);
-  if (lastUserEv?.t && lastUserEv.t > since) since = lastUserEv.t;
-
-  const placeholders = sessionIds.map(() => '?').join(',');
-  const row = db
-    .prepare(
-      `select count(*) as n from agent_mail
-       where status = 'sent' and sent_at > ?
-         and from_id in (${placeholders})
-         and to_id in (${placeholders})`,
-    )
-    .get(since, ...sessionIds, ...sessionIds) as { n: number };
-
-  return { since, count: row?.n ?? 0, sessionIds };
-}
 
 /** The project both are in. */
 export function sameProject(a: number | null, b: number | null): number | undefined {
@@ -297,52 +264,12 @@ export function sameProject(a: number | null, b: number | null): number | undefi
   return p !== undefined && p === of(b) ? p : undefined;
 }
 
-/**
- * Project-level pause and inter-agent round budget circuit breaker.
- * Called by mail.ts before delivering an inter-agent message.
- */
-export function projectBudgetPause(fromSessionId: number | null, toSessionId: number): { paused: boolean; reason?: string; projectId?: number } {
-  if (fromSessionId === null) return { paused: false };
+/** Why members of one project have to wait with what they write each other: the person has paused it. '' if they needn't. */
+export function projectPaused(fromSessionId: number | null, toSessionId: number | null): string {
   const both = sameProject(fromSessionId, toSessionId);
   const proj = both && q.projectById.get(both);
-  if (!proj) return { paused: false };
-
-  if (proj.status === 'paused') {
-    return { paused: true, reason: `项目「${proj.name}」已暂停`, projectId: proj.id };
-  }
-
-  if (proj.max_rounds > 0) {
-    const { since, count } = projectBudgetUsage(proj);
-    if (count >= proj.max_rounds) {
-      if (budgetNotified.get(proj.id) !== since) {
-        budgetNotified.set(proj.id, since);
-        push({
-          sessionId: toSessionId,
-          projectId: proj.id,
-          kind: 'waiting',
-          title: `项目「${proj.name}」的成员聊到上限了`,
-          text: `成员已连续互发 ${count} 条消息（上限 ${proj.max_rounds}），已暂停等待你确认继续`,
-        });
-      }
-      return {
-        paused: true,
-        reason: `项目内连续协作已达 ${proj.max_rounds} 条上限，等待用户确认`,
-        projectId: proj.id,
-      };
-    }
-  }
-
-  return { paused: false };
+  return proj && proj.status === 'paused' ? `项目「${proj.name}」已暂停` : '';
 }
-
-// When the user types in any member session, unblock queued mails for all members in that project.
-hub.on('human', (id: number) => {
-  const mem = q.projectMemberBySession.get(id);
-  if (!mem) return;
-  for (const m of q.projectMembers.all(mem.project_id)) {
-    if (m.session_id && m.session_id !== id) resumeSessionMail(m.session_id);
-  }
-});
 
 // ---------- queries: list & detail ----------
 
@@ -379,7 +306,6 @@ function buildSummary(proj: ProjectRow, hostNames: Map<number, string>): Project
     baseBranch: proj.base_branch,
     folderId: proj.folder_id,
     status: proj.status,
-    maxRounds: proj.max_rounds,
     devLimit: devLimitOf(proj),
     createdAt: proj.created_at,
     updatedAt: proj.updated_at,
@@ -439,9 +365,6 @@ export function getProjectDetail(user: UserRow, projectId: number): ProjectDetai
 
   const { items: timeline, more: timelineMore } = projectTalk(proj.id, idsOf(memberRows), null, 120);
 
-  const { count } = projectBudgetUsage(proj, memberRows);
-  const budgetPaused = proj.status === 'paused' || (proj.max_rounds > 0 && count >= proj.max_rounds);
-
   return {
     ...summary,
     members,
@@ -450,8 +373,6 @@ export function getProjectDetail(user: UserRow, projectId: number): ProjectDetai
     timeline,
     timelineMore,
     board: ((b) => b && { ...b, aim: goalLine(proj) })(boardOf(proj)),
-    roundsUsed: count,
-    budgetPaused,
   };
 }
 
@@ -495,7 +416,6 @@ export interface CreateProjectInput {
   /** instead of `cwd`: one made for it */
   newDir?: NewDir;
   baseBranch?: string;
-  maxRounds?: number;
   devLimit?: number;
   members: CreateProjectMemberInput[];
 }
@@ -570,7 +490,6 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
   const hostObj = getHost(hostRow.id);
   const cwd = hostObj && !made ? await sessionOps.resolveSessionCwd(hostObj, rawCwd).catch(() => rawCwd) : rawCwd;
   const baseBranch = String(input.baseBranch || '').trim().slice(0, 100);
-  const maxRounds = Number.isFinite(Number(input.maxRounds)) ? Math.min(1000, Math.max(0, Math.round(Number(input.maxRounds)))) : 30;
 
   const now = Date.now();
   const folderPos = Math.max(0, ...q.foldersOf.all(user.id).map((f) => f.position + 1));
@@ -587,7 +506,6 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
       base_branch: baseBranch,
       folder_id: folderId,
       status: 'active',
-      max_rounds: maxRounds,
       dev_limit: cleanLimit(input.devLimit),
       created_at: now,
       updated_at: now,
@@ -716,7 +634,6 @@ export function updateProject(
     goal?: string;
     baseBranch?: string;
     status?: ProjectStatus;
-    maxRounds?: number;
     devLimit?: number;
   },
 ): ProjectDetail {
@@ -725,10 +642,6 @@ export function updateProject(
   const goal = typeof patch.goal === 'string' ? patch.goal.trim().slice(0, 4000) : proj.goal;
   const baseBranch = typeof patch.baseBranch === 'string' ? patch.baseBranch.trim().slice(0, 100) : proj.base_branch;
   const status: ProjectStatus = VALID_STATUSES.has(patch.status as ProjectStatus) ? (patch.status as ProjectStatus) : proj.status;
-  const maxRounds =
-    patch.maxRounds !== undefined && Number.isFinite(Number(patch.maxRounds))
-      ? Math.min(1000, Math.max(0, Math.round(Number(patch.maxRounds))))
-      : proj.max_rounds;
   const devLimit = cleanLimit(patch.devLimit, proj.dev_limit);
 
   const now = Date.now();
@@ -738,7 +651,6 @@ export function updateProject(
     goal,
     base_branch: baseBranch,
     status,
-    max_rounds: maxRounds,
     dev_limit: devLimit,
     updated_at: now,
   });
@@ -776,7 +688,6 @@ export async function deleteProject(user: UserRow, projectId: number, deleteSess
 
   q.deleteProject.run(proj.id);
   joinedOrLeft(...members.map((m) => m.session_id));
-  budgetNotified.delete(proj.id);
   hub.emit('list');
   return { ok: true, keptWorktrees, notDeleted };
 }
@@ -900,6 +811,7 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
     const knew = toldTo(added, briefOf(proj, added, allRoster));
     noteTold(proj, added, allRoster); // nothing new to it, so it isn't woken
     if (!knew.files) noteFolder(added.id, ''); // (but for this: see tellFolders)
+    if (!heardTalk(sess.id)) forgetTalk(added.id); // (and this: see tellTalk)
   }
   else if (added) {
     try {
@@ -1224,6 +1136,36 @@ export function tellAlarms() {
   }
 }
 
+/** Has this session been sent it, in whatever team? */
+const heardTalk = (sessionId: number) => !!db.prepare("select 1 from agent_mail where to_id = ? and status in ('queued', 'sent') and instr(text, ?) > 0").get(sessionId, TALK.slice(2));
+
+/** Members from before there was no limit to their messages hear how to use them, once each. */
+export function tellTalk() {
+  for (const proj of q.projectsAll.all()) {
+    if (proj.status !== 'active') continue; // (when it goes on)
+    const members = q.projectMembers.all(proj.id);
+    for (const m of members) {
+      const sess = m.session_id ? q.sessionById.get(m.session_id) : undefined;
+      if (!sess?.agent_mail) continue;
+      // just joining: its instructions, which say it, are on their way
+      if (!m.told && Date.now() - m.created_at < 10 * 60_000) continue;
+      const was = toldTo(m, briefOf(proj, m, members));
+      if (knows(was, 'talk')) continue;
+      try {
+        if (!heardTalk(sess.id)) void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` }, sess.name, `项目成员之间互发消息不再有条数上限。\n${TALK}。\n这条知道就行，不用回复。`));
+        q.setMemberTold.run(JSON.stringify({ ...was, talk: TALK, ...versionsOf(['talk']) }), m.id);
+      } catch {
+        /* it takes no messages just now */
+      }
+    }
+  }
+}
+
+const forgetTalk = (memberId: number) => {
+  const { talk: _, 'talk#v': __, ...told } = JSON.parse(q.projectMemberById.get(memberId)?.told || '{}');
+  q.setMemberTold.run(JSON.stringify(told), memberId);
+};
+
 const noteFolder = (memberId: number, files: string) => {
   const m = q.projectMemberById.get(memberId);
   if (m?.told) q.setMemberTold.run(JSON.stringify({ ...JSON.parse(m.told), files }), m.id);
@@ -1277,7 +1219,7 @@ export async function settleFolders(atStart = false): Promise<void> {
 }
 export function startFolders() {
   void settleFolders(true);
-  folderTimer ??= setInterval(() => void settleFolders().then(tellFolders), 60_000).unref();
+  folderTimer ??= setInterval(() => void settleFolders().then(() => (tellFolders(), tellTalk())), 60_000).unref();
 }
 
 // ---------- broadcast / meeting / status ----------
@@ -1320,7 +1262,6 @@ export async function sayToMember(
     const now = Date.now();
     if (proj.status === 'paused') {
       q.setProjectStatus.run('active', now, proj.id);
-      budgetNotified.delete(proj.id);
     } else q.touchProject.run(now, proj.id);
     q.insertProjectEvent.run({
       project_id: proj.id,
@@ -1378,7 +1319,6 @@ export async function broadcastProject(
   }
   if (proj.status === 'paused') {
     q.setProjectStatus.run('active', now, proj.id);
-    budgetNotified.delete(proj.id);
   } else {
     q.touchProject.run(now, proj.id);
   }
@@ -1493,7 +1433,6 @@ export async function setProjectStatus(user: UserRow, projectId: number, status:
     });
   } else if (status === 'active') {
     q.setProjectStatus.run('active', now, proj.id);
-    budgetNotified.delete(proj.id);
     for (const sid of memberSessionIds) {
       q.setHuman.run(now, sid);
     }
@@ -1501,7 +1440,7 @@ export async function setProjectStatus(user: UserRow, projectId: number, status:
       project_id: proj.id,
       kind: 'system',
       title: '项目已恢复',
-      content: '用户已恢复项目协作，互发消息的条数重新算。',
+      content: '用户已恢复项目协作。',
       from_name: '用户',
       targets: JSON.stringify([]),
       created_at: now,

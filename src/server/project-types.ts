@@ -127,7 +127,6 @@ export interface ProjectSummary {
   baseBranch: string;
   folderId: number | null;
   status: ProjectStatus;
-  maxRounds: number;
   devLimit: number;
   createdAt: number;
   updatedAt: number;
@@ -151,8 +150,6 @@ export interface ProjectDetail extends Omit<ProjectSummary, 'members'> {
   timelineMore: boolean;
   /** kept by the lead (`tw board set`) */
   board: ProjectBoard | null;
-  roundsUsed: number;
-  budgetPaused: boolean;
 }
 
 export interface ProjectBoard {

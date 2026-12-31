@@ -627,16 +627,6 @@ function makeDraft(
   };
 }
 
-/** How many messages members may exchange before they wait for the person: 0 is no limit. */
-const noLimit = (v: string) => v.trim() !== '' && Number(v) === 0;
-function LimitNote({ value }: { value: string }) {
-  return noLimit(value) ? (
-    <span class="proj-no-limit small">填 0 就不会停，成员会一直互发消息，也会一直花额度。</span>
-  ) : (
-    <span class="dim small">全队合计。你跟任何成员说句话就重新算。项目成员之间只看这个上限，不看个人设置里的。</span>
-  );
-}
-
 // ---------------- NewProjectModal ----------------
 
 export function NewProjectModal({
@@ -680,9 +670,7 @@ export function NewProjectModal({
   const [goal, setGoal] = useState('');
   const [where, setWhere] = useState<DirChoice>(NEW_DIR);
   const [baseBranch, setBaseBranch] = useState('');
-  const [maxRounds, setMaxRounds] = useState('30');
   const [devLimit, setDevLimit] = useState('5');
-  const [showGuards, setShowGuards] = useState(false);
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
   const roleMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -824,9 +812,6 @@ export function NewProjectModal({
     if (new Set(names).size < names.length) return setErr('成员名不能重复，队友之间靠名字发消息');
     const lost = members.find((m) => m.sessionId !== null && !free.list.some((s) => s.id === m.sessionId));
     if (lost) return setErr(`「${lost.roleTitle.trim()}」选的会话已经不能用了，请重新选`);
-    const roundsNum = maxRounds.trim() === '' ? 30 : Number(maxRounds.trim());
-    if (!Number.isFinite(roundsNum) || roundsNum < 0 || roundsNum > 999) return setErr('连续互发的条数请填写 0 到 999 之间的整数');
-
     setBusy(true);
     try {
       if (where.use) {
@@ -840,7 +825,6 @@ export function NewProjectModal({
         goal: goal.trim(),
         hostId,
         ...(where.use ? { cwd: dir, baseBranch: baseBranch.trim() || undefined } : { newDir: { parent: where.parent.trim(), name: newName } }),
-        maxRounds: Math.floor(roundsNum),
         devLimit: Number(devLimit),
         members: members.map((m) => ({
           roleKeys: m.roleKeys,
@@ -1151,42 +1135,17 @@ export function NewProjectModal({
           </div>
         </div>
 
-        <div class="proj-guard-box">
-          <button type="button" class="proj-guard-toggle" onClick={() => setShowGuards((v) => !v)} aria-expanded={showGuards}>
-            <span>协作护栏</span>
-            <span class="proj-guard-summary">
-              {noLimit(maxRounds) ? '互发消息不会停' : `互发 ${maxRounds || 30} 条后停下等你`}
-              {members.some((m) => m.canStaff) && ` · 可自己加 ${devLimit} 人`}
-              <Svg.chevron open={showGuards} />
-            </span>
-          </button>
-          {showGuards && (
-            <div class="row2 proj-guard-fields">
-              <label>
-                成员连续互发几条后停下等你（0 为不限）
-                <input
-                  type="number"
-                  min={0}
-                  max={999}
-                  value={maxRounds}
-                  onInput={(e) => setMaxRounds((e.target as HTMLInputElement).value)}
-                />
-                <LimitNote value={maxRounds} />
-              </label>
-              <label>
-                成员自己最多加几个人
-                <select value={devLimit} onChange={(e) => setDevLimit((e.target as HTMLSelectElement).value)}>
-                  {devLimitOptions(devLimit).map((n) => (
-                    <option key={n} value={n}>
-                      {`${n} 人`}
-                    </option>
-                  ))}
-                </select>
-                <span class="dim small">全队合计，裁掉就空出名额；只管有「增减人员」权限的成员，你自己加人不算</span>
-              </label>
-            </div>
-          )}
-        </div>
+        <label>
+          成员自己最多加几个人
+          <select value={devLimit} onChange={(e) => setDevLimit((e.target as HTMLSelectElement).value)}>
+            {devLimitOptions(devLimit).map((n) => (
+              <option key={n} value={n}>
+                {`${n} 人`}
+              </option>
+            ))}
+          </select>
+          <span class="dim small">全队合计，裁掉就空出名额；只管有「增减人员」权限的成员，你自己加人不算</span>
+        </label>
 
         {err && <p class="error">{err}</p>}
 
@@ -1753,7 +1712,6 @@ export function ProjectView({
   const [cfgName, setCfgName] = useState('');
   const [cfgGoal, setCfgGoal] = useState('');
   const [cfgBaseBranch, setCfgBaseBranch] = useState('');
-  const [cfgMaxRounds, setCfgMaxRounds] = useState('30');
   const [cfgDevLimit, setCfgDevLimit] = useState('5');
   const [cfgSaving, setCfgSaving] = useState(false);
   const [cfgSaved, setCfgSaved] = useState(false);
@@ -1796,7 +1754,6 @@ export function ProjectView({
     fill(setCfgName, (d) => d.name);
     fill(setCfgGoal, (d) => d.goal);
     fill(setCfgBaseBranch, (d) => d.baseBranch);
-    fill(setCfgMaxRounds, (d) => String(d.maxRounds));
     fill(setCfgDevLimit, (d) => String(d.devLimit));
   }, []);
 
@@ -1894,7 +1851,7 @@ export function ProjectView({
 
   const togglePause = async () => {
     if (!detail || statusBusy) return;
-    const isPaused = detail.status === 'paused' || detail.budgetPaused;
+    const isPaused = detail.status === 'paused';
     setStatusBusy(true);
     setErr('');
     try {
@@ -2124,8 +2081,6 @@ export function ProjectView({
     e.preventDefault();
     if (!detail || cfgSaving) return;
     if (!cfgName.trim()) return setCfgErr('项目名称不能为空');
-    const roundsNum = cfgMaxRounds.trim() === '' ? 30 : Number(cfgMaxRounds.trim());
-    if (!Number.isFinite(roundsNum) || roundsNum < 0 || roundsNum > 999) return setCfgErr('连续互发的条数请填写 0 到 999 之间的整数');
     setCfgSaving(true);
     setCfgErr('');
     try {
@@ -2133,7 +2088,6 @@ export function ProjectView({
         name: cfgName.trim(),
         goal: cfgGoal.trim(),
         baseBranch: cfgBaseBranch.trim(),
-        maxRounds: Math.floor(roundsNum),
         devLimit: Number(cfgDevLimit),
       });
       const lead = updated.members.find((m) => m.lead);
@@ -2293,8 +2247,8 @@ const missed = tell.length - res.sent - res.same;
     );
   }
 
-  const isPaused = detail.status === 'paused' || detail.budgetPaused;
-  const statusText = detail.budgetPaused ? '等你确认' : detail.status === 'paused' ? '已暂停' : detail.status === 'archived' ? '已归档' : '协作中';
+  const isPaused = detail.status === 'paused';
+  const statusText = detail.status === 'paused' ? '已暂停' : detail.status === 'archived' ? '已归档' : '协作中';
 
   const stateOf = (m: ProjectMemberInfo) => {
     const live = m.sessionId !== null ? sessionMap.get(m.sessionId) : undefined;
@@ -2462,17 +2416,9 @@ const missed = tell.length - res.sent - res.same;
       )}
 
       {isPaused && (
-        <div class={`proj-banner ${detail.budgetPaused ? 'warn' : 'paused'}`}>
+        <div class="proj-banner paused">
           <div class="proj-banner-text">
-            {detail.budgetPaused ? (
-              <>
-                <b>成员连续互发消息到上限了（{detail.roundsUsed}/{detail.maxRounds} 条）</b>：之后的消息先等着。看过进展后点恢复，或直接跟成员说一句。
-              </>
-            ) : (
-              <>
-                <b>项目协作已暂停</b>：已停止成员间自动派发与定时任务，你仍可以跟每个成员对话。
-              </>
-            )}
+            <b>项目协作已暂停</b>：已停止成员间自动派发与定时任务，你仍可以跟每个成员对话。
           </div>
           <button type="button" class="primary small-btn" disabled={statusBusy} onClick={togglePause}>
             恢复协作
@@ -2805,30 +2751,17 @@ const missed = tell.length - res.sent - res.same;
                     <input class="mono" value={`${detail.hostName} · ${detail.cwd}`} readOnly disabled />
                   </label>
                 </div>
-                <div class="row2">
-                  <label>
-                    成员连续互发几条后停下等你（0 为不限）
-                    <input
-                      type="number"
-                      min={0}
-                      max={999}
-                      value={cfgMaxRounds}
-                      onInput={(e) => setCfgMaxRounds((e.target as HTMLInputElement).value)}
-                    />
-                    <LimitNote value={cfgMaxRounds} />
-                  </label>
-                  <label>
-                    成员自己最多加几个人
-                    <select value={cfgDevLimit} onChange={(e) => setCfgDevLimit((e.target as HTMLSelectElement).value)}>
-                      {devLimitOptions(cfgDevLimit).map((n) => (
-                        <option key={n} value={n}>
-                          {`${n} 人`}
-                        </option>
-                      ))}
-                    </select>
-                    <span class="dim small">全队合计，裁掉就空出名额；只管有「增减人员」权限的成员，你自己加人不算</span>
-                  </label>
-                </div>
+                <label>
+                  成员自己最多加几个人
+                  <select value={cfgDevLimit} onChange={(e) => setCfgDevLimit((e.target as HTMLSelectElement).value)}>
+                    {devLimitOptions(cfgDevLimit).map((n) => (
+                      <option key={n} value={n}>
+                        {`${n} 人`}
+                      </option>
+                    ))}
+                  </select>
+                  <span class="dim small">全队合计，裁掉就空出名额；只管有「增减人员」权限的成员，你自己加人不算</span>
+                </label>
                 {cfgErr && <p class="error small">{cfgErr}</p>}
                 <div class="row-actions">
                   <button type="submit" class="primary" disabled={cfgSaving}>

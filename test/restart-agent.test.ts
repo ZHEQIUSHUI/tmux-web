@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { config } from '../src/server/config.js';
 import { db, q } from '../src/server/db.js';
+import { resumeMail, send } from '../src/server/mail.js';
 import { createSession, getLive } from '../src/server/sessions.js';
 
 const tmux = (...args: string[]) => spawnSync('tmux', ['-L', config.tmuxSocket, ...args], { encoding: 'utf8' }).stdout.trim();
@@ -46,4 +47,19 @@ test('only the agent is restarted: same tmux session and conversation, with the 
   await assert.rejects(getLive(row.id)!.restartAgent(false, '--model fable'), (e: any) => e.status === 404 && /没有在运行的 claude/.test(e.message));
   assert.equal(q.sessionById.get(row.id)!.args, '--model sonnet', '没重启成，参数也不变');
   assert.equal(runs().length, 2);
+});
+
+test('what was waiting when the program ended goes in after the start, also to one that is at work', { skip: spawnSync('tmux', ['-V']).status !== 0 }, async () => {
+  const owner = Number(db.prepare("insert into users (username, password_hash, created_at) values ('rm', 'x', 1)").run().lastInsertRowid);
+  const hostId = Number(db.prepare("insert into hosts (name, kind, address, ssh_user, created_at) values ('本机2', 'local', 'localhost', '', 1)").run().lastInsertRowid);
+  const row = await createSession(q.userById.get(owner)!, { agent: 'claude', name: 'rm', hostId, cwd: HOME, args: '', groupId: null, share: 'none' });
+  const live = getLive(row.id)!;
+  await until('输入框', () => !!live.screen?.claudeReady());
+  await until('连上后空闲', () => live.status === 'idle');
+  await new Promise((r) => setTimeout(r, 3000)); // nothing else is about to look for messages
+  const m = send({ ownerId: owner, row: null, label: '脚本' }, 'rm', '压着的消息'); // recorded, and not sent on its way
+  await new Promise((r) => setTimeout(r, 2500));
+  assert.equal(q.mailByUid.get(m.uid)!.status, 'queued');
+  resumeMail();
+  await until('送达', () => q.mailByUid.get(m.uid)!.status === 'sent');
 });

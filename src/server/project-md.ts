@@ -32,7 +32,6 @@ export function renderProjectMd(proj: ProjectRow, members: (ProjectMemberRow & {
     `- **状态**：${proj.status}`,
     `- **工作目录**：\`${proj.cwd}\``,
     ...(proj.base_branch ? [`- **基准分支**：\`${proj.base_branch}\``] : []),
-    `- **协作熔断阈值**：${proj.max_rounds > 0 ? `连续 ${proj.max_rounds} 条消息` : '不限制'}`,
     '',
     '## 项目目标',
     '',

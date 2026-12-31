@@ -138,7 +138,6 @@ export interface ProjectRow {
   base_branch: string;
   folder_id: number | null;
   status: ProjectStatus;
-  max_rounds: number;
   pm_heartbeat_min: number;
   /** how many members those with can_staff may have taken on at a time; 0: the default */
   dev_limit: number;
@@ -425,11 +424,11 @@ export const q = {
   projectById: db.prepare<[number], ProjectRow>('select * from projects where id = ?'),
   setDocDir: db.prepare("update projects set doc_dir = ? where id = ? and doc_dir = ''"),
   insertProject: db.prepare(
-    `insert into projects (owner_id, name, goal, host_id, cwd, base_branch, folder_id, status, max_rounds, dev_limit, created_at, updated_at)
-     values (@owner_id, @name, @goal, @host_id, @cwd, @base_branch, @folder_id, @status, @max_rounds, @dev_limit, @created_at, @updated_at)`,
+    `insert into projects (owner_id, name, goal, host_id, cwd, base_branch, folder_id, status, dev_limit, created_at, updated_at)
+     values (@owner_id, @name, @goal, @host_id, @cwd, @base_branch, @folder_id, @status, @dev_limit, @created_at, @updated_at)`,
   ),
   updateProject: db.prepare(
-    `update projects set name = @name, goal = @goal, base_branch = @base_branch, status = @status, max_rounds = @max_rounds, dev_limit = @dev_limit, updated_at = @updated_at where id = @id`,
+    `update projects set name = @name, goal = @goal, base_branch = @base_branch, status = @status, dev_limit = @dev_limit, updated_at = @updated_at where id = @id`,
   ),
   setMemberTold: db.prepare('update project_members set told = ? where id = ?'),
   setProjectBoard: db.prepare('update projects set board = ?, updated_at = ? where id = ?'),

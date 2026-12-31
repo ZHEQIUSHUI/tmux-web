@@ -236,7 +236,6 @@ export interface ProjectSummary {
   baseBranch: string;
   folderId: number | null;
   status: ProjectStatus;
-  maxRounds: number;
   /** how many members those with canStaff may have taken on at a time */
   devLimit: number;
   createdAt: number;
@@ -275,8 +274,6 @@ export interface ProjectDetail extends Omit<ProjectSummary, 'members'> {
   timelineMore?: boolean;
   /** how the project stands, kept by its lead */
   board: { aim: string; show: string[]; blocks: { name: string; text: string }[]; stage: string; now: string; next: string; risk: string; by: string; at: number } | null;
-  roundsUsed: number;
-  budgetPaused: boolean;
 }
 
 export interface JumpTarget {
