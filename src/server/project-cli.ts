@@ -19,10 +19,6 @@ import { push } from './notify.js';
 import { hub } from './sessions.js';
 import {
   addProjectMember,
-  BOARD_PARTS,
-  BOARD_ZH,
-  boardLines,
-  boardOf,
   BY_MEMBER,
   formatKv,
   formatTask,
@@ -38,7 +34,6 @@ import {
   requireSenderProject,
   resolveMemberRef,
   sessionOps,
-  syncProjectDocs,
   updateProjectMember,
   VALID_TASK_PRIORITIES,
   VALID_TASK_STATUSES,
@@ -56,6 +51,7 @@ import {
   TASK_STATUS_ZH,
 } from './project-roles.js';
 import { changesFor, noteTold } from './project-brief.js';
+import { BOARD_PARTS, BOARD_ZH, boardLines, boardOf, syncProjectDocs } from './project-md.js';
 import type { ProjectBoard } from './project-types.js';
 
 function maskSecret(v: string): string {
