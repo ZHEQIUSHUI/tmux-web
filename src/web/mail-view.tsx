@@ -118,6 +118,7 @@ function Log({ onPick }: { onPick: (id: number) => void }) {
   return (
     <div class="mail-log">
       {err && <p class="error">{err}</p>}
+      <p class="dim small">项目里的消息在各项目的消息记录里。</p>
       {list?.length === 0 && <p class="dim small">还没有。让 agent 运行 tw list 看看能联系谁，或者在会话详情里复制「联系方式」给它。</p>}
       {list?.map((m) => (
         <div class="mail-line" key={m.uid}>

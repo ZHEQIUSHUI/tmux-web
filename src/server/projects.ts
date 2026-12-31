@@ -1,7 +1,6 @@
 import {
   db,
   freeName,
-  type MailRow,
   type ProjectEventRow,
   type ProjectKvRow,
   type ProjectMemberRow,
@@ -15,6 +14,7 @@ import {
   type SessionRow,
   type UserRow,
 } from './db.js';
+import { parseTargets, projectTalk } from './project-talk.js';
 import { ownRoles, saveRole } from './roles.js';
 import { type HeldFile, heldFiles, putUpload, withFiles } from './attach.js';
 import { getHost, type Host } from './host.js';
@@ -62,7 +62,6 @@ import type {
   ProjectMemberInfo,
   ProjectSummary,
   ProjectTask,
-  ProjectTimelineEntry,
 } from './project-types.js';
 import { FIRST, folderOf, newFolder, settleFolder } from './project-folder.js';
 import { makeDir, type NewDir } from './project-dir.js';
@@ -187,15 +186,6 @@ function sanitizeShortProj(name: string): string {
 function branchSlug(roleKey: string, idx: number): string {
   const s = roleKey.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return `${s || 'role'}-${idx + 1}`;
-}
-
-function parseTargets(raw: string): string[] {
-  try {
-    const v = JSON.parse(raw);
-    return Array.isArray(v) ? v.map((x) => String(x)) : [];
-  } catch {
-    return [];
-  }
 }
 
 export function memberStatus(sessionId: number | null): AgentStatus {
@@ -447,48 +437,7 @@ export function getProjectDetail(user: UserRow, projectId: number): ProjectDetai
   const tasks = q.projectTasks.all(proj.id).map((t) => formatTask(t, memberTitles));
   const kv = q.projectKv.all(proj.id).map(formatKv);
 
-  const eventEntries: ProjectTimelineEntry[] = q.projectEvents.all(proj.id, 120).map((e) => ({
-    key: `event-${e.id}`,
-    source: 'event',
-    kind: e.kind,
-    title: e.title,
-    from: e.from_name,
-    targets: parseTargets(e.targets),
-    text: e.content,
-    at: e.created_at,
-  }));
-
-  const sessionIds = memberRows.map((m) => m.session_id).filter((id): id is number => id !== null);
-  let mailEntries: ProjectTimelineEntry[] = [];
-  if (sessionIds.length) {
-    const placeholders = sessionIds.map(() => '?').join(',');
-    const mailRows = db
-      .prepare(
-        `select * from agent_mail
-         where from_id in (${placeholders}) or to_id in (${placeholders})
-         order by created_at desc, rowid desc limit 120`,
-      )
-      .all(...sessionIds, ...sessionIds) as MailRow[];
-    mailEntries = mailRows.map((m) => ({
-      key: `mail-${m.uid}`,
-      source: 'mail',
-      kind: 'mail',
-      title: '',
-      from: m.from_name,
-      fromId: m.from_id,
-      system: m.from_id === null && /^项目(通知|会议|决策|巡检|闹钟|定时)?「/.test(m.from_name),
-      to: m.to_name,
-      toId: m.to_id,
-      text: m.text,
-      status: m.status,
-      ask: !!m.ask,
-      at: m.created_at,
-    }));
-  }
-
-  const timeline = [...eventEntries, ...mailEntries]
-    .sort((a, b) => (a.at !== b.at ? a.at - b.at : a.key.localeCompare(b.key)))
-    .slice(-120);
+  const { items: timeline, more: timelineMore } = projectTalk(proj.id, idsOf(memberRows), null, 120);
 
   const { count } = projectBudgetUsage(proj, memberRows);
   const budgetPaused = proj.status === 'paused' || (proj.max_rounds > 0 && count >= proj.max_rounds);
@@ -499,10 +448,20 @@ export function getProjectDetail(user: UserRow, projectId: number): ProjectDetai
     tasks,
     kv,
     timeline,
+    timelineMore,
     board: ((b) => b && { ...b, aim: goalLine(proj) })(boardOf(proj)),
     roundsUsed: count,
     budgetPaused,
   };
+}
+
+const idsOf = (members: ProjectMemberRow[]) => members.map((m) => m.session_id).filter((id): id is number => id !== null);
+
+/** The messages before those that came with the project (or before that page). */
+export function getProjectTalk(user: UserRow, projectId: number, at: number, key: string) {
+  const proj = projectFor(user, projectId);
+  if (!Number.isFinite(at) || at <= 0) throw new HttpError(400, '请写从哪个时间往前');
+  return projectTalk(proj.id, idsOf(q.projectMembers.all(proj.id)), { at, key }, 60);
 }
 
 // ---------- project CRUD ----------

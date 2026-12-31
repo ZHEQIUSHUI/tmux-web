@@ -362,7 +362,13 @@ export const q = {
     'select uid from agent_mail where from_id = ? and to_id is ? and to_peer is ? and (to_id is not null or to_name = ?) and ask = 0 and answers is null and created_at >= ? order by created_at',
   ),
   setAnswer: db.prepare('update agent_mail set answer = ? where uid = ? and answer is null'),
-  mailHistory: db.prepare<[number, number, number], MailRow>('select * from agent_mail where owner_id = ? and created_at < ? order by created_at desc, rowid desc limit ?'),
+  /** but for what is said within a project, between its members or by the project to one: that is in its own record */
+  mailHistory: db.prepare<[number, number, number], MailRow>(
+    `select * from agent_mail m where owner_id = ? and created_at < ?
+     and not exists (select 1 from project_members a join project_members b on b.project_id = a.project_id where a.session_id = m.from_id and b.session_id = m.to_id)
+     and not (from_id is null and from_peer is null and from_name like '项目%「%」' and exists (select 1 from project_members where session_id = m.to_id))
+     order by created_at desc, rowid desc limit ?`,
+  ),
   peersOf: db.prepare<[number], PeerRow>('select * from peers where owner_id = ? order by name'),
   peerById: db.prepare<[number], PeerRow>('select * from peers where id = ?'),
   insertPeer: db.prepare(
@@ -467,7 +473,6 @@ export const q = {
   ),
   deleteProjectTask: db.prepare('delete from project_tasks where id = ?'),
 
-  projectEvents: db.prepare<[number, number], ProjectEventRow>('select * from project_events where project_id = ? order by created_at desc, id desc limit ?'),
   insertProjectEvent: db.prepare(
     `insert into project_events (project_id, kind, title, content, from_name, targets, created_at)
      values (@project_id, @kind, @title, @content, @from_name, @targets, @created_at)`,

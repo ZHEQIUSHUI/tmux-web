@@ -85,7 +85,8 @@ echo 内容 | tw send <会话名> -  从标准输入读
 | POST | `agent/send` | `{to: "会话名", text, now?: false}` → `{id, to, status: "sent"\|"queued", why}`；`why` 是还没送达的原因 |
 | POST | `agent/send`，加 `ask: true` | 提问；返回的 `id` 用来取答案 |
 | GET | `agent/answer/:id?wait=<秒>` | 等答案，最多 60 秒：`{answer（还没有时为 null）, why}` |
-| GET | `agent/history?before=<时间>` | 往来记录，从新到旧，每次 50 条 |
+| GET | `agent/history?before=<时间>` | 往来记录，从新到旧，每次 50 条；只有项目外的，项目里的看 `projects/:id/timeline` |
+| GET | `projects/:id/timeline?before=<时间>&key=<key>` | 项目消息记录里更早的：`{items, more}`，每次 60 条，从旧到新。`before` 和 `key` 用现有最早一条的 `at` 和 `key`；项目详情自带最近 120 条，`timelineMore` 表示前面还有 |
 | GET/POST/DELETE | `peers`, `peers/:id` | 已配对的设备 / 配对 `{url, name, myName, username, password}` / 解除 |
 | GET | `sessions/:id/mail` | 等着送进这个会话的消息：`[{uid, from, text, at, why, paused, sent}]` |
 | DELETE | `sessions/:id/mail/:uid` | 不送了 |

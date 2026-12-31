@@ -1,7 +1,7 @@
 import { Fragment } from 'preact';
 import { BoardCard, Coming, ProjectBoard } from './project-board';
 import { keepProject, peekProject } from './project-store';
-import { leadFirst, LeftTeam, leftTeam, MemberRow, spoken, Talk, type TaskPatch } from './project-parts';
+import { leadFirst, LeftTeam, leftTeam, MemberRow, type TaskPatch } from './project-parts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   api,
@@ -27,6 +27,7 @@ import { UploadChips, useUploads } from './uploads';
 import { Quota } from './quota';
 import { AlarmBoard } from './project-alarms';
 import { type DirChoice, DirField, lookAt, NEW_DIR, newDirName, useDirLook } from './project-dir';
+import { ProjectLog } from './project-log';
 import { DocBoard } from './project-docs';
 import { AGENT_LABEL, STATUS_LABEL, ago, relTime, shortPath } from './lib';
 import { PinchZoom } from './pinch';
@@ -1723,8 +1724,6 @@ export function ProjectView({
     if (pane) return onFileDrop(pane, (files, folders) => addFiles.current(files, folders));
   }, [projectId, canSay]);
   const tlEndRef = useRef<HTMLDivElement | null>(null);
-  const tlWrapRef = useRef<HTMLDivElement | null>(null);
-  const prevTlLenRef = useRef(0);
 
   // Tasks
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -1830,7 +1829,6 @@ export function ProjectView({
 
   useEffect(() => {
     settingsInitIdRef.current = null;
-    prevTlLenRef.current = 0;
     shownSeqRef.current = 0;
     reqSeqRef.current = 0;
     openRef.current = projectId;
@@ -1892,23 +1890,6 @@ export function ProjectView({
     return () => clearTimeout(t);
   }, [memberStatusSig, load]);
 
-  const timeline = useMemo(() => {
-    if (!detail?.timeline) return [];
-    const sorted = [...detail.timeline].sort((a, b) => a.at - b.at);
-    return sorted.filter(spoken);
-  }, [detail?.timeline]);
-
-  useEffect(() => {
-    const len = detail?.timeline?.length ?? 0;
-    const prev = prevTlLenRef.current;
-    prevTlLenRef.current = tab === 'collab' ? len : 0; // opened: at its end
-    if (tab !== 'collab' || len <= prev) return;
-    const wrap = tlWrapRef.current;
-    const nearBottom = !wrap || wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 140 || prev === 0;
-    if (nearBottom) {
-      requestAnimationFrame(() => tlEndRef.current?.scrollIntoView({ behavior: prev === 0 ? 'auto' : 'smooth', block: 'end' }));
-    }
-  }, [detail?.timeline?.length, tab]);
 
 
   const togglePause = async () => {
@@ -2705,18 +2686,7 @@ const missed = tell.length - res.sent - res.same;
 
       {tab === 'collab' && (
         <div class="proj-collab">
-          <div class="proj-timeline" ref={tlWrapRef}>
-            <div class="proj-timeline-inner">
-              {timeline.length === 0 ? (
-                <div class="proj-empty-state dim">
-                  还没有消息。你发的、负责人的汇报、队友之间的沟通都会记在这里。
-                </div>
-              ) : (
-                timeline.map((entry) => <Talk key={entry.key} entry={entry} detail={detail} onOpenSession={onOpenSession} />)
-              )}
-              <div ref={tlEndRef} />
-            </div>
-          </div>
+          <ProjectLog key={projectId} detail={detail} end={tlEndRef} onOpenSession={onOpenSession} />
 
         </div>
       )}

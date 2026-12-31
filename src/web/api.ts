@@ -271,6 +271,8 @@ export interface ProjectDetail extends Omit<ProjectSummary, 'members'> {
   tasks: ProjectTask[];
   kv: ProjectKvEntry[];
   timeline: ProjectTimelineEntry[];
+  /** there are messages before these: projects/:id/timeline */
+  timelineMore?: boolean;
   /** how the project stands, kept by its lead */
   board: { aim: string; show: string[]; blocks: { name: string; text: string }[]; stage: string; now: string; next: string; risk: string; by: string; at: number } | null;
   roundsUsed: number;

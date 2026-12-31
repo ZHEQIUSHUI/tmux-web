@@ -84,6 +84,7 @@ const project: ProjectDetail = {
     { id: 1, projectId: 1, key: '测试地址', value: 'http://10.0.0.5:3000', category: '地址', note: '每晚更新', sensitive: false, updatedBy: '负责人', updatedAt: ago(400) },
     { id: 2, projectId: 1, key: '支付密钥', value: '', category: '账号', note: '只用于测试', sensitive: true, unread: true, updatedBy: '用户', updatedAt: ago(800) },
   ],
+  timelineMore: true,
   timeline: [
     { key: 'e1', source: 'event', kind: 'report', title: '汇报', from: '负责人', text: '结算页两步已经能走通，等支付方开通测试账号。', at: ago(30) },
     { key: 'e2', source: 'event', kind: 'broadcast', title: '通知', from: '用户', targets: ['负责人', '前端'], text: '周五前先上线结算页，其余往后放。', at: ago(90) },
@@ -135,13 +136,27 @@ export const ANSWERS: [RegExp, unknown][] = [
   ],
   [/^hosts\/\d+\/tmux$/, []],
   [/^hosts\/\d+\/(codex-profiles|\w+-history)$/, []],
-  [/^agent\/history$/, []],
+  [
+    /^agent\/history$/,
+    [
+      { uid: 'h1', from: '商城重构', fromId: 1, to: '接口文档', toId: 2, text: '结算接口的返回里多了 reason，文档里补一句。', ask: false, answered: false, isAnswer: false, status: 'sent', error: '', at: ago(25) },
+      { uid: 'h2', from: '接口文档', fromId: 2, to: '商城重构', toId: 1, text: 'v2 的地址从哪天开始用？', ask: true, answered: false, isAnswer: false, status: 'sent', error: '', at: ago(70) },
+    ],
+  ],
   [/^groups$/, groups],
   [/^peers$/, []],
   [/^users$/, [me]],
   [/^projects\/presets$/, { roles: [], templates: [], mine: true }],
   [/^projects$/, [summary]],
   [/^projects\/1$/, project],
+  // first a page with nothing to show
+  [
+    /^projects\/1\/timeline$/,
+    (q: URLSearchParams) =>
+      q.get('key') === 'n1'
+        ? { items: [{ key: 'm0', source: 'mail', kind: 'mail', title: '', from: '商城·测试', fromId: 13, to: '商城·负责人', toId: 11, text: '上一版的回归都过了。', status: 'sent', at: ago(1520) }, ...Array.from({ length: 8 }, (_, i) => ({ key: `o${i}`, source: 'mail', kind: 'mail', title: '', from: '商城·前端', fromId: 12, to: '商城·负责人', toId: 11, text: `第 ${i + 1} 个页面改好了。`, status: 'sent', at: ago(1510 - i) }))], more: false }
+        : { items: [{ key: 'n1', source: 'mail', kind: 'mail', title: '', from: '项目「商城改版」', fromId: null, system: true, to: '商城·前端', toId: 12, text: '欢迎加入', status: 'sent', at: ago(1400) }], more: true },
+  ],
   [/^projects\/1\/docs$/, docs],
   [/^projects\/1\/alarms$/, alarms],
   [/^projects\/1\/alarms\/now$/, {}],

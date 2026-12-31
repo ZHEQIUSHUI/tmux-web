@@ -29,6 +29,7 @@ export function forStorage(d: ProjectDetail): ProjectDetail {
     ...d,
     kv: d.kv.map((e) => (e.sensitive ? { ...e, value: '', unread: true } : e)),
     timeline: d.timeline.slice(-30).map((e) => (e.text.length > 600 ? { ...e, text: `${e.text.slice(0, 600)}…` } : e)),
+    timelineMore: d.timelineMore || d.timeline.length > 30,
   };
 }
 

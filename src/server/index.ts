@@ -67,6 +67,7 @@ import {
   deleteProjectKv,
   deleteTask,
   getProjectDetail,
+  getProjectTalk,
   getProjectPresets,
   saveOwnRole,
   listProjects,
@@ -1069,6 +1070,10 @@ route('POST', '/_tw/api/projects', async (req, res) => {
 
 route('GET', '/_tw/api/projects/:id', (req, res, [id]) => {
   sendJson(req, res, 200, getProjectDetail(requireUser(req), Number(id)));
+});
+
+route('GET', '/_tw/api/projects/:id/timeline', (req, res, [id], url) => {
+  sendJson(req, res, 200, getProjectTalk(requireUser(req), Number(id), Number(url.searchParams.get('before')), url.searchParams.get('key') ?? ''));
 });
 
 route('PATCH', '/_tw/api/projects/:id', async (req, res, [id]) => {

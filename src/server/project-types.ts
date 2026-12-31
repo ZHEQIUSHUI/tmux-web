@@ -147,6 +147,8 @@ export interface ProjectDetail extends Omit<ProjectSummary, 'members'> {
   tasks: ProjectTask[];
   kv: ProjectKvEntry[];
   timeline: ProjectTimelineEntry[];
+  /** there are messages before these: projects/:id/timeline */
+  timelineMore: boolean;
   /** kept by the lead (`tw board set`) */
   board: ProjectBoard | null;
   roundsUsed: number;

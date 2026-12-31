@@ -103,6 +103,25 @@ const PAGES: Shot[] = [
   { name: '看完整的项目目标', go: async (t) => (await openProject(t), await t.see('.stand-aim'), await t.eval(`document.querySelector('.stand-aim').click()`), await t.see('.stand-aim[aria-expanded=true]')) },
   { name: '项目其他看板', go: async (t) => (await openProject(t), await t.scrollTo('定时看板')) },
   { name: '项目消息记录', go: async (t) => (await openProject(t), await t.click('消息记录')) },
+  { name: '更早的项目消息', go: async (t) => (await openProject(t), await t.click('消息记录'), await t.click('更早的消息'), await t.until('更早的一条', `(() => { const s = document.querySelector('.proj-timeline').innerText; return s.includes('上一版的回归都过了') && !s.includes('更早的消息') && !s.includes('欢迎加入'); })()`)) },
+  {
+    name: '翻出更早的消息时不跳走',
+    phone: true,
+    go: async (t) => {
+      await openProject(t);
+      await t.size(PHONE, PHONE.width, 560);
+      await t.click('消息记录');
+      await t.see('.proj-older');
+      await t.shot(); // opened at its end, and still
+      const top = `Math.round([...document.querySelectorAll('.proj-timeline *')].find((e) => !e.children.length && e.textContent.includes('周五前先上线')).getBoundingClientRect().top)`;
+      await t.eval(`document.querySelector('.proj-timeline').scrollTop = 20`);
+      const was = await t.eval<number>(top);
+      await t.click('更早的消息');
+      await t.until('更早的一条', `document.querySelector('.proj-timeline').innerText.includes('上一版的回归都过了')`);
+      await t.until(`原来的那条还在 ${was}`, `Math.abs(${top} - ${was}) <= 1`);
+    },
+  },
+  { name: '项目外的往来记录', go: async (t, phone) => (await t.click(phone ? '我的' : '设置'), await t.click('agent 互发消息'), await t.see('.mail-line')) },
   { name: '项目设置', go: async (t) => (await openProject(t), await t.click('项目设置')) },
   { name: '服务器资源', go: async (t) => (await t.click('服务器资源'), await t.see('.st-bar')) },
   { name: '新建会话', go: async (t) => (await t.click('新建'), await t.click('会话', '.new-menu'), await t.see('.overlay form')) },
