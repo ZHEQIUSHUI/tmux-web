@@ -300,18 +300,21 @@ function projectBudgetUsage(proj: ProjectRow, members = q.projectMembers.all(pro
   return { since, count: row?.n ?? 0, sessionIds };
 }
 
+/** The project both are in. */
+export function sameProject(a: number | null, b: number | null): number | undefined {
+  const of = (id: number | null) => (id ? q.projectMemberBySession.get(id)?.project_id : undefined);
+  const p = of(a);
+  return p !== undefined && p === of(b) ? p : undefined;
+}
+
 /**
  * Project-level pause and inter-agent round budget circuit breaker.
  * Called by mail.ts before delivering an inter-agent message.
  */
 export function projectBudgetPause(fromSessionId: number | null, toSessionId: number): { paused: boolean; reason?: string; projectId?: number } {
   if (fromSessionId === null) return { paused: false };
-  const toMember = q.projectMemberBySession.get(toSessionId);
-  if (!toMember) return { paused: false };
-  const fromMember = q.projectMemberBySession.get(fromSessionId);
-  if (!fromMember || fromMember.project_id !== toMember.project_id) return { paused: false };
-
-  const proj = q.projectById.get(toMember.project_id);
+  const both = sameProject(fromSessionId, toSessionId);
+  const proj = both && q.projectById.get(both);
   if (!proj) return { paused: false };
 
   if (proj.status === 'paused') {
@@ -327,7 +330,7 @@ export function projectBudgetPause(fromSessionId: number | null, toSessionId: nu
           sessionId: toSessionId,
           projectId: proj.id,
           kind: 'waiting',
-          title: `项目「${proj.name}」触发协作轮次熔断`,
+          title: `项目「${proj.name}」的成员聊到上限了`,
           text: `成员已连续互发 ${count} 条消息（上限 ${proj.max_rounds}），已暂停等待你确认继续`,
         });
       }
@@ -1526,7 +1529,7 @@ export async function setProjectStatus(user: UserRow, projectId: number, status:
       project_id: proj.id,
       kind: 'system',
       title: '项目已恢复',
-      content: '用户已恢复项目协作并重置连续轮次计数。',
+      content: '用户已恢复项目协作，互发消息的条数重新算。',
       from_name: '用户',
       targets: JSON.stringify([]),
       created_at: now,

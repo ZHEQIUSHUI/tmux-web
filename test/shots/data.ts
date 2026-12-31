@@ -129,6 +129,7 @@ export const ANSWERS: [RegExp, unknown][] = [
   ],
   [/^hosts\/\d+\/tmux$/, []],
   [/^hosts\/\d+\/(codex-profiles|\w+-history)$/, []],
+  [/^agent\/history$/, []],
   [/^groups$/, groups],
   [/^peers$/, []],
   [/^users$/, [me]],

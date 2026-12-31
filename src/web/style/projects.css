@@ -171,6 +171,7 @@
 .proj-roster-dir {
   overflow-wrap: anywhere;
 }
+.proj-no-limit,
 .proj-modal p.warn {
   color: var(--waiting);
 }

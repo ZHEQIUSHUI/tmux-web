@@ -69,7 +69,7 @@ function Limit() {
   return (
     <form class="form" onSubmit={save} style="margin-top:10px">
       <label>
-        两个会话最多自动来回多少轮（0 = 不限）
+        项目外的两个会话最多自动来回多少轮（0 = 不限）
         <input
           type="number"
           min={0}
@@ -83,6 +83,7 @@ function Limit() {
           }}
         />
       </label>
+      <span class="dim small">项目成员之间不看这个，看各项目设置里的上限。</span>
       <span class="dim small">到了上限会暂停并通知你。你在其中任何一个会话里说句话，或者点「继续」，就重新计数。跨设备的对话，两台设备各按自己的上限算。</span>
       {err && <p class="error">{err}</p>}
       <button class="primary" disabled={rounds === null}>

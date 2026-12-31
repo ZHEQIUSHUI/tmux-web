@@ -184,6 +184,28 @@ const PAGES: Shot[] = [
     },
   },
   {
+    name: '新建项目不设消息上限',
+    go: async (t, phone) => {
+      if (phone) {
+        await t.click('新建');
+        await t.click('项目', '.new-menu');
+      } else await t.click('+ 团队项目');
+      await t.click('协作护栏');
+      await t.type('.proj-guard-fields input', '0');
+      await t.see('.proj-no-limit');
+      await t.eval(`document.querySelector('.proj-guard-box').scrollIntoView({ block: 'center' })`);
+    },
+  },
+  {
+    name: '互发消息的次数上限',
+    go: async (t, phone) => {
+      await t.click(phone ? '我的' : '设置');
+      await t.click('agent 互发消息');
+      await t.click('次数上限');
+      await t.see('.overlay form');
+    },
+  },
+  {
     name: '新建项目用负责人的目录',
     go: async (t, phone) => {
       if (phone) {

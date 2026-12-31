@@ -138,6 +138,35 @@ test('two agents stop after many messages until the person is back', async () =>
   assert.equal(await holdUp(live, m), '');
 });
 
+test('members of one project have only the limit of the project; everybody else the person\'s own', async () => {
+  const a = user();
+  const [me, other, out] = [session(a, 'me'), session(a, 'other'), session(a, 'out')];
+  q.setPrefs.run('{"mailRounds":1}', a);
+  const insert = { owner_id: a, goal: '', host_id: host, cwd: '/', base_branch: '', folder_id: null, status: 'active', dev_limit: 0, created_at: 1, updated_at: 1 };
+  const proj = (name: string, max_rounds: number) => Number(q.insertProject.run({ ...insert, name, max_rounds }).lastInsertRowid);
+  const join = (p: number, s: { id: number }) => db.prepare("insert into project_members (project_id, session_id, role_key, role_title, agent, created_at) values (?, ?, 'dev', ?, 'claude', 1)").run(p, s.id, `成员${s.id}`);
+  const [p, elsewhere] = [proj('一起', 30), proj('别处', 0)];
+  join(p, me);
+  join(p, other);
+  join(elsewhere, out);
+  const talk = (x: typeof me, y: typeof me, times: number) => {
+    for (let i = 0; i < times; i++) q.mailSent.run(Date.now() - 1000, send({ ownerId: a, row: i % 2 ? y : x, label: '' }, (i % 2 ? x : y).name, `${i}`).uid);
+  };
+  const live = async (row: typeof me) => ({ row, alive: true, status: 'busy' as const, typedAt: 0, screen: await screen([SEP, '❯ ', SEP]) });
+  talk(me, other, 29);
+  const m = send({ ownerId: a, row: me, label: '' }, 'other', 'more');
+  assert.equal(await holdUp(await live(other), m), '');
+  assert.ok(nextBatch(other.id, true).some((x) => x.uid === m.uid));
+  talk(me, other, 1);
+  assert.match(await holdUp(await live(other), m), /30 条上限/);
+  db.prepare('update projects set max_rounds = 0 where id = ?').run(p);
+  talk(me, other, 10);
+  assert.equal(await holdUp(await live(other), m), '', '0：不会停');
+  // in another project, or in none: the person's own
+  talk(me, out, 2);
+  assert.match(await holdUp(await live(out), send({ ownerId: a, row: me, label: '' }, 'out', 'more')), /来回 1 轮/);
+});
+
 test('what waits goes in as one prompt and is shown one by one', () => {
   const a = user();
   const [x, y, z] = [session(a, 'x'), session(a, 'y'), session(a, 'z')];

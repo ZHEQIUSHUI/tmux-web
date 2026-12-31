@@ -6,7 +6,7 @@ import { backend, getLive, goingAway, hub, mailUnread, type LiveSession } from '
 import { push } from './notify.js';
 import { sessionOfToken, sessionToken } from './session-token.js';
 import { TW_SCRIPT } from './mail-cli.js';
-import { projectBudgetPause } from './projects.js';
+import { projectBudgetPause, sameProject } from './projects.js';
 import { codexTranscript, readFull, readPage, readTalk, searchLog, type ChatItem } from './transcript.js';
 
 /**
@@ -548,6 +548,7 @@ export function roundsOf(ownerId: number): number {
 
 /** The number of rounds reached, if that is where the two have to wait; 0 if they may go on. */
 function roundsUp(m: MailRow): number {
+  if (sameProject(m.from_id, m.to_id)) return 0; // the project's own limit counts there (projectBudgetPause)
   const rounds = roundsOf(m.owner_id);
   return rounds && exchanged(m) >= rounds * 2 ? rounds : 0;
 }

@@ -626,6 +626,16 @@ function makeDraft(
   };
 }
 
+/** How many messages members may exchange before they wait for the person: 0 is no limit. */
+const noLimit = (v: string) => v.trim() !== '' && Number(v) === 0;
+function LimitNote({ value }: { value: string }) {
+  return noLimit(value) ? (
+    <span class="proj-no-limit small">填 0 就不会停，成员会一直互发消息，也会一直花额度。</span>
+  ) : (
+    <span class="dim small">全队合计。你跟任何成员说句话就重新算。项目成员之间只看这个上限，不看个人设置里的。</span>
+  );
+}
+
 // ---------------- NewProjectModal ----------------
 
 export function NewProjectModal({
@@ -814,7 +824,7 @@ export function NewProjectModal({
     const lost = members.find((m) => m.sessionId !== null && !free.list.some((s) => s.id === m.sessionId));
     if (lost) return setErr(`「${lost.roleTitle.trim()}」选的会话已经不能用了，请重新选`);
     const roundsNum = maxRounds.trim() === '' ? 30 : Number(maxRounds.trim());
-    if (!Number.isFinite(roundsNum) || roundsNum < 0 || roundsNum > 999) return setErr('连续协作的轮数请填写 0 到 999 之间的整数');
+    if (!Number.isFinite(roundsNum) || roundsNum < 0 || roundsNum > 999) return setErr('连续互发的条数请填写 0 到 999 之间的整数');
 
     setBusy(true);
     try {
@@ -1144,7 +1154,7 @@ export function NewProjectModal({
           <button type="button" class="proj-guard-toggle" onClick={() => setShowGuards((v) => !v)} aria-expanded={showGuards}>
             <span>协作护栏</span>
             <span class="proj-guard-summary">
-              {Number(maxRounds) === 0 ? '不限轮数' : `${maxRounds || 30} 轮后停下等你`}
+              {noLimit(maxRounds) ? '互发消息不会停' : `互发 ${maxRounds || 30} 条后停下等你`}
               {members.some((m) => m.canStaff) && ` · 可自己加 ${devLimit} 人`}
               <Svg.chevron open={showGuards} />
             </span>
@@ -1152,7 +1162,7 @@ export function NewProjectModal({
           {showGuards && (
             <div class="row2 proj-guard-fields">
               <label>
-                连续协作几轮后停下等你（0 为不限）
+                成员连续互发几条后停下等你（0 为不限）
                 <input
                   type="number"
                   min={0}
@@ -1160,6 +1170,7 @@ export function NewProjectModal({
                   value={maxRounds}
                   onInput={(e) => setMaxRounds((e.target as HTMLInputElement).value)}
                 />
+                <LimitNote value={maxRounds} />
               </label>
               <label>
                 成员自己最多加几个人
@@ -2083,7 +2094,7 @@ export function ProjectView({
     if (!detail || cfgSaving) return;
     if (!cfgName.trim()) return setCfgErr('项目名称不能为空');
     const roundsNum = cfgMaxRounds.trim() === '' ? 30 : Number(cfgMaxRounds.trim());
-    if (!Number.isFinite(roundsNum) || roundsNum < 0 || roundsNum > 999) return setCfgErr('连续协作的轮数请填写 0 到 999 之间的整数');
+    if (!Number.isFinite(roundsNum) || roundsNum < 0 || roundsNum > 999) return setCfgErr('连续互发的条数请填写 0 到 999 之间的整数');
     setCfgSaving(true);
     setCfgErr('');
     try {
@@ -2424,7 +2435,7 @@ const missed = tell.length - res.sent - res.same;
           <div class="proj-banner-text">
             {detail.budgetPaused ? (
               <>
-                <b>协作轮次已达上限（{detail.roundsUsed}/{detail.maxRounds}）</b>：已暂停成员间自动派发。确认进展或指导成员后可恢复。
+                <b>成员连续互发消息到上限了（{detail.roundsUsed}/{detail.maxRounds} 条）</b>：之后的消息先等着。看过进展后点恢复，或直接跟成员说一句。
               </>
             ) : (
               <>
@@ -2773,7 +2784,7 @@ const missed = tell.length - res.sent - res.same;
                 </div>
                 <div class="row2">
                   <label>
-                    连续协作几轮后停下等你（0 为不限）
+                    成员连续互发几条后停下等你（0 为不限）
                     <input
                       type="number"
                       min={0}
@@ -2781,6 +2792,7 @@ const missed = tell.length - res.sent - res.same;
                       value={cfgMaxRounds}
                       onInput={(e) => setCfgMaxRounds((e.target as HTMLInputElement).value)}
                     />
+                    <LimitNote value={cfgMaxRounds} />
                   </label>
                   <label>
                     成员自己最多加几个人
