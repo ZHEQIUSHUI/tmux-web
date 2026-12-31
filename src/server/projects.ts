@@ -1158,6 +1158,15 @@ function permsOf(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRo
   ];
 }
 
+/**
+ * What members are told of how things work, by its version: raise one when the thing itself changed and they
+ * should hear of it again. Saying it in other words is no reason to.
+ */
+const FEATURES: Record<string, number> = { lead: 1, board: 1, parts: 1, docs: 1, broadcast: 1, alarm: 1, every: 1, cond: 1, tidy: 1 };
+const versionsOf = (parts: string[]) => Object.fromEntries(parts.filter((k) => FEATURES[k]).map((k) => [`${k}#v`, String(FEATURES[k])]));
+/** Has it been told of this, as it is now? Noted without a version: that was the first. */
+const knows = (was: Record<string, string>, k: string) => (was[k] || was[`${k}#v`] ? Number(was[`${k}#v`] ?? 1) >= FEATURES[k] : false);
+
 /** All a member is told about its place, by part: noted as `told`, so that later only what changed is sent. */
 const briefOf = (proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]): Record<string, string> => ({
   goal: proj.goal,
@@ -1168,7 +1177,10 @@ const briefOf = (proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRo
   ...Object.fromEntries(permsOf(proj, m, members)),
 });
 
-const noteTold = (proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]) => q.setMemberTold.run(JSON.stringify(briefOf(proj, m, members)), m.id);
+const noteTold = (proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]) => {
+  const brief = briefOf(proj, m, members);
+  q.setMemberTold.run(JSON.stringify({ ...brief, ...versionsOf([...Object.keys(brief), ...(m.can_staff ? ['tidy'] : [])]) }), m.id);
+};
 
 /** What it was told so far. From before that was noted: what its last instructions say. */
 function toldTo(m: ProjectMemberRow, now: Record<string, string>): Record<string, string> {
@@ -1185,7 +1197,9 @@ function toldTo(m: ProjectMemberRow, now: Record<string, string>): Record<string
         .get(m.session_id)?.text
     : '';
   if (!last) return {};
-  return Object.fromEntries(Object.entries(now).flatMap(([k, v]) => (k === 'goal' || k === 'name' || k === 'duty' ? (last.includes(v) ? [[k, v]] : []) : [[k, v.split('\n').filter((l) => last.includes(l.trim())).join('\n')]])));
+  // by its command, whatever the words around it were
+  const command: Record<string, string> = { alarm: 'tw alarm add', every: '--every', cond: '--on-error' };
+  return Object.fromEntries(Object.entries(now).flatMap(([k, v]) => (command[k] ? (last.includes(command[k]) ? [[k, v]] : []) : k === 'goal' || k === 'name' || k === 'duty' ? (last.includes(v) ? [[k, v]] : []) : [[k, v.split('\n').filter((l) => last.includes(l.trim())).join('\n')]])));
 }
 
 const NO_LONGER: Record<string, string> = {
@@ -1204,7 +1218,7 @@ function changesFor(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMembe
   const was = toldTo(m, now);
   const out: string[] = [];
   for (const [k, v] of Object.entries(now)) {
-    if (v === was[k]) continue;
+    if (v === was[k] || (FEATURES[k] && knows(was, k))) continue;
     const had = (was[k] ?? '').split('\n').map((l) => l.trim());
     const lines = v.split('\n').filter((l) => l.trim());
     const added = lines.filter((l) => !had.includes(l.trim()));
@@ -2190,12 +2204,13 @@ export function tellTidying() {
       if (!sess) continue;
       const now = briefOf(proj, m, members);
       const was = toldTo(m, now);
-      if (was.staff?.includes(TIDYING)) continue;
+      // noted without a version: by how it has begun since the first
+      if (knows(was, 'tidy') || (FEATURES.tidy === 1 && was.staff?.includes('已离队的人也归你管'))) continue;
       try {
         void dispatch(
           sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` }, sess.name, `${TIDYING}。\n现在已离队的有：${left.map((x) => x.title).join('、')}。请整理一次：还在干活的召回，确定用不上的删掉，拿不准的留着。不用汇报。`),
         );
-        q.setMemberTold.run(JSON.stringify({ ...was, staff: now.staff }), m.id);
+        q.setMemberTold.run(JSON.stringify({ ...was, staff: now.staff, ...versionsOf(['tidy']) }), m.id);
       } catch {
         /* it takes no messages */
       }
@@ -2212,11 +2227,11 @@ export function tellAlarms() {
     const sess = lead?.session_id ? q.sessionById.get(lead.session_id) : undefined;
     if (!lead || !sess) continue;
     const was = toldTo(lead, briefOf(proj, lead, members));
-    const news = Object.entries({ alarm: ALARMS, every: EVERY, cond: ON_COND }).filter(([k, v]) => was[k] !== v);
+    const news = Object.entries({ alarm: ALARMS, every: EVERY, cond: ON_COND }).filter(([k]) => !knows(was, k));
     if (!news.length) continue;
     try {
       void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` }, sess.name, `新功能，知道就行，不用回复：\n${news.map(([, v]) => v).join('\n')}`));
-      q.setMemberTold.run(JSON.stringify({ ...was, ...Object.fromEntries(news) }), lead.id);
+      q.setMemberTold.run(JSON.stringify({ ...was, ...Object.fromEntries(news), ...versionsOf(news.map(([k]) => k)) }), lead.id);
     } catch {
       /* it takes no messages */
     }

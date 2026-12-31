@@ -869,6 +869,9 @@ test('the PM sizes the team only when allowed, up to the limit, and lets go only
     tellTidying();
     tellTidying();
     assert.equal(got2(), 1);
+    db.prepare('update project_members set told = ? where id = ?').run(JSON.stringify({ staff: '已离队的人也归你管，旧的说法' }), pmId);
+    tellTidying();
+    assert.equal(got2(), 1, '措辞变了不发');
 
     // one that somebody else took on isn't for it to let go
     updateProjectMember(user, d.id, d.members[2].id, { canStaff: true });
@@ -1478,6 +1481,25 @@ test('alarms: the lead sets them for anybody, others for themselves; each goes o
     tellAlarms();
     tellAlarms();
     assert.equal(told(), 1);
+    // only said in other words by now: it knows
+    const knows = () => JSON.parse((db.prepare('select told from project_members where session_id = ?').get(boss.id) as { told: string }).told);
+    const setTold = (o: object) => db.prepare('update project_members set told = ? where session_id = ?').run(JSON.stringify(o), boss.id);
+    setTold({ goal: knows().goal, alarm: '旧的说法', every: '旧的说法', cond: '旧的说法' });
+    tellAlarms();
+    assert.equal(told(), 1, '措辞变了不发');
+    // from before it was noted: its instructions, in the words of then
+    setTold({});
+    db.prepare("update project_members set told = '' where session_id = ?").run(boss.id);
+    db.prepare("update agent_mail set text = replace(text, '可以定闹钟', '你能设闹钟') where to_id = ?").run(boss.id);
+    db.prepare("update agent_mail set status = 'sent' where to_id = ? and text like '%你已加入多 Agent 协作项目%'").run(boss.id);
+    tellAlarms();
+    assert.equal(told(), 1, '旧说明里已经有这些命令');
+    setTold({ goal: '', alarm: '旧的说法', every: '旧的说法', cond: '旧的说法', 'cond#v': '0' });
+    tellAlarms();
+    tellAlarms();
+    assert.equal(told(), 2, '功能有了新版本，说一次');
+    const said = db.prepare("select text from agent_mail where to_id = ? and text like '新功能%' order by rowid desc limit 1").get(boss.id) as { text: string };
+    assert.ok(said.text.includes('--on-error') && !said.text.includes('--patrol'), '只说变了的那项');
   } finally {
     setProjectSessionOpsForTest();
     await docsSettled();
