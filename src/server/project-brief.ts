@@ -182,7 +182,7 @@ export function buildOnboardingPrompt(
 
   const cmdLines = [
     '- `~/.local/bin/tw team` — 查看团队成员、在线状态与待办任务数',
-    '- `~/.local/bin/tw send <成员名> "内容"` — 给指定队友发消息（异步送达）',
+    '- `~/.local/bin/tw send <成员名> "内容"` — 给指定队友发消息（异步送达）；还没送到的可以用 `tw unsend <成员名>` 撤回，或 `tw send --replace` 换成新的',
     '- `~/.local/bin/tw ask <成员名> "问题"` — 向队友提问并等待回复',
     '- `~/.local/bin/tw board` — 查看项目看板：概况、每个成员在做什么、任务数',
     '- `~/.local/bin/tw task list` / `add <标题> [--to 角色] [--priority high|medium|low] [--desc 说明] [--start 日期 --due 日期]` / `update <id> --status doing|review|blocked|done` / `done <id>` — 维护任务看板',

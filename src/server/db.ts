@@ -346,6 +346,10 @@ export const q = {
   mailByUid: db.prepare<[string], MailRow>('select * from agent_mail where uid = ?'),
   mailQueued: db.prepare<[number], MailRow>("select * from agent_mail where to_id = ? and status = 'queued' order by created_at, rowid"),
   mailForPeer: db.prepare<[number], MailRow>("select * from agent_mail where to_peer = ? and status = 'queued' order by created_at, rowid"),
+  mailFrom: db.prepare<[number], MailRow>("select * from agent_mail where from_id = ? and status = 'queued' order by created_at, rowid"),
+  takeBack: db.prepare("update agent_mail set status = 'cancelled' where uid = ? and status = 'queued'"),
+  getMeta: db.prepare<[string], { value: string }>('select value from meta where key = ?'),
+  setMeta: db.prepare('insert into meta (key, value) values (?, ?) on conflict (key) do update set value = excluded.value'),
   mailPending: db.prepare<[], MailRow>("select * from agent_mail where status = 'queued'"),
   /** between a session and another, or one on another device (by name), since a time */
   mailBetween: db.prepare<[{ me: number; other: number | null; name: string; since: number }], { n: number }>(

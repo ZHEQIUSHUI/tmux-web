@@ -102,7 +102,8 @@ export function envelope(m: Pick<MailRow, 'uid' | 'from_id' | 'from_name' | 'fro
   const open = !asked && !m.ask && m.from_id && m.to_id ? q.askedOpen.get(m.to_id, m.from_id, m.created_at - 24 * 3600_000) : undefined;
   const what = asked ? `，回答你问的「${oneLine(asked.text).slice(0, 60)}」` : open ? `，你问它的「${oneLine(open.text).slice(0, 60)}」还没答完，答案会另外送来` : '';
   const mins = Math.floor((Date.now() - m.created_at) / 60_000);
-  const late = mins >= 2 ? `，这是 ${mins < 120 ? `${mins} 分钟` : `${Math.floor(mins / 60)} 小时`}前写的，情况可能已经变了，先核对现状，已经解决的不用再处理` : '';
+  const ago = mins < 120 ? `${mins} 分钟` : mins < 48 * 60 ? `${Math.floor(mins / 60)} 小时` : `${Math.floor(mins / 60 / 24)} 天`;
+  const late = mins >= 10 ? `，这条是 ${ago}前发的，先核对最新安排，已经解决或改了的不用再处理` : mins >= 2 ? `，这是 ${ago}前写的，情况可能已经变了，先核对现状，已经解决的不用再处理` : '';
   // an answer ends the exchange: nothing to do about it unless the agent has more to say
   const foot = m.ask
     ? '\n\n[对方在等答案：直接回答就行，你这一轮最后的回复会自动送回给它，不用运行 tw]'
@@ -294,6 +295,31 @@ export function send(from: Sender, to: string, text: string, opts: SendOptions =
   return q.mailByUid.get(uid)!;
 }
 
+/** Being handed to another device right now: too late to take back. */
+const leaving = new Set<string>();
+
+/** What this session has sent to that one and is still here, except answers to what the other asked. */
+const undelivered = (from: SessionRow, to: Pick<MailRow, 'to_id' | 'to_peer' | 'to_name'>) =>
+  q.mailFrom.all(from.id).filter((m) => !m.answers && !leaving.has(m.uid) && (to.to_id ? m.to_id === to.to_id : m.to_peer === to.to_peer && m.to_name.toLowerCase() === to.to_name.toLowerCase()));
+
+/** The sender takes back what has not reached the other yet (but `keep`, which takes its place). Returns what was taken back. */
+export function takeBack(from: SessionRow, to: string, keep?: MailRow): MailRow[] {
+  let where: Pick<MailRow, 'to_id' | 'to_peer' | 'to_name'> | undefined = keep;
+  if (!where) {
+    const far = peerTarget(from.owner_id, to.trim());
+    const row = far ? null : findSession(from.owner_id, to);
+    if (!far && !row) throw new MailError(404, `没有叫「${to.trim()}」的会话，运行 tw list 看看有哪些`);
+    where = { to_id: row?.id ?? null, to_peer: far?.peer.id ?? null, to_name: row?.name ?? `${far!.peer.name}/${far!.name}` };
+  }
+  const out = undelivered(from, where).filter((m) => m.uid !== keep?.uid);
+  for (const m of out) {
+    q.takeBack.run(m.uid);
+    waiters.get(m.uid)?.();
+  }
+  if (out.length) hub.emit('list');
+  return out;
+}
+
 /** Get a new message on its way. */
 export function dispatch(m: MailRow): Promise<void> {
   if (m.to_id) return held.has(m.uid) ? Promise.resolve() : pump(m.to_id);
@@ -474,7 +500,9 @@ export function pumpPeer(id: number): Promise<void> {
       const peer = q.peerById.get(id);
       if (!peer) return;
       for (const m of q.mailForPeer.all(id)) {
+        if (q.mailByUid.get(m.uid)?.status !== 'queued') continue; // taken back meanwhile
         const from = m.from_id ? (q.sessionById.get(m.from_id)?.name ?? m.from_name) : m.from_name;
+        leaving.add(m.uid);
         try {
           const said = await peerFetch(peer, 'POST', 'agent/relay', {
             instance: instanceId,
@@ -497,6 +525,8 @@ export function pumpPeer(id: number): Promise<void> {
           q.mailFailed.run(e.message.slice(0, 300), m.uid);
           // the sender has gone on by now: the person should know
           if (Date.now() - m.created_at > 10_000 && m.from_id) push({ sessionId: m.from_id, kind: 'auto', title: 'agent 消息没有送达', text: `发给「${m.to_name}」：${e.message}` });
+        } finally {
+          leaving.delete(m.uid);
         }
       }
       peerFails.delete(id);
@@ -568,31 +598,52 @@ const lostBox = (id: number) => Date.now() - (boxless.get(id) ?? Infinity) >= BO
 /** From before the agent ended, and it has been started again since: may be out of date, so it doesn't go by itself. */
 export const parked = (m: MailRow) => m.status === 'queued' && m.error === 'parked';
 
-/** Why a message can't be typed in right now, or '' if it can. */
-export async function holdUp(live: Pick<LiveSession, 'row' | 'alive' | 'status' | 'typedAt' | 'screen'>, m: MailRow): Promise<string> {
+/** What keeps a message from going in. "soon": the agent is at work, or it takes a moment; the others don't pass by themselves. */
+export type Hold = 'soon' | 'paused' | 'rounds' | 'dead' | 'parked' | 'offline' | 'menu' | 'survey' | 'draft' | 'covered';
+type Target = Pick<LiveSession, 'row' | 'alive' | 'status' | 'typedAt' | 'screen'>;
+
+/** Said to an agent, of another session. */
+export const HOLD_SAY: Record<Exclude<Hold, 'soon' | 'paused' | 'rounds'>, string> = {
+  dead: '它已退出，要重启后才收得到',
+  parked: '它退出过，这是重启前压下的旧消息，等人决定送还是撤回',
+  offline: '会话没有连上，可能是它的机器离线了',
+  menu: '它停在一个菜单上，等用户选',
+  survey: 'AGY 的使用体验问卷挡住了它的输入框，等用户跳过',
+  draft: '它的输入框里有没发完的字，等用户处理',
+  covered: '一直没看到它的输入框，可能被菜单或别的界面盖住了，等用户去看',
+};
+
+/** Why a message can't be typed in right now, for the page; '' if it can. */
+export const holdUp = async (live: Target, m: MailRow): Promise<string> => (await holdOf(live, m))?.why ?? '';
+
+export async function holdOf(live: Target, m: MailRow): Promise<{ hold: Hold; why: string } | null> {
   const id = live.row.id;
+  const is = (hold: Hold, why: string) => ({ hold, why });
   const paused = projectPaused(m.from_id, m.to_id);
-  if (paused) return paused;
+  if (paused) return is('paused', paused);
   const rounds = roundsUp(m);
-  if (rounds) return `已经来回 ${rounds} 轮，等你同意后继续`;
-  if (live.status === 'dead') return '它已退出，消息先留着，重启后再送';
-  if (parked(m)) return '它退出过，这是重启前压下的旧消息，没有自动送，等你决定送还是撤回';
-  if (!live.alive || !live.screen || !['idle', 'busy', 'waiting'].includes(live.status)) return '会话没有连上';
+  if (rounds) return is('rounds', `已经来回 ${rounds} 轮，等你同意后继续`);
+  if (live.status === 'dead') return is('dead', '它已退出，消息先留着，重启后再送');
+  if (parked(m)) return is('parked', '它退出过，这是重启前压下的旧消息，没有自动送，等你决定送还是撤回');
+  if (!live.alive || !live.screen || !['idle', 'busy', 'waiting'].includes(live.status)) return is('offline', '会话没有连上');
   // a menu is up: Enter would choose from it
-  if (live.status === 'waiting') return '正在等你确认';
-  if (live.status === 'busy' && !m.urgent && answering(id)) return '正在回答另一个会话的提问，答完送达';
-  if (Date.now() - live.typedAt < TYPING_MS) return '你正在输入';
-  if (live.status === 'idle' && Date.now() - (settledAt.get(id) ?? 0) < SETTLED_MS) return '马上送达';
-  if (Date.now() - (sentAt.get(id) ?? 0) < AFTER_SEND_MS) return '马上送达';
+  if (live.status === 'waiting') return is(live.screen.survey() ? 'survey' : 'menu', '正在等你确认');
+  if (live.status === 'busy' && !m.urgent && answering(id)) return is('soon', '正在回答另一个会话的提问，答完送达');
+  if (Date.now() - live.typedAt < TYPING_MS) return is('soon', '你正在输入');
+  if (live.status === 'idle' && Date.now() - (settledAt.get(id) ?? 0) < SETTLED_MS) return is('soon', '马上送达');
+  if (Date.now() - (sentAt.get(id) ?? 0) < AFTER_SEND_MS) return is('soon', '马上送达');
   await live.screen.flush();
   const box = live.screen?.promptBox() ?? 'none';
   if (box !== 'none') boxless.delete(id);
   else if (!boxless.has(id)) boxless.set(id, Date.now());
   // no input box: the agent has quit and a shell is there (which would run the text), or something covers it
-  if (box === 'none' && live.screen?.survey()) return 'AGY 弹出了使用体验问卷，挡住了输入框。等它忙完这一轮，会请你跳过';
-  if (box === 'none') return lostBox(id) ? '一直没看到输入框，消息打不进去。可能被菜单或别的界面盖住了，也可能 agent 已经退出。请到「终端」里看一下：关掉菜单，或重新启动 agent，输入框出来后会自动送达' : '没有看到输入框';
-  if (box === 'draft') return '输入框里有没发完的字';
-  return '';
+  if (box === 'none' && live.screen?.survey()) return is('survey', 'AGY 弹出了使用体验问卷，挡住了输入框。等它忙完这一轮，会请你跳过');
+  if (box === 'none')
+    return lostBox(id)
+      ? is('covered', '一直没看到输入框，消息打不进去。可能被菜单或别的界面盖住了，也可能 agent 已经退出。请到「终端」里看一下：关掉菜单，或重新启动 agent，输入框出来后会自动送达')
+      : is('soon', '没有看到输入框');
+  if (box === 'draft') return is('draft', '输入框里有没发完的字');
+  return null;
 }
 
 function later(id: number, ms: number) {
@@ -660,11 +711,12 @@ async function pumpOnce(id: number) {
     // someone may have typed, or a menu come up, while we waited for our turn
     const ready = nextBatch(id, live.status === 'busy')[0];
     if (!ready || (await holdUp(live, ready))) return;
-    const busy = live.status === 'busy';
-    const batch = nextBatch(id, busy);
-    if (!batch.length) return;
     // once more, right before it: a shell would run the text
     if (await live.isGone()) return;
+    const busy = live.status === 'busy';
+    // (what was taken back meanwhile is no longer among them)
+    const batch = nextBatch(id, busy);
+    if (!batch.length) return;
     const agent = live.row.agent;
     // Claude and Codex take in a queued message at their next step; AGY only when told to
     const now = busy && (agent === 'agy' || batch.some((m) => m.urgent));

@@ -48,7 +48,7 @@ import { shrink, thumbWidth } from './thumb.js';
 import { hostStats } from './stats.js';
 import { latestVersion, releaseFile } from './app-updates.js';
 import { notices, noticesFor, visible, visible as visibleNotice, type Notice } from './notify.js';
-import { allowMore, awaitAnswer, dispatch, MailError, markMail, send as sendMail, sendNow, peerFetch, resumeMail, sessionOfThread, sessionOfToken, waitingFor, whatPeerSaid } from './mail.js';
+import { allowMore, awaitAnswer, dispatch, HOLD_SAY, holdOf, takeBack, MailError, markMail, send as sendMail, sendNow, peerFetch, resumeMail, sessionOfThread, sessionOfToken, waitingFor, whatPeerSaid } from './mail.js';
 import { deleteDoc, listDocs, readDoc, saveDoc } from './docs.js';
 import { accept, farSessions, forget, pair, unpair } from './peers.js';
 import {
@@ -103,6 +103,7 @@ import { addProjectAlarm, agentAlarm, alarmReadings, listProjectAlarms, removePr
 import { addProjectDoc, agentDoc, checkUpload, listProjectDocs, projectDocScope, removeProjectDoc, uploadProjectDoc } from './project-docs.js';
 import { removeRole } from './roles.js';
 import { watchExits } from './exits.js';
+import { watchHeld } from './held.js';
 import { parsePreviewPath, previewCookie, proxyHttp, proxyUpgrade, readPreviewCookie, type ProxyTarget } from './proxy.js';
 
 // ---------- helpers ----------
@@ -930,7 +931,11 @@ async function sendAndTell(m: MailRow) {
   const status = now.status === 'sent' && far ? far.status : now.status;
   let why = far?.why ?? '';
   if (now.status === 'queued') why = now.to_id ? ((await waitingFor(now.to_id)).find((w) => w.uid === m.uid)?.why ?? '') : '设备连不上，恢复后送达';
-  return { id: m.uid, to: now.to_name, status, why, error: now.error };
+  // not just at work: the sender should know, and not count on it
+  const live = now.status === 'queued' && now.to_id ? getLive(now.to_id) : undefined;
+  const h = live && (await holdOf(live, now));
+  const blocked = !h || h.hold === 'soon' ? '' : h.hold === 'paused' || h.hold === 'rounds' ? h.why.replace('你', '用户') : HOLD_SAY[h.hold];
+  return { id: m.uid, to: now.to_name, status, why, blocked: blocked || (now.status === 'queued' && now.to_peer ? '那台设备现在连不上' : ''), error: now.error };
 }
 
 route('POST', '/_tw/api/agent/send', (req, res) =>
@@ -946,13 +951,31 @@ route('POST', '/_tw/api/agent/send', (req, res) =>
     const asked = String(b.to ?? '');
     const mate = teammate(from.row, asked);
     const now = mate ? null : successor(from.row, asked);
+    const replace = b.replace === true || b.replace === '1';
+    if (replace && !from.row) throw new HttpError(400, '只有会话能替换自己发过的消息');
     const mail = sendMail(from, mate ?? now ?? formerMate(from.row, asked) ?? asked, String(b.text ?? ''), { urgent: b.now === true, ask });
+    // in one go with it: nothing can be typed in between
+    const gone = replace ? takeBack(from.row!, '', mail).length : 0;
     const told = await sendAndTell(mail);
     if (told.status === 'failed') throw new HttpError(502, `没有送达：${told.error}`);
     // a question is no new work; the message is out either way
     const back = ask ? '' : await recalledBy(from.row, mail.to_id).catch((e) => (console.error('recall', e), ''));
-    const text = `${now ? `「${asked.trim()}」已由「${told.to}」接替，以后直接发给它。` : ''}${told.status === 'sent' ? `已送达「${told.to}」` : `已排队，之后自动送达「${told.to}」（${told.why || '前面还有消息'}）`}${back ? `\n${back}` : ''}`;
-    mailAnswer(req, res, 200, ask ? `${told.id}\n${text}` : text, { id: told.id, to: told.to, status: told.status, why: told.why });
+    const text = `${now ? `「${asked.trim()}」已由「${told.to}」接替，以后直接发给它。` : ''}${told.status === 'sent' ? `已送达「${told.to}」` : told.blocked ? `「${told.to}」现在收不到：${told.blocked}。消息在等，能收时自动送达，不用重发${from.row ? `；不想送了就 tw unsend "${asked.trim()}"` : ''}` : `已排队，之后自动送达「${told.to}」（${told.why || '前面还有消息'}）`}${replace ? (gone ? `\n之前没送到的 ${gone} 条已换成这一条` : '\n之前没有还没送到的消息，这条照常发出') : ''}${back ? `\n${back}` : ''}`;
+    // (`tw ask` doesn't wait for the answer then)
+    mailAnswer(req, res, 200, ask ? `${told.id}${told.blocked ? ' blocked' : ''}\n${text}` : text, { id: told.id, to: told.to, status: told.status, why: told.why, blocked: told.blocked, ...(replace && { replaced: gone }) });
+  }),
+);
+
+/** The sender takes back what has not got there yet. */
+route('POST', '/_tw/api/agent/unsend', (req, res) =>
+  mailRoute(req, res, async () => {
+    const { row } = await mailSender(req);
+    if (!row) throw new HttpError(400, '只有会话能撤回自己发过的消息');
+    const asked = String((await readFormOrJson(req)).to ?? '');
+    if (!asked.trim()) throw new HttpError(400, '没有写撤回发给谁的');
+    const out = takeBack(row, teammate(row, asked) ?? successor(row, asked) ?? formerMate(row, asked) ?? asked);
+    const text = out.length ? `已撤回发给「${out[0].to_name}」、还没送到的 ${out.length} 条：\n${out.map((m) => `- ${m.text.replace(/\s+/g, ' ').slice(0, 60)}`).join('\n')}` : '没有还没送到的消息；已经送到的撤不回，需要更正就再发一条';
+    mailAnswer(req, res, 200, text, { count: out.length });
   }),
 );
 
@@ -967,6 +990,7 @@ route('GET', '/_tw/api/agent/answer/:uid', (req, res, [uid], url) =>
     const answer = await awaitAnswer(uid, Math.min(60, Math.max(0, Number(url.searchParams.get('wait')) || 0)) * 1000, gone.signal);
     if (gone.signal.aborted) return;
     const now = q.mailByUid.get(uid)!;
+    if (answer === null && now.status === 'cancelled') throw new HttpError(409, '这个问题已经撤回');
     if (answer === null && now.status === 'failed') throw new HttpError(502, `没有送达：${now.error}`);
     const why = now.status === 'queued' && now.to_id ? ((await waitingFor(now.to_id)).find((w) => w.uid === uid)?.why ?? '') : now.to_id && getLive(now.to_id)?.status === 'waiting' ? '对方正在等用户确认' : '';
     mailAnswer(req, res, 200, answer !== null ? `answer\n${answer}` : `waiting\n「${now.to_name}」还没有回答${why ? `（${why}）` : ''}。不用再等，也不用再问，答案会作为新消息发给你。`, { answer, why });
@@ -989,7 +1013,7 @@ route('POST', '/_tw/api/agent/relay', (req, res) =>
       at: Number(b.at) || undefined,
     });
     const told = await sendAndTell(m);
-    sendJson(req, res, 200, { status: told.status === 'failed' ? 'queued' : told.status, why: told.why });
+    sendJson(req, res, 200, { status: told.status === 'failed' ? 'queued' : told.status, why: told.blocked || told.why });
   }),
 );
 
@@ -2018,6 +2042,7 @@ for (const h of q.hosts.all()) {
   });
 }
 watchExits();
+watchHeld();
 await restoreAll();
 startAlarms();
 startFolders();

@@ -8,6 +8,8 @@ tw：和 Banyan 里的其他 agent 会话互相发消息与团队协作
   tw list                      能联系哪些会话，是否空闲
   tw send <会话名> "内容"        发一条消息（对方在忙也会送到，它做完手头这一步就看到）
   tw send --now <会话名> "内容"  加急：对方在忙也立即插入，不等它这一步做完
+  tw send --replace <会话名> "内容"  用这条代替你之前发给它、还没送到的消息
+  tw unsend <会话名>            撤回你发给它、还没送到的消息
   tw ask <会话名> "问题"         提问并等答案（最多约 100 秒；没等到的话，答案之后会作为新消息发给你）
   echo 内容 | tw send <会话名> - 内容较长时从标准输入读
 
@@ -328,17 +330,23 @@ case "$cmd" in
         call doc --data-urlencode "action=$sub" --data-urlencode "path=$file" --data-urlencode "title=$title" --data-urlencode "note=$note" ;;
       *) usage >&2; exit 2 ;;
     esac ;;
+  unsend)
+    [ $# -ge 1 ] || { usage >&2; exit 2; }
+    call unsend --data-urlencode "to=$*" ;;
   send|ask)
-    now=0; [ "\${1:-}" = --now ] && { now=1; shift; }
+    now=0; rep=0
+    while :; do case "\${1:-}" in --now) now=1; shift ;; --replace) rep=1; shift ;; *) break ;; esac; done
     [ $# -gt 0 ] || { usage >&2; exit 2; }
     to=$1; shift
     if [ $# -eq 0 ] || [ "$*" = - ]; then text=$(cat); else text=$*; fi
     if [ "$cmd" = send ]; then
-      printf %s "$text" | call send --data-urlencode "to=$to" --data-urlencode "now=$now" --data-urlencode "text@-"
+      printf %s "$text" | call send --data-urlencode "to=$to" --data-urlencode "now=$now" --data-urlencode "replace=$rep" --data-urlencode "text@-"
       exit
     fi
-    out=$(printf %s "$text" | call send --data-urlencode "to=$to" --data-urlencode "now=$now" --data-urlencode "ask=1" --data-urlencode "text@-") || exit 1
+    out=$(printf %s "$text" | call send --data-urlencode "to=$to" --data-urlencode "now=$now" --data-urlencode "replace=$rep" --data-urlencode "ask=1" --data-urlencode "text@-") || exit 1
     id=\${out%%$'\n'*}
+    # it can't be asked just now: say so instead of waiting
+    case "$id" in *' blocked') printf '%s\n' "\${out#*$'\n'}" '答案会作为新消息发给你，不用等。'; exit 0 ;; esac
     for i in 1 2 3 4; do
       # the first line says whether the rest is the answer
       out=$(call "answer/$id?wait=24") || exit 1

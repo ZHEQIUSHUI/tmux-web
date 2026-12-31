@@ -33,10 +33,12 @@ for (const d of [env.HOME, env.TMUX_TMPDIR]) fs.mkdirSync(d);
 // sometimes cannot read them ("Unable to deserialize cloned data"), which fails a file whose tests all passed.
 const only = process.argv.slice(2);
 const files = fs.readdirSync(out).filter((f) => !only.length || only.some((o) => f.includes(path.basename(o).replace(/\.test\.ts$/, ''))));
+/** these start the server itself, which would go on running */
+const serves = new Set(['tw-cli.test.mjs']);
 const total = { tests: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
 const run = (f) =>
   new Promise((done) => {
-    const p = spawn(process.execPath, ['--test-reporter=tap', path.join(out, f)], { stdio: ['ignore', 'pipe', 'pipe'], env });
+    const p = spawn(process.execPath, [...(serves.has(f) ? ['--test-force-exit'] : []), '--test-reporter=tap', path.join(out, f)], { stdio: ['ignore', 'pipe', 'pipe'], env });
     let said = '';
     let err = '';
     p.stdout.setEncoding('utf8').on('data', (d) => (said += d));
