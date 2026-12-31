@@ -2165,7 +2165,7 @@ export function ChatView({
                 <ChatContent sid={id} text={p.text} />
                 {p.lost ? (
                   <span class="pending-tag lost">
-                    {p.unsure ? p.error : p.error ? `发送失败：${p.error}` : `${AGENT_LABEL[session.agent]} 好像没收到这条`}
+                    <span class="why">{p.unsure ? p.error : p.error ? `发送失败：${p.error}` : `${AGENT_LABEL[session.agent]} 好像没收到这条`}</span>
                     <button onClick={() => resend(p)}>{p.unsure ? '再发一次' : '重发'}</button>
                     <button onClick={() => forget(p)}>不要了</button>
                   </span>

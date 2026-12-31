@@ -154,7 +154,7 @@ export function parseAutoContinue(raw?: string | null): AutoContinueConfig {
 export type Typing = (op: () => Promise<void>) => Promise<void>;
 /** the page may come back with a message days later */
 const SENT_KEEP_MS = 7 * 24 * 3600_000;
-const unsure = () => new HttpError(409, '发送中途断了，不确定有没有发出。先看看对话里有没有，没有再发一次', 'unsure');
+const unsure = () => new HttpError(409, '发送中途断了，不确定有没有发出，请先看看对话', 'unsure');
 const typingNow = new Set<Promise<void>>();
 /** What is being typed in at this moment has got in, or `ms` have passed. */
 export const typedOut = (ms: number) => Promise.race([Promise.all(typingNow), new Promise((r) => setTimeout(r, ms))]);

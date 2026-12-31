@@ -803,6 +803,14 @@ label select {
 .pending-tag.lost {
   color: var(--danger);
 }
+.pending-tag.lost > .why {
+  flex: 1 1 auto;
+  text-align: left;
+  font-size: 12px;
+}
+.pending-tag.lost button {
+  color: var(--text);
+}
 .pending-tag.retrying {
   color: var(--warn, #d97706);
 }
@@ -8289,4 +8297,22 @@ input::-webkit-date-and-time-value {
 }
 .s-time.undeleted {
   color: var(--danger);
+}
+@media (pointer: coarse) {
+  .pending-tag.lost > .why {
+    font-size: 13px;
+  }
+  .pending-tag.lost button,
+  .pending-tag.retrying button,
+  .pending-tag.queued button {
+    min-height: 36px;
+    padding: 4px 14px;
+    font-size: 14px;
+  }
+  .pending-tag.lost {
+    margin-top: 6px;
+  }
+  .del-pending button {
+    min-height: 40px;
+  }
 }
