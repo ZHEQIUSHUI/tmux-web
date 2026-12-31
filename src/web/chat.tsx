@@ -2329,6 +2329,7 @@ export function ChatView({
         <Composer
           sessionId={id}
           status={state.status}
+          choosing={state.status === 'waiting' && !!state.choices}
           suggestion={state.status === 'idle' ? state.suggestion : ''}
           slash={hasBar}
           agent={session.agent}
@@ -2362,6 +2363,8 @@ export function Composer(props: {
   agent?: SessionInfo['agent'];
   onInteractive?: () => void;
   onQueuePending: (text: string, now: boolean) => { key: number; clientMsgId: string } | null;
+  /** the choices the agent waits for are above as buttons */
+  choosing?: boolean;
   /** Claude Code's suggested next message: shown in the empty box, sent as is with 发送 / Enter */
   suggestion?: string;
 }) {
@@ -2371,9 +2374,9 @@ export function Composer(props: {
   const [err, setErr] = useState('');
   const ta = useRef<HTMLTextAreaElement>(null);
   const coarse = coarsePointer;
-  // phones: the quick keys stay folded until needed (or the agent asks for a choice)
+  // phones: the quick keys stay folded until needed (or the agent waits for something that isn't shown as buttons)
   const [showKeys, setShowKeys] = useState(!coarse);
-  const keysOpen = showKeys || status === 'waiting';
+  const keysOpen = showKeys || (status === 'waiting' && !props.choosing);
 
   useEffect(() => setText(store.get(draftKey) || ''), [draftKey]);
   // a suggestion in the empty box is sized like text, so it isn't cut off

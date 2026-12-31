@@ -1,6 +1,6 @@
 // What the pages are filled with, made up. The types are the page's own: when the API changes, tsc says so here.
 import type { AutoContinueState, ChatItem, Folder, Group, HostInfo, Me, Page, ProjectAlarms, ProjectDetail, ProjectDoc, ProjectMemberInfo, ProjectSummary, ProjectTask, SessionInfo, Status, WaitingMail } from '../../src/web/api';
-import type { AgyUsage, ClaudeState, ClaudeUsage } from '../../src/web/chat';
+import type { AgyUsage, Choices, ClaudeState, ClaudeUsage } from '../../src/web/chat';
 
 /** 2026-03-18 14:30 in Shanghai: the time it is on every page */
 export const NOW = Date.UTC(2026, 2, 18, 6, 30);
@@ -23,6 +23,8 @@ const sessions: SessionInfo[] = [
   session(4, '名字特别特别长的会话，用来看列表里放不下的时候是怎么省略的', 'idle', 60 * 26, { mailWaiting: 1 }),
   session(5, '训练脚本', 'offline', 90, { hostId: 2, host: '训练机', cwd: '/srv/train', deleting: { error: '没删掉：「训练机」连不上，agent 可能还在跑（ssh: connect to host 10.0.0.8 port 22: Connection refused）', at: ago(80) } }),
   session(6, '终端', 'idle', 60 * 24 * 3, { agent: 'bash' }),
+  session(7, '选一个', 'waiting', 6, { folderId: 1 }),
+  session(8, '选几个', 'waiting', 8, { folderId: 1 }),
   session(11, '商城·负责人', 'busy', 1),
   session(12, '商城·前端', 'idle', 12, { inProject: true }),
   session(13, '商城·测试', 'waiting', 7, { agent: 'codex' }),
@@ -155,6 +157,12 @@ export const ANSWERS: [RegExp, unknown][] = [
   [/^sessions\/\d+\/files\/changes$/, { root: '/home/demo/shop', cwd: '/home/demo/shop', files: [{ path: 'checkout.tsx', status: ' M', added: 48, removed: 17 }] }],
 ];
 
+/** menus the server made out: with one to fill in, and one to tick */
+const menus: Record<number, Choices> = {
+  7: { question: '付款失败时怎么提示？', options: [{ n: 1, label: '留在原地并说明原因', selected: true }, { n: 2, label: '回到上一步', selected: false }, { n: 3, label: 'Type something.', selected: false, custom: true }] },
+  8: { question: '这次要回归哪些页面？', multi: true, options: [{ n: 1, label: '结算页', selected: true, checked: true }, { n: 2, label: '商品页', selected: false, checked: false }, { n: 3, label: '订单页', selected: false, checked: false }] },
+};
+
 /** What a live stream says when it opens. */
 export function live(path: string, query: URLSearchParams): [string, unknown][] {
   if (path === 'events') return [['folders', folders], ['sessions', sessions]];
@@ -162,6 +170,6 @@ export function live(path: string, query: URLSearchParams): [string, unknown][] 
     const sid = Number(s.split(':')[0]);
     const row = sessions.find((x) => x.id === sid);
     const stopped = sid === 12 && { autoContinue: { enabled: false, intervalMin: 30, prompt: '继续', maxRetries: 16, apiError: 'API Error: 529 Overloaded', nextAt: null, attempts: 0, lastSentAt: null, paused: false, inProject: true, alarmSet: false } satisfies AutoContinueState };
-    return row ? [['state', { sid, data: { status: row.status, preview: '', error: '', ...stopped } }]] : [];
+    return row ? [['state', { sid, data: { status: row.status, preview: '', error: '', ...stopped, ...(menus[sid] && { choices: menus[sid] }) } }]] : [];
   });
 }

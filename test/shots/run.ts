@@ -57,6 +57,11 @@ async function lying(t: Tab, box: string, bar: string) {
   await t.size(PHONE, PHONE.height, 110);
   await t.until('横屏时完整的输入框', `innerHeight === 110 && ${shown(box)}`);
 }
+/** The keys the page sends from now on, in the order they went. */
+const watchKeys = (t: Tab) => t.eval(`(() => { const was = fetch; window.sent = []; window.fetch = (u, o) => { if (/\\/(keys|input)$/.test(u)) sent.push(...Object.values(JSON.parse(o.body)).flat()); return was(u, o); }; })()`);
+const sent = (t: Tab, ...keys: string[]) => t.until(`按键 ${keys.join(' ')}`, `sent.join(' ') === ${JSON.stringify(keys.join(' '))}`);
+/** On a phone the quick keys are there only if asked for; on a computer always. */
+const keysShown = (t: Tab, yes: boolean) => t.until(yes ? '快捷键' : '快捷键收着', `!!document.querySelector('.composer .keys') === ${yes}`);
 const PAGES: Shot[] = [
   { name: '登录', out: true, go: (t) => t.see('.login-form') },
   { name: '会话列表', dark: true, go: async (t, phone) => (phone ? t.click('会话') : t.see('.s-main')) },
@@ -156,6 +161,45 @@ const PAGES: Shot[] = [
       await t.click('项目', '.new-menu');
       await t.type('.overlay [placeholder="例如：推理加速重构"]', '写到一半');
       await turn(t, [['.overlay [placeholder="例如：推理加速重构"]', '写到一半']]);
+    },
+  },
+  { name: '没认出的选项', hash: '#/s/3', go: (t) => keysShown(t, true) },
+  {
+    name: '要填字的选项',
+    hash: '#/s/7',
+    go: async (t, phone) => {
+      await t.see('.choices');
+      await keysShown(t, !phone);
+      await watchKeys(t);
+      await t.eval(`document.querySelector('.choices button:last-child').click()`);
+      await t.type('.choice-custom input', '弹窗说明');
+      await t.click('发送', '.choice-custom');
+      await sent(t, '3', '弹窗说明');
+      await t.eval(`document.querySelector('.choices button:last-child').click()`);
+      await t.see('.choice-custom');
+    },
+  },
+  {
+    name: '多选',
+    hash: '#/s/8',
+    go: async (t, phone) => {
+      await t.see('.choices');
+      await keysShown(t, !phone);
+      await watchKeys(t);
+      await t.eval(`document.querySelectorAll('.choices button')[1].click()`);
+      await sent(t, 'Down', 'Space');
+      await t.click('确认提交');
+      await sent(t, 'Down', 'Space', 'Enter');
+    },
+  },
+  {
+    name: '认出选项时点开快捷键',
+    hash: '#/s/8',
+    phone: true,
+    go: async (t) => {
+      await t.see('.choices');
+      await t.click('快捷键', '.composer');
+      await keysShown(t, true);
     },
   },
   { name: '打不进去的消息', hash: '#/s/4', go: (t) => t.see('.pending-tag.stuck') },
@@ -287,6 +331,7 @@ function serve(web: Record<Side, string>, missing: Set<string>) {
       if (!hit && name.endsWith('/files/read')) return res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-file-size': Buffer.byteLength(FILE_TEXT) }).end(FILE_TEXT);
       // takes its time, so that something can happen meanwhile
       if (req.method === 'POST' && name.endsWith('/upload')) return void req.resume().on('end', () => setTimeout(() => json(200, { path: '/home/demo/a.txt', rel: 'a.txt', name: 'a.txt' }), 2500));
+      if (req.method === 'POST' && /\/(keys|input)$/.test(name)) return json(200, { ok: true });
       if (!hit) missing.add(`${req.method} ${name}`);
       return hit ? json(200, typeof hit[1] === 'function' ? hit[1](new URL(req.url!, HOME).searchParams) : hit[1]) : json(404, { error: '假数据里没有' });
     }
