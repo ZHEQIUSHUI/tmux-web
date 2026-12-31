@@ -519,6 +519,8 @@ export interface CreateProjectMemberInput {
   /** may start subagents; left out: yes, unless it only manages or keeps records */
   subagents?: boolean;
   autoContinue?: unknown;
+  /** a session that is there already: it keeps its agent, options and directory, what is said of them here doesn't count */
+  sessionId?: number;
 }
 
 export interface CreateProjectInput {
@@ -562,6 +564,27 @@ function normalizeMemberInput(ownerId: number, m: CreateProjectMemberInput, idx:
   return { roleKey, roleTitle, duty, agent, args, subagents, useWorktree, worktreeBranch, autoContinue: m.autoContinue, perms };
 }
 
+/** A session of the user's that can join `projectId`, or a new project. */
+function joinable(user: UserRow, sessionId: number, projectId?: number): SessionRow & { agent: 'agy' | 'claude' | 'codex' } {
+  const found = q.sessionById.get(Number(sessionId));
+  if (!found || accessOf(user, found) !== 'control') throw new HttpError(404, '会话不存在或无控制权限');
+  if (goingAway(found.id)) throw new HttpError(409, '这个会话正在等待删除，先取消删除');
+  if (found.agent === 'bash') throw new HttpError(400, '普通终端会话不能加入项目团队');
+  const bound = q.projectMemberBySession.get(found.id);
+  if (bound) throw new HttpError(409, bound.project_id === projectId ? '该会话已在当前项目团队中' : '该会话已属于其他项目');
+  return { ...found, agent: found.agent };
+}
+
+/** Its name, note and directory stay; it goes into the project's folder and can be written to. */
+function takeIn(sess: SessionRow, ownerId: number, folderId: number | null) {
+  q.setAgentMail.run(1, sess.id);
+  if (folderId) q.assignFolder.run(ownerId, sess.id, folderId);
+}
+const mailOn = (sessionId: number) => {
+  const live = getLive(sessionId);
+  if (live) live.row.agent_mail = 1;
+};
+
 export async function createProject(user: UserRow, input: CreateProjectInput): Promise<ProjectDetail> {
   const name = String(input.name || '').trim().slice(0, 60);
   if (!name) throw new HttpError(400, '项目名称不能为空');
@@ -570,6 +593,8 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
   if (!hostRow || !canUseHost(user, hostRow)) throw new HttpError(400, '主机无效');
   if (!Array.isArray(input.members) || input.members.length === 0) throw new HttpError(400, '请至少添加一名团队成员');
   if (input.members.length > 20) throw new HttpError(400, '团队成员最多 20 人');
+  const theirs = input.members.flatMap((m) => (m.sessionId != null ? [joinable(user, m.sessionId).id] : []));
+  if (new Set(theirs).size < theirs.length) throw new HttpError(400, '同一个会话不能选两次');
 
   const rawCwd = normalizeSessionCwd(typeof input.cwd === 'string' ? input.cwd : undefined);
   const hostObj = getHost(hostRow.id);
@@ -604,9 +629,14 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
   const roster: (ProjectMemberRow & { sessionName: string })[] = [];
 
   try {
-    for (let i = 0; i < input.members.length; i++) {
-      const m = normalizeMemberInput(user.id, input.members[i], i, projId);
-      m.roleTitle = freeTitle(m.roleTitle, roster);
+    const plans: (ReturnType<typeof normalizeMemberInput> & { sess?: SessionRow })[] = [];
+    for (const [i, given] of input.members.entries()) {
+      const m = normalizeMemberInput(user.id, given, i, projId);
+      m.roleTitle = freeTitle(m.roleTitle, plans.map((p) => ({ role_title: p.roleTitle })));
+      plans.push(m);
+    }
+    for (const [i, m] of plans.entries()) {
+      if (input.members[i].sessionId != null) continue;
       const sessName = freeName(user.id, `${shortProj}-${m.roleTitle}`.slice(0, 56));
       const sess = await sessionOps.createSession(user, {
         name: sessName,
@@ -632,35 +662,47 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
       if (m.autoContinue && typeof m.autoContinue === 'object') {
         sessionOps.updateSessionAutoContinue(sess.id, m.autoContinue);
       }
-
-      const memberId = Number(
-        q.insertProjectMember.run({
-          project_id: projId,
-          session_id: sess.id,
-          role_key: m.roleKey,
-          role_title: m.roleTitle,
-          duty: m.duty,
-          agent: m.agent,
-          args: m.args,
-          worktree_branch: m.worktreeBranch,
-          subagents: Number(m.subagents),
-          position: i,
-          created_at: now,
-          is_lead: 0,
-          ...m.perms,
-        }).lastInsertRowid,
-      );
-      const memberRow = q.projectMemberById.get(memberId)!;
-      roster.push({ ...memberRow, sessionName: sess.name });
+      m.sess = sess;
     }
+    // Those that were there already come last, and all at once: if anything goes wrong, nothing has happened to them.
+    db.transaction(() => {
+      for (const [i, m] of plans.entries()) {
+        let sess = m.sess;
+        if (!sess) {
+          const found = joinable(user, input.members[i].sessionId!); // it may have changed meanwhile
+          takeIn(found, user.id, folderId);
+          Object.assign(m, { agent: found.agent, args: found.args, worktreeBranch: '', subagents: true }); // as its options have it
+          sess = found;
+        }
+        const memberId = Number(
+          q.insertProjectMember.run({
+            project_id: projId,
+            session_id: sess.id,
+            role_key: m.roleKey,
+            role_title: m.roleTitle,
+            duty: m.duty,
+            agent: m.agent,
+            args: m.args,
+            worktree_branch: m.worktreeBranch,
+            subagents: Number(m.subagents),
+            position: i,
+            created_at: now,
+            is_lead: 0,
+            ...m.perms,
+          }).lastInsertRowid,
+        );
+        roster.push({ ...q.projectMemberById.get(memberId)!, sessionName: sess.name });
+      }
+    })();
+    theirs.forEach(mailOn);
   } catch (e: any) {
-    // Roll back partially created sessions, folder, and project row.
+    // Roll back: only the sessions made just now, never one that was there before; the folder and the project row.
     for (const s of createdSessions) {
       await sessionOps.deleteSession(s.sessionId, { removeWorktree: s.removeWorktree && 'clean' }).catch(() => {});
     }
     q.deleteProject.run(projId);
     q.deleteFolder.run(folderId);
-    throw new HttpError(500, `创建项目成员失败：${e?.message || e}`);
+    throw new HttpError(e instanceof HttpError ? e.status : 500, `创建项目成员失败：${e?.message || e}`);
   }
 
   const chosen = input.members.findIndex((m) => m.lead === true);
@@ -769,12 +811,8 @@ export async function deleteProject(user: UserRow, projectId: number, deleteSess
 
 // ---------- member management ----------
 
-export interface AddMemberInput extends CreateProjectMemberInput {
-  sessionId?: number;
-}
-
 /** `hired`: a member takes it on, for this reason. `back`: it was in the team before and knows its way around. */
-export async function addProjectMember(user: UserRow, projectId: number, input: AddMemberInput, hired?: { by: ProjectMemberRow; why: string }, back = false): Promise<ProjectDetail> {
+export async function addProjectMember(user: UserRow, projectId: number, input: CreateProjectMemberInput, hired?: { by: ProjectMemberRow; why: string }, back = false): Promise<ProjectDetail> {
   const proj = projectFor(user, projectId);
   const existingMembers = q.projectMembers.all(proj.id);
   if (existingMembers.length >= 20) throw new HttpError(400, '团队成员已达上限（20 人）');
@@ -792,14 +830,7 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
   let perms: ReturnType<typeof normalizeMemberInput>['perms'];
 
   if (input.sessionId) {
-    const found = q.sessionById.get(Number(input.sessionId));
-    if (!found || accessOf(user, found) !== 'control') throw new HttpError(404, '会话不存在或无控制权限');
-    if (goingAway(found.id)) throw new HttpError(409, '这个会话正在等待删除，先取消删除');
-    if (found.agent === 'bash') throw new HttpError(400, '普通终端会话不能加入项目团队');
-    const bound = q.projectMemberBySession.get(found.id);
-    if (bound) {
-      throw new HttpError(409, bound.project_id === proj.id ? '该会话已在当前项目团队中' : '该会话已属于其他项目');
-    }
+    const found = joinable(user, input.sessionId, proj.id);
     const m = normalizeMemberInput(proj.owner_id, { ...input, agent: found.agent, useWorktree: false }, nextPos, proj.id);
     m.roleTitle = freeTitle(m.roleTitle, existingMembers);
     sess = found;
@@ -812,10 +843,8 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
     worktreeBranch = String(input.worktreeBranch || '').trim().slice(0, 100);
     if (back && typeof input.subagents === 'boolean') subagents = input.subagents;
 
-    q.setAgentMail.run(1, sess.id);
-    if (proj.folder_id) q.assignFolder.run(proj.owner_id, sess.id, proj.folder_id);
-    const live = getLive(sess.id);
-    if (live) live.row.agent_mail = 1;
+    takeIn(sess, proj.owner_id, proj.folder_id);
+    mailOn(sess.id);
   } else {
     const m = normalizeMemberInput(proj.owner_id, input, nextPos, proj.id);
     m.roleTitle = freeTitle(m.roleTitle, existingMembers);
@@ -1025,12 +1054,7 @@ export async function replaceProjectMember(user: UserRow, projectId: number, mem
   const proj = projectFor(user, projectId);
   const member = q.projectMemberById.get(memberId);
   if (!member || member.project_id !== proj.id) throw new HttpError(404, '成员不存在');
-  const sess = q.sessionById.get(Number(sessionId));
-  if (!sess || accessOf(user, sess) !== 'control') throw new HttpError(404, '会话不存在或无控制权限');
-  if (goingAway(sess.id)) throw new HttpError(409, '这个会话正在等待删除，先取消删除');
-  if (sess.agent === 'bash') throw new HttpError(400, '普通终端会话不能加入项目团队');
-  const bound = q.projectMemberBySession.get(sess.id);
-  if (bound) throw new HttpError(409, bound.project_id === proj.id ? '该会话已在当前项目团队中' : '该会话已属于其他项目');
+  const sess = joinable(user, sessionId, proj.id);
 
   const old = member.session_id ? q.sessionById.get(member.session_id) : undefined;
   const was = [...new Set([...member.was.split('\n'), old?.name ?? ''])].filter((n) => n && n !== sess.name);

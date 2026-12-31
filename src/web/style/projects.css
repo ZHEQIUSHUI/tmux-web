@@ -235,6 +235,20 @@
   padding: 4px 8px;
   font-size: 12px;
 }
+/* a new session, or one that is there: then its name takes the room of the settings that are gone */
+.proj-roster-from {
+  width: 96px;
+  flex: none;
+  padding: 4px 8px;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+.proj-roster-from.on {
+  flex: 1.6;
+  width: 0;
+  min-width: 120px;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
 .proj-mini-toggle {
   display: inline-flex;
   align-items: center;
@@ -582,10 +596,26 @@
   }
   .proj-roster-main {
     flex-wrap: wrap;
+    row-gap: 2px;
   }
   .proj-roster-agent {
     flex: 1;
     width: auto;
+  }
+  /* the name and what to do with it, and below them which session it is */
+  .proj-roster-main::after {
+    content: '';
+    order: 1;
+    flex-basis: 100%;
+  }
+  .proj-roster-from,
+  .proj-roster-agent,
+  .proj-roster-main .proj-mini-toggle {
+    order: 2;
+    height: 34px;
+  }
+  .proj-roster-from {
+    flex: 1;
   }
   /* no room: it is among the member's options */
   .proj-spawn {

@@ -739,6 +739,8 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
       {modal === 'new-project' && (
         <NewProjectModal
           me={me}
+          sessions={sessions || []}
+          projects={projects}
           onClose={() => setModal(null)}
           onCreated={(pid: number) => {
             setModal(null);

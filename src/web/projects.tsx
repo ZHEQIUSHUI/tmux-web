@@ -20,6 +20,7 @@ import {
   type Status,
 } from './api';
 import { useHosts } from './dialogs';
+import { freeSessions } from './free-sessions';
 import { pastedFiles } from './paste';
 import { isUnsure, newClientMsgId } from './send-queue';
 import { onFileDrop } from './upload';
@@ -27,7 +28,7 @@ import { UploadChips, useUploads } from './uploads';
 import { Quota } from './quota';
 import { AlarmBoard } from './project-alarms';
 import { DocBoard } from './project-docs';
-import { AGENT_LABEL, STATUS_LABEL, ago, relTime } from './lib';
+import { AGENT_LABEL, STATUS_LABEL, ago, relTime, shortPath } from './lib';
 import { PinchZoom } from './pinch';
 import { CopyBtn, Icon, Modal } from './ui';
 
@@ -597,6 +598,8 @@ interface MemberDraft extends Perms {
   autoContinue: boolean;
   duty: string;
   expanded: boolean;
+  /** a session that is there already, instead of a new one: it keeps its agent, options and directory */
+  sessionId: number | null;
 }
 
 let draftSeq = 1;
@@ -626,6 +629,7 @@ function makeDraft(
     ...(src.subagents === undefined ? {} : { subagents: src.subagents }),
     duty: src.duty,
     expanded,
+    sessionId: null,
   };
 }
 
@@ -633,10 +637,14 @@ function makeDraft(
 
 export function NewProjectModal({
   me,
+  sessions,
+  projects,
   onClose,
   onCreated,
 }: {
   me: Me;
+  sessions: SessionInfo[];
+  projects: ProjectSummary[];
   onClose: () => void;
   onCreated: (projectId: number) => void;
 }) {
@@ -734,6 +742,7 @@ export function NewProjectModal({
   const host = hosts?.find((h) => h.id === hostId);
 
   const members = useMemo(() => withLead(drafts), [drafts]);
+  const free = useMemo(() => freeSessions(sessions, projects, hostId), [sessions, projects, hostId]);
   const applyTemplate = (tplId: string) => {
     touchedMembersRef.current = true;
     setSelectedTpl(tplId);
@@ -745,7 +754,9 @@ export function NewProjectModal({
       return;
     }
     const tpl = templates.find((t) => t.id === tplId);
-    if (tpl) setMembers(tpl.members.map((m) => makeDraft(everyone ? { ...m, agent: everyone } : m)));
+    if (!tpl) return;
+    const lead = members.find((m) => m.lead)?.sessionId ?? null; // who leads was chosen, whatever the team
+    setMembers(withLead(tpl.members.map((m) => makeDraft(everyone ? { ...m, agent: everyone } : m))).map((m) => (m.lead ? { ...m, sessionId: lead } : m)));
   };
 
   const useEverywhere = (agent: ProjectAgent | '') => {
@@ -811,6 +822,8 @@ export function NewProjectModal({
     if (members.some((m) => !m.roleTitle.trim())) return setErr('请给每位成员起个名字');
     const names = members.map((m) => m.roleTitle.trim().toLowerCase());
     if (new Set(names).size < names.length) return setErr('成员名不能重复，队友之间靠名字发消息');
+    const lost = members.find((m) => m.sessionId !== null && !free.list.some((s) => s.id === m.sessionId));
+    if (lost) return setErr(`「${lost.roleTitle.trim()}」选的会话已经不能用了，请重新选`);
     const roundsNum = maxRounds.trim() === '' ? 30 : Number(maxRounds.trim());
     if (!Number.isFinite(roundsNum) || roundsNum < 0 || roundsNum > 999) return setErr('连续协作的轮数请填写 0 到 999 之间的整数');
 
@@ -828,12 +841,16 @@ export function NewProjectModal({
           roleKeys: m.roleKeys,
           roleTitle: m.roleTitle.trim(),
           duty: m.duty.trim(),
-          agent: m.agent,
-          args: buildMemberArgs(m.agent, m.skipConfirm, m.extraArgs),
-          useWorktree: m.useWorktree || undefined,
-          worktreeBranch: m.useWorktree && m.worktreeBranch.trim() ? m.worktreeBranch.trim() : undefined,
-          autoContinue: buildAutoContinue(m.autoContinue),
           ...permsOf(m),
+          ...(m.sessionId !== null
+            ? { sessionId: m.sessionId, subagents: undefined }
+            : {
+                agent: m.agent,
+                args: buildMemberArgs(m.agent, m.skipConfirm, m.extraArgs),
+                useWorktree: m.useWorktree || undefined,
+                worktreeBranch: m.useWorktree && m.worktreeBranch.trim() ? m.worktreeBranch.trim() : undefined,
+                autoContinue: buildAutoContinue(m.autoContinue),
+              }),
         })),
       });
       onCreated(res.id);
@@ -976,7 +993,7 @@ export function NewProjectModal({
           {selectedTpl !== 'custom' && (
             <p class="dim small proj-tpl-desc">
               {templates.find((t) => t.id === selectedTpl)?.desc}
-              {members.some((m) => m.useWorktree) && '。开发成员各用独立分支，工作目录要是 Git 仓库'}
+              {members.some((m) => m.useWorktree && m.sessionId === null) && '。开发成员各用独立分支，工作目录要是 Git 仓库'}
             </p>
           )}
 
@@ -1008,42 +1025,65 @@ export function NewProjectModal({
                     </span>
                   )}
                   <select
-                    class="proj-roster-agent"
-                    aria-label="Agent CLI"
-                    value={m.agent}
-                    onChange={(e) => updateMember(m.uid, { agent: (e.target as HTMLSelectElement).value as ProjectAgent })}
+                    class={`proj-roster-from${m.sessionId !== null ? ' on' : ''}`}
+                    aria-label={`「${m.roleTitle}」用哪个会话`}
+                    value={m.sessionId ?? ''}
+                    onChange={(e) => updateMember(m.uid, { sessionId: Number((e.target as HTMLSelectElement).value) || null })}
                   >
-                    {PROJECT_AGENTS.map((a) => (
-                      <option key={a.value} value={a.value}>
-                        {a.label}
-                      </option>
-                    ))}
+                    <option value="">新开会话</option>
+                    <optgroup label="用现有会话">
+                      {m.sessionId !== null && !free.list.some((s) => s.id === m.sessionId) && <option value={m.sessionId}>已经不能用了，请重新选</option>}
+                      {free.list
+                        .filter((s) => s.id === m.sessionId || !members.some((x) => x.sessionId === s.id))
+                        .map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}（{s.host}：{shortPath(s.cwd)}）
+                          </option>
+                        ))}
+                      {free.none && <option disabled>{free.none}</option>}
+                    </optgroup>
                   </select>
-                  <button
-                    type="button"
-                    class={`proj-mini-toggle${m.useWorktree ? ' on' : ''}`}
-                    onClick={() => updateMember(m.uid, { useWorktree: !m.useWorktree })}
-                    title={m.useWorktree ? '已启用独立 Git Worktree 分支' : '点击启用独立 Git Worktree 分支'}
-                    aria-pressed={m.useWorktree}
-                  >
-                    <Svg.branch />
-                    <span>分支</span>
-                  </button>
-                  <button
-                    type="button"
-                    class={`proj-mini-toggle proj-spawn${m.subagents ? ' on' : ''}`}
-                    onClick={() => updateMember(m.uid, { subagents: !m.subagents })}
-                    title={`${m.subagents ? '允许' : '不允许'}开子 Agent（点击切换）。${subagentNote(m.agent)}`}
-                    aria-pressed={m.subagents}
-                  >
-                    <span>子 Agent</span>
-                  </button>
+                  {m.sessionId === null && (
+                    <>
+                    <select
+                      class="proj-roster-agent"
+                      aria-label="Agent CLI"
+                      value={m.agent}
+                      onChange={(e) => updateMember(m.uid, { agent: (e.target as HTMLSelectElement).value as ProjectAgent })}
+                    >
+                      {PROJECT_AGENTS.map((a) => (
+                        <option key={a.value} value={a.value}>
+                          {a.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      class={`proj-mini-toggle${m.useWorktree ? ' on' : ''}`}
+                      onClick={() => updateMember(m.uid, { useWorktree: !m.useWorktree })}
+                      title={m.useWorktree ? '已启用独立 Git Worktree 分支' : '点击启用独立 Git Worktree 分支'}
+                      aria-pressed={m.useWorktree}
+                    >
+                      <Svg.branch />
+                      <span>分支</span>
+                    </button>
+                    <button
+                      type="button"
+                      class={`proj-mini-toggle proj-spawn${m.subagents ? ' on' : ''}`}
+                      onClick={() => updateMember(m.uid, { subagents: !m.subagents })}
+                      title={`${m.subagents ? '允许' : '不允许'}开子 Agent（点击切换）。${subagentNote(m.agent)}`}
+                      aria-pressed={m.subagents}
+                    >
+                      <span>子 Agent</span>
+                    </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     class={`proj-icon-act${m.expanded ? ' on' : ''}`}
                     onClick={() => updateMember(m.uid, { expanded: !m.expanded })}
-                    title="职责、权限与启动参数"
-                    aria-label="职责、权限与启动参数"
+                    title={m.sessionId === null ? '职责、权限与启动参数' : '职责与权限'}
+                    aria-label={m.sessionId === null ? '职责、权限与启动参数' : '职责与权限'}
                     aria-expanded={m.expanded}
                   >
                     <Svg.sliders />
@@ -1062,55 +1102,59 @@ export function NewProjectModal({
                 {m.expanded && (
                   <div class="proj-roster-detail">
                     <DutyFields keys={m.roleKeys} duty={m.duty} roles={roles} onChange={(roleKeys, duty) => updateMember(m.uid, { roleKeys, duty })} />
-                    <PermFields perms={m} agent={m.agent} leadFixed={m.lead} onChange={(patch) => updateMember(m.uid, patch)} />
-                    <div class="proj-draft-toggles">
-                      <label class="proj-check" title={`自动附加 ${skipConfirmFlag(m.agent)}`}>
-                        <input
-                          type="checkbox"
-                          checked={m.skipConfirm}
-                          onChange={(e) => updateMember(m.uid, { skipConfirm: (e.target as HTMLInputElement).checked })}
-                        />
-                        <span>跳过确认</span>
-                      </label>
-                      <label class="proj-check">
-                        <input
-                          type="checkbox"
-                          checked={m.autoContinue}
-                          onChange={(e) => updateMember(m.uid, { autoContinue: (e.target as HTMLInputElement).checked })}
-                        />
-                        <span>API 报错自动继续（30m）</span>
-                      </label>
-                    </div>
-                    {m.useWorktree && (
+                    <PermFields perms={m} agent={m.sessionId === null ? m.agent : null} leadFixed={m.lead} onChange={(patch) => updateMember(m.uid, patch)} />
+                    {m.sessionId === null && (
+                      <>
+                      <div class="proj-draft-toggles">
+                        <label class="proj-check" title={`自动附加 ${skipConfirmFlag(m.agent)}`}>
+                          <input
+                            type="checkbox"
+                            checked={m.skipConfirm}
+                            onChange={(e) => updateMember(m.uid, { skipConfirm: (e.target as HTMLInputElement).checked })}
+                          />
+                          <span>跳过确认</span>
+                        </label>
+                        <label class="proj-check">
+                          <input
+                            type="checkbox"
+                            checked={m.autoContinue}
+                            onChange={(e) => updateMember(m.uid, { autoContinue: (e.target as HTMLInputElement).checked })}
+                          />
+                          <span>API 报错自动继续（30m）</span>
+                        </label>
+                      </div>
+                      {m.useWorktree && (
+                        <label>
+                          Worktree 分支名（留空自动生成）
+                          <input
+                            class="mono"
+                            value={m.worktreeBranch}
+                            onInput={(e) => updateMember(m.uid, { worktreeBranch: (e.target as HTMLInputElement).value })}
+                            placeholder="如 feat/backend"
+                            autocapitalize="off"
+                            spellcheck={false}
+                          />
+                        </label>
+                      )}
                       <label>
-                        Worktree 分支名（留空自动生成）
+                        额外启动参数（可选）
                         <input
                           class="mono"
-                          value={m.worktreeBranch}
-                          onInput={(e) => updateMember(m.uid, { worktreeBranch: (e.target as HTMLInputElement).value })}
-                          placeholder="如 feat/backend"
+                          value={m.extraArgs}
+                          onInput={(e) => updateMember(m.uid, { extraArgs: (e.target as HTMLInputElement).value })}
+                          placeholder={
+                            m.agent === 'codex' && me.defaults?.codexArgs
+                              ? `默认：${me.defaults.codexArgs}`
+                              : m.agent === 'agy' && me.defaults?.agyArgs
+                                ? `默认：${me.defaults.agyArgs}`
+                                : '如 --model opus 或自定义参数'
+                          }
                           autocapitalize="off"
                           spellcheck={false}
                         />
                       </label>
+                      </>
                     )}
-                    <label>
-                      额外启动参数（可选）
-                      <input
-                        class="mono"
-                        value={m.extraArgs}
-                        onInput={(e) => updateMember(m.uid, { extraArgs: (e.target as HTMLInputElement).value })}
-                        placeholder={
-                          m.agent === 'codex' && me.defaults?.codexArgs
-                            ? `默认：${me.defaults.codexArgs}`
-                            : m.agent === 'agy' && me.defaults?.agyArgs
-                              ? `默认：${me.defaults.agyArgs}`
-                              : '如 --model opus 或自定义参数'
-                        }
-                        autocapitalize="off"
-                        spellcheck={false}
-                      />
-                    </label>
                   </div>
                 )}
               </div>
@@ -2249,7 +2293,7 @@ const missed = tell.length - res.sent - res.same;
   const tell = picks.filter((id) => detail.members.some((m) => m.id === id));
   const tellAll = tell.length === detail.members.length;
   const inTeam = new Set(detail.members.map((m) => m.sessionId));
-  const freeSessions = sessions
+  const swappable = sessions
     .filter((s) => s.agent !== 'bash' && !inTeam.has(s.id))
     .sort((a, b) => Number(b.hostId === detail.hostId) - Number(a.hostId === detail.hostId) || b.activityAt - a.activityAt);
 
@@ -2449,7 +2493,7 @@ const missed = tell.length - res.sent - res.same;
                         roles={roles}
                         liveStatus={live?.status ?? m.status}
                         onOpenSession={onOpenSession}
-                        sessions={freeSessions}
+                        sessions={swappable}
                         onReplace={replaceMember}
                         onSave={saveMember}
                         onRemove={(target) => {

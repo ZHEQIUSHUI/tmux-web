@@ -156,6 +156,20 @@ const PAGES: Shot[] = [
       await turn(t, [['.overlay [placeholder="例如：推理加速重构"]', '写到一半']]);
     },
   },
+  {
+    name: '新建项目用现有会话',
+    go: async (t, phone) => {
+      if (phone) {
+        await t.click('新建');
+        await t.click('项目', '.new-menu');
+      } else await t.click('+ 团队项目');
+      await t.see('.proj-roster-from');
+      await t.click('精简 3 人组');
+      await t.eval(`(() => { const e = document.querySelector('.proj-roster-from'); e.value = '1'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+      await t.see('.proj-roster-from.on');
+      await t.eval(`document.querySelector('.proj-roster-list').scrollIntoView({ block: 'center' })`);
+    },
+  },
 ];
 const DESK: View = { width: 1280, height: 800, scale: 1, phone: false, dark: false };
 const PHONE: View = { width: 390, height: 844, scale: 2, phone: true, dark: false };

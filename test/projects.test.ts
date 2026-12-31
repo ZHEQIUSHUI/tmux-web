@@ -933,6 +933,112 @@ test('an existing session takes the place of a member: tasks and duty stay, mess
   }
 });
 
+test('a new project takes in sessions that are there already, as they are, and gives them back untouched if it comes to nothing', async () => {
+  const { deleted } = installMockSessions();
+  const user = makeUser();
+  const other = makeUser();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-take-'));
+  const make = (members: any[], cwd = workDir) => createProject(user, { name: '接手', hostId: localHostId, cwd, members });
+  /** Everything kept about a session, and what is waiting to be said to it. */
+  const kept = (id: number) => [
+    q.sessionById.get(id),
+    db.prepare('select * from session_folders where session_id = ?').all(id),
+    db.prepare('select * from project_members where session_id = ?').all(id),
+    (db.prepare('select count(*) n from agent_mail where to_id = ?').get(id) as { n: number }).n,
+  ];
+  const all = () => ['projects', 'folders', 'sessions', 'project_members'].map((t) => (db.prepare(`select count(*) n from ${t}`).get() as { n: number }).n);
+  try {
+    const mine = makeDirectSession(user.id, '老会话', 'codex');
+    const second = makeDirectSession(user.id, '另一个');
+    const folder = Number(q.insertFolder.run(user.id, '我的', '', 0, 1).lastInsertRowid);
+    for (const s of [mine, second]) {
+      q.setNote.run('原来的备注', s.id);
+      q.setAgentMail.run(0, s.id);
+      q.assignFolder.run(user.id, s.id, folder);
+      db.prepare("update sessions set args = '--mine' where id = ?").run(s.id);
+    }
+    const was = kept(mine.id);
+    const was2 = kept(second.id);
+    const count = all();
+    const lead = { roleKey: 'pm', roleTitle: '负责人', lead: true, sessionId: mine.id, duty: '统筹' };
+    const dev = { roleKey: 'dev', roleTitle: '开发', agent: 'claude', useWorktree: true };
+    const untouched = (what: string) => {
+      assert.deepEqual(kept(mine.id), was, what);
+      assert.deepEqual(kept(second.id), was2, what);
+      assert.deepEqual(all(), count, `${what}：什么都没留下`);
+      assert.ok(!deleted.some((d) => d.id === mine.id || d.id === second.id), `${what}：没有删用户的会话`);
+    };
+
+    // what can't be taken is refused before anything is made
+    const elsewhere = await createProject(user, { name: '别处', hostId: localHostId, cwd: workDir, members: [{ roleKey: 'pm', roleTitle: '经理', agent: 'agy' }] });
+    const theirs = makeDirectSession(other.id, '别人的');
+    const shell = makeDirectSession(user.id, '终端', 'bash');
+    const going = makeDirectSession(user.id, '要删的');
+    q.notePendingDelete.run(going.id, '', '连不上', 1);
+    count.splice(0, 4, ...all());
+    for (const [id, why] of [[elsewhere.members[0].sessionId!, /其他项目/], [theirs.id, /不存在/], [shell.id, /终端/], [going.id, /等待删除/], [999999, /不存在/], [mine.id, /两次/]] as const) {
+      await assert.rejects(() => make([lead, dev, { ...lead, roleTitle: '第二个', lead: false, sessionId: id }]), why);
+      untouched(String(why));
+    }
+    assert.equal(deleted.length, 0);
+
+    // half way: the second new session can't be started
+    const fail = (then: () => void) => {
+      const ops = installMockSessions();
+      let n = 0;
+      const made: number[] = [];
+      setProjectSessionOpsForTest({
+        resolveSessionCwd: async (_h, cwd) => cwd || '/tmp',
+        createSession: async (owner, input) => {
+          if (++n === 2) then();
+          const id = Number(q.insertSession.run(freeName(owner.id, input.name!), owner.id, null, 'none', input.agent, null, input.cwd, input.args ?? '', input.hostId, Date.now()).lastInsertRowid);
+          made.push(id);
+          return q.sessionById.get(id)!;
+        },
+        deleteSession: async (id: number) => {
+          ops.deleted.push({ id });
+          q.deleteSession.run(id);
+        },
+        updateSessionAutoContinue: () => null,
+      } as any);
+      return { gone: () => ops.deleted.map((d) => d.id), made };
+    };
+    const team = [lead, dev, { ...dev, roleTitle: '前端' }, { roleKey: 'qa', roleTitle: '测试', sessionId: second.id }];
+    const a = fail(() => { throw new Error('起不来'); });
+    await assert.rejects(() => make(team), /起不来/);
+    assert.equal(a.made.length, 1);
+    assert.deepEqual(a.gone(), a.made, '只删这次新开的');
+    untouched('新会话起不来');
+
+    // half way: one of them went into another project meanwhile, after the first had been taken in
+    const b = fail(() => void db.prepare("insert into project_members (project_id, session_id, role_title, created_at) values (?, ?, '抢先', 1)").run(elsewhere.id, second.id));
+    await assert.rejects(() => make(team), /其他项目/);
+    assert.equal(b.made.length, 2);
+    assert.deepEqual(b.gone(), b.made);
+    db.prepare("delete from project_members where role_title = '抢先'").run();
+    untouched('有一个被别的项目抢先');
+
+    // and when it works
+    const c = fail(() => {});
+    const d = await make(team);
+    assert.deepEqual(c.gone(), []);
+    assert.deepEqual(d.members.map((m) => m.roleTitle), ['负责人', '开发', '前端', '测试']);
+    const m = d.members[0];
+    assert.deepEqual([m.sessionId, m.sessionName, m.agent, m.lead, m.worktreeBranch, m.duty], [mine.id, '老会话', 'codex', true, '', '统筹']);
+    const now = q.sessionById.get(mine.id)!;
+    assert.deepEqual({ ...now, agent_mail: 0 }, was[0], '名称、目录、参数、备注都不变');
+    assert.equal(now.agent_mail, 1);
+    assert.equal((db.prepare('select folder_id from session_folders where session_id = ? and user_id = ?').get(mine.id, user.id) as { folder_id: number }).folder_id, d.folderId, '和拉进团队一样，放进项目的文件夹');
+    const told = db.prepare('select text from agent_mail where to_id = ?').all(mine.id) as { text: string }[];
+    assert.equal(told.length, 1);
+    assert.ok(told[0].text.includes('统筹') && told[0].text.includes('接手'));
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
 test('duties, permissions and the lead are set per member; teammates are written to by name', async () => {
   installMockSessions();
   const user = makeUser();
