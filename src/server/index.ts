@@ -1534,6 +1534,7 @@ route('GET', '/_tw/api/feed', (req, res) => {
       return {
         id: s.id,
         name: s.name,
+        member: s.member,
         agent: s.agent,
         status: s.status,
         host: s.host,

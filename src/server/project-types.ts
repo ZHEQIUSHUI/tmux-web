@@ -48,6 +48,8 @@ export interface ProjectMemberInfo {
   lead: boolean;
   canStaff: boolean;
   canBroadcast: boolean;
+  /** exchanges messages: without that no teammate reaches it */
+  agentMail: boolean;
   status: AgentStatus;
   activityAt: number;
   position: number;

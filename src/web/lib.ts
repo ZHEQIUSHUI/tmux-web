@@ -178,6 +178,13 @@ export function ago(ms: number): string {
 }
 
 /** Shorten a path for small screens: the last two segments. */
+/** What a session is called on the page: a project's member by its name there. (Messages go by `name`.) */
+export const shownName = (s: { name: string; member?: { title: string } }) => s.member?.title || s.name;
+/** The same where nothing around it says which project. */
+export const fullName = (s: { name: string; member?: { title: string; project: string } }) => (s.member ? `${s.member.project} · ${s.member.title}` : s.name);
+/** Everything it can be found by. */
+export const nameHay = (s: { name: string; member?: { title: string; project: string } }) => `${s.name} ${s.member ? fullName(s) : ''}`;
+
 export const shortPath = (p: string) => {
   const parts = p.split('/').filter(Boolean);
   return parts.length > 2 ? '…/' + parts.slice(-2).join('/') : p;

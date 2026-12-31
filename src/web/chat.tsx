@@ -760,7 +760,7 @@ export function ClaudePanel(props: {
       <div class="cpanel">
         <div class="cp-row" title="粘贴给你的其他 agent，它就能给这个会话发消息">
           <span class="dim">联系方式</span>
-          <code class="cp-id">{props.session.agentMail === false ? '已关闭（在会话设置里打开）' : `tw send ${props.session.name}`}</code>
+          <code class="cp-id">{props.session.agentMail === false ? `已关闭（在${props.session.inProject ? '项目的成员看板' : '会话设置'}里打开）` : `tw send ${props.session.name}`}</code>
           {props.session.agentMail === false ? <span /> : <CopyBtn text={contactText(props.session, peers)} label="复制给其他 agent" class="link" />}
         </div>
         {isClaude && <IdRow label="会话名称" value={st?.name || ''} title="Claude Code 给这个会话起的名字，其他 Claude 会话用它发消息过来" />}

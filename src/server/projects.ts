@@ -437,6 +437,7 @@ export function getProjectDetail(user: UserRow, projectId: number): ProjectDetai
       lead: !!m.is_lead,
       canStaff: !!m.can_staff,
       canBroadcast: !!m.can_broadcast,
+      agentMail: !sess || !!sess.agent_mail,
       status: live?.status ?? 'dead',
       activityAt: live?.activityAt || sess?.created_at || m.created_at,
       position: m.position,
@@ -963,11 +964,14 @@ export function updateProjectMember(
   user: UserRow,
   projectId: number,
   memberId: number,
-  patch: { roleKey?: ProjectRoleKey; roleKeys?: ProjectRoleKey[]; roleTitle?: string; duty?: string; worktreeBranch?: string; lead?: boolean; canStaff?: boolean; canBroadcast?: boolean },
+  patch: { roleKey?: ProjectRoleKey; roleKeys?: ProjectRoleKey[]; roleTitle?: string; duty?: string; worktreeBranch?: string; lead?: boolean; canStaff?: boolean; canBroadcast?: boolean; agentMail?: boolean },
 ): ProjectDetail {
   const proj = projectFor(user, projectId);
   const member = q.projectMemberById.get(memberId);
   if (!member || member.project_id !== proj.id) throw new HttpError(404, '成员不存在');
+
+  const sess = typeof patch.agentMail === 'boolean' && member.session_id ? q.sessionById.get(member.session_id) : undefined;
+  if (sess && accessOf(user, sess) !== 'control') throw new HttpError(403, '没有这个会话的控制权限');
 
   const roleKeys = patch.roleKeys !== undefined || patch.roleKey !== undefined ? cleanRoles(proj.owner_id, patch.roleKeys, patch.roleKey, rolesOf(member)) : rolesOf(member);
   const roleTitle = typeof patch.roleTitle === 'string' && patch.roleTitle.trim() ? patch.roleTitle.trim().slice(0, 40) : member.role_title;
@@ -985,6 +989,11 @@ export function updateProjectMember(
     can_staff: typeof patch.canStaff === 'boolean' ? Number(patch.canStaff) : member.can_staff,
     can_broadcast: typeof patch.canBroadcast === 'boolean' ? Number(patch.canBroadcast) : member.can_broadcast,
   });
+  if (sess) {
+    q.setAgentMail.run(Number(patch.agentMail), sess.id);
+    const live = getLive(sess.id);
+    if (live) live.row.agent_mail = Number(patch.agentMail);
+  }
   if (patch.lead === true) q.setProjectLead.run(member.id, proj.id); // giving it up: by choosing another
 
   if (member.session_id && roleTitle !== member.role_title) {
@@ -1034,7 +1043,11 @@ export async function removeProjectMember(user: UserRow, projectId: number, memb
   if (!member || member.project_id !== proj.id) throw new HttpError(404, '成员不存在');
 
   const sess = member.session_id ? q.sessionById.get(member.session_id) : undefined;
-  if (sess) q.saveFormer.run(sess.id, proj.id, JSON.stringify(member), Date.now());
+  if (sess) {
+    q.saveFormer.run(sess.id, proj.id, JSON.stringify(member), Date.now());
+    // those who left are found in there, wherever it has been put meanwhile
+    if (proj.folder_id) q.assignFolder.run(proj.owner_id, sess.id, proj.folder_id);
+  }
   q.deleteProjectMember.run(member.id);
   joinedOrLeft(sess?.id);
   ensureLead(proj.id);

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { leftTeam, Pager, ProjectSection, SideSwitch, useSide } from './project-parts';
 import { api, type Folder, type Notice, type Me, type ProjectSummary, type SessionInfo, type Status } from './api';
-import { AGENT_LABEL, LAYOUT_LABEL, STATUS_LABEL, ago, coarsePointer, layoutPref, setLayout, shortPath, store, type LayoutPref } from './lib';
+import { AGENT_LABEL, LAYOUT_LABEL, STATUS_LABEL, ago, fullName, nameHay, shownName, coarsePointer, layoutPref, setLayout, shortPath, store, type LayoutPref } from './lib';
 import { prefetchAll, prefetchChat } from './chat';
 import { Chevron, Icon, Modal, ThemeSwitch } from './ui';
 
@@ -121,7 +121,7 @@ export function recentSessions(list: SessionInfo[], minutes: number): SessionInf
 }
 /** Out of 最近 until the session is used again. */
 const hideFromRecent = (s: SessionInfo) =>
-  confirm(`把「${s.name}」移出「最近」？下次有新对话时会自动回来。`) && api('PUT', `/_tw/api/sessions/${s.id}/recent`, { hidden: true }).catch((e) => alert(e.message));
+  confirm(`把「${fullName(s)}」移出「最近」？下次有新对话时会自动回来。`) && api('PUT', `/_tw/api/sessions/${s.id}/recent`, { hidden: true }).catch((e) => alert(e.message));
 const folderName = (s: SessionInfo, folders: Folder[]) => folders.find((f) => f.id === s.folderId)?.name ?? '未分组';
 
 /** Waiting for you first, then running, then most recently active. */
@@ -344,7 +344,7 @@ function touchDrag(e: TouchEvent, s: SessionInfo, setDrop: (key: string | null) 
     navigator.vibrate?.(15);
     ghost = document.createElement('div');
     ghost.className = 'drag-ghost';
-    ghost.textContent = s.name;
+    ghost.textContent = shownName(s);
     document.body.appendChild(ghost);
     row.classList.add('dragging');
     place();
@@ -551,7 +551,7 @@ export function Sidebar(props: {
   const visibleSessions = (q ? sessions : listed).filter(
     (s) =>
       (activeAgentFilter === 'all' || s.agent === activeAgentFilter) &&
-      (!q || `${s.name} ${s.note} ${s.title} ${s.cwd} ${s.host} ${AGENT_LABEL[s.agent]}`.toLowerCase().includes(q)),
+      (!q || `${nameHay(s)} ${s.note} ${s.title} ${s.cwd} ${s.host} ${AGENT_LABEL[s.agent]}`.toLowerCase().includes(q)),
   );
   const groups = filtering ? groupByFolder(sortSessions(visibleSessions), []) : withoutTeams(groupByFolder(sortSessions(visibleSessions), props.folders), props.projects);
   const [recentMin, setRecentMin] = useRecentMinutes();
@@ -569,11 +569,11 @@ export function Sidebar(props: {
     const st = v.members.find((s) => s.status === 'waiting') ?? v.members.find((s) => s.status === 'busy');
     return (
       <div key={`v${v.id}`} class={`session-item view-item ${props.viewId === v.id ? 'active' : ''}`}>
-        <button class="view-open" onClick={() => props.onPickView(v.id)} title={v.members.map((s) => s.name).join(' + ')}>
+        <button class="view-open" onClick={() => props.onPickView(v.id)} title={v.members.map(shownName).join(' + ')}>
           <span class={`dot ${st?.status ?? 'idle'}`} />
           <span class="s-main">
             <span class="s-name">
-              <span class="view-icon">⊞</span> {v.members.map((s) => s.name).join(' + ')}
+              <span class="view-icon">⊞</span> {v.members.map(shownName).join(' + ')}
             </span>
             <span class="s-sub">分屏 · {v.members.length} 个会话</span>
           </span>
@@ -608,7 +608,7 @@ export function Sidebar(props: {
         <AgentBadge s={s} small />
         <span class="s-main">
           <span class="s-name">
-            {s.name}
+            {shownName(s)}
             {props.unread.has(s.id) && <span class="unread" />}
           </span>
           <span class="s-sub">
@@ -633,11 +633,12 @@ export function Sidebar(props: {
       <AgentBadge s={s} small />
       <span class="s-main">
         <span class="s-name">
-          {s.name}
+          {shownName(s)}
           {props.unread.has(s.id) && <span class="unread" title="有新动态" />}
         </span>
         <span class="s-sub">
           {s.note ||
+            s.member?.project ||
             `${AGENT_LABEL[s.agent]}${multiHost ? ` · ${s.host}` : ''}${s.owner !== me.username ? ` · ${s.owner}` : ''}${s.access === 'view' ? ' · 只读' : ''}`}
         </span>
       </span>
@@ -849,7 +850,7 @@ export function MobileHome(props: {
   const shown = (q ? sessions || [] : listed).filter(
     (s) =>
       (activeAgentFilter === 'all' || s.agent === activeAgentFilter) &&
-      (!q || `${s.name} ${s.note} ${s.title} ${s.cwd} ${s.host} ${AGENT_LABEL[s.agent]}`.toLowerCase().includes(q)),
+      (!q || `${nameHay(s)} ${s.note} ${s.title} ${s.cwd} ${s.host} ${AGENT_LABEL[s.agent]}`.toLowerCase().includes(q)),
   );
   const sorted = sortSessions(shown);
   const groups = filtering ? groupByFolder(sorted, []) : withoutTeams(groupByFolder(sorted, props.folders), props.projects);
@@ -873,7 +874,7 @@ export function MobileHome(props: {
       <AgentBadge s={s} />
       <span class="m-main">
         <span class="m-name">
-          {s.name}
+          {shownName(s)}
           {props.unread.has(s.id) && <span class="unread" />}
         </span>
         <span class="m-sub">
@@ -900,11 +901,11 @@ export function MobileHome(props: {
       <AgentBadge s={s} />
       <span class="m-main">
         <span class="m-name">
-          {s.name}
+          {shownName(s)}
           {props.unread.has(s.id) && <span class="unread" />}
         </span>
         <span class="m-sub">
-          {s.note || (
+          {s.note || s.member?.project || (
             <span class="mono">
               {multiHost ? `${s.host}:` : ''}
               {shortPath(s.cwd)}

@@ -30,6 +30,7 @@ import {
   deleteProject,
   deleteProjectKv,
   deleteTask,
+  formerOf,
   getProjectDetail,
   getProjectPresets,
   saveOwnRole,
@@ -68,7 +69,7 @@ import {
 import { argsWithSubagents } from '../src/server/project-roles.js';
 import { removeRole } from '../src/server/roles.js';
 import { Screen } from '../src/server/screen.js';
-import { LiveSession, setLiveForTest, updateSessionAutoContinue } from '../src/server/sessions.js';
+import { LiveSession, sessionView, setLiveForTest, updateSessionAutoContinue } from '../src/server/sessions.js';
 
 let seq = 0;
 
@@ -2058,5 +2059,46 @@ test('a directory that is there: who works in it already, and whether it is a re
     setProjectSessionOpsForTest();
     await docsSettled();
     fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('a member is set in its project: messages on and off, its name in the list, and found again after it left', async () => {
+  installMockSessions();
+  const user = makeUser();
+  const workDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tw-set-')));
+  try {
+    const p = await createProject(user, { name: '设置', hostId: localHostId, cwd: workDir, members: [{ roleKey: 'pm', roleTitle: '头儿', agent: 'claude' }, { roleKey: 'qa', roleTitle: '小测', agent: 'claude' }] });
+    const [lead, qa] = p.members;
+    const [leadSess, sess] = [lead, qa].map((m) => q.sessionById.get(m.sessionId!)!);
+    const seen = () => sessionView(user).find((s) => s.id === sess.id)!;
+    assert.deepEqual([seen().name, seen().member], [sess.name, { title: '小测', project: '设置' }]);
+    updateProjectMember(user, p.id, qa.id, { roleTitle: '老测' });
+    updateProject(user, p.id, { name: '新名' });
+    assert.deepEqual([seen().name, seen().member], [sess.name, { title: '老测', project: '新名' }]);
+    const write = (to: string) => sendMail({ ownerId: user.id, row: q.sessionById.get(leadSess.id)!, label: '' }, to, `给${to}`);
+    assert.equal(write(sess.name).to_id, sess.id, '按会话名发仍然有效');
+
+    // off: shown to the project, and on again from there; nothing else changes
+    q.setAgentMail.run(0, sess.id);
+    const off = getProjectDetail(user, p.id).members[1];
+    assert.equal(off.agentMail, false);
+    assert.throws(() => write(sess.name), /不接收/);
+    const on = updateProjectMember(user, p.id, qa.id, { agentMail: true }).members[1];
+    assert.deepEqual(on, { ...off, agentMail: true });
+    assert.equal(write(sess.name).to_id, sess.id);
+    assert.equal(updateProjectMember(user, p.id, qa.id, { agentMail: false }).members[1].agentMail, false);
+    assert.throws(() => updateProjectMember(makeUser(), p.id, qa.id, { agentMail: true }));
+
+    // put into another folder meanwhile: still among those who left, and can be called back
+    const folder = Number(q.insertFolder.run(user.id, '别的', '', 9, 1).lastInsertRowid);
+    q.assignFolder.run(user.id, sess.id, folder);
+    await removeProjectMember(user, p.id, qa.id);
+    assert.equal(seen().member, undefined);
+    assert.equal(seen().folderId, q.projectById.get(p.id)!.folder_id);
+    assert.deepEqual(formerOf(q.projectById.get(p.id)!).map((f) => f.title), ['老测']);
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(workDir, { recursive: true, force: true });
   }
 });

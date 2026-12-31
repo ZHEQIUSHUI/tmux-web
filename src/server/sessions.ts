@@ -1133,6 +1133,11 @@ export function sessionView(user: UserRow) {
   const hiddenAt = new Map(q.recentHidden.all(user.id).map((h) => [h.session_id, h.activity_at]));
   const owners = new Map(q.users.all().map((u) => [u.id, u.username]));
   const hostNames = new Map(q.hosts.all().map((h) => [h.id, h.name]));
+  const projects = new Map(q.projectsAll.all().map((p) => [p.id, p.name]));
+  const memberOf = (id: number) => {
+    const m = q.projectMemberBySession.get(id);
+    return m && { title: m.role_title, project: projects.get(m.project_id) ?? '' };
+  };
   const waitingMail = new Map<number, number>();
   const waiting = new Map(q.pendingDeletes.all().map((d) => [d.session_id, { error: d.error, at: d.at }]));
   for (const m of q.mailPending.all()) if (m.to_id) waitingMail.set(m.to_id, (waitingMail.get(m.to_id) ?? 0) + 1);
@@ -1154,6 +1159,8 @@ export function sessionView(user: UserRow) {
       args: row.args,
       autoContinue: row.agent === 'bash' || inProject(row.id) ? undefined : parseAutoContinue(row.auto_continue),
       inProject: inProject(row.id),
+      /** what it is called in its project; `name` stays, and is what messages can go to as well */
+      member: memberOf(row.id),
       note: row.note,
       /** may exchange messages with the owner's other agents; how many wait to be typed in here */
       agentMail: !!row.agent_mail,

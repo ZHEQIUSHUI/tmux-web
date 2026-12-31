@@ -72,7 +72,7 @@ const PAGES: Shot[] = [
       await t.click('会话');
       await t.until('不算项目成员的数目', `(() => { const n = [...document.querySelectorAll('.agent-pill .ap-n')].map((e) => +e.textContent); return n.length > 2 && n[0] === n.slice(1).reduce((a, b) => a + b) && n[0] === 8; })()`);
       await t.click('Codex', '.agent-pills');
-      await t.until('只有列着的会话', `(() => { const s = document.body.innerText; return s.includes('接口文档') && !s.includes('商城·测试'); })()`);
+      await t.until('只有列着的会话', `(() => { const s = document.body.innerText; return s.includes('接口文档') && ![...document.querySelectorAll('.s-name, .m-name')].some((e) => e.textContent.trim() === '测试'); })()`);
     },
   },
   {
@@ -80,7 +80,7 @@ const PAGES: Shot[] = [
     go: async (t) => {
       await t.click('会话');
       await t.type('.pager > :last-child input[type=search]', '商城');
-      await t.until('两边的都有', `(() => { const s = document.body.innerText; return s.includes('商城·测试') && s.includes('商城重构') && s.includes('商城改版'); })()`);
+      await t.until('两边的都有', `(() => { const s = document.body.innerText; return [...document.querySelectorAll('.s-main, .m-main')].some((e) => e.innerText.startsWith('测试') && e.innerText.includes('商城改版')) && s.includes('商城重构'); })()`);
     },
   },
   { name: '对话', hash: '#/s/1', dark: true, go: (t) => t.see('.msg table') },
@@ -223,6 +223,17 @@ const PAGES: Shot[] = [
   { name: '打不进去的消息', hash: '#/s/4', go: (t) => t.see('.pending-tag.stuck') },
   { name: '项目成员出错时的对话', hash: '#/s/12', go: (t) => t.see('.ac-banner') },
   { name: '项目成员的会话设置', hash: '#/s/12', go: async (t) => (await t.see('.ac-banner'), await t.click('设置', '.pane-head'), await t.see('.ac-proj'), await t.eval(`document.querySelector('.ac-proj').scrollIntoView({ block: 'center' })`)) },
+  { name: '关掉了互发消息的成员', go: async (t) => (await openProject(t), await t.see('.crew-deaf'), await t.eval(`document.querySelector('.crew-deaf').scrollIntoView({ block: 'center' })`)) },
+  {
+    name: '从会话设置去成员设置',
+    hash: '#/s/12',
+    go: async (t) => {
+      await t.see('.ac-banner');
+      await t.click('设置', '.pane-head');
+      await t.click('在项目里设置');
+      await t.until('它的设置在眼前', `(() => { const r = document.querySelector('.proj-member-edit.open')?.getBoundingClientRect(); return r && r.top >= 0 && r.top < innerHeight / 2; })()`);
+    },
+  },
   {
     name: '从出错的对话去设自动继续',
     hash: '#/s/12',

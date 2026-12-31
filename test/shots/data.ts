@@ -25,9 +25,9 @@ const sessions: SessionInfo[] = [
   session(6, '终端', 'idle', 60 * 24 * 3, { agent: 'bash' }),
   session(7, '选一个', 'waiting', 6, { folderId: 1 }),
   session(8, '选几个', 'waiting', 8, { folderId: 1 }),
-  session(11, '商城·负责人', 'busy', 1),
-  session(12, '商城·前端', 'idle', 12, { inProject: true }),
-  session(13, '商城·测试', 'waiting', 7, { agent: 'codex' }),
+  session(11, '商城·负责人', 'busy', 1, { member: { title: '负责人', project: '商城改版' }, inProject: true }),
+  session(12, '商城·前端', 'idle', 12, { member: { title: '前端', project: '商城改版' }, inProject: true }),
+  session(13, '商城·测试', 'waiting', 7, { member: { title: '测试', project: '商城改版' }, agent: 'codex' }),
 ];
 const folders: Folder[] = [{ id: 1, name: '商城', note: '', position: 0 }, { id: 2, name: '空文件夹', note: '', position: 1 }];
 
@@ -56,12 +56,12 @@ const agyUsage: AgyUsage = { groups: [{ name: 'Gemini models', buckets: [bucket(
 
 const member = (id: number, sessionId: number, roleKey: string, roleTitle: string, duty: string, more: Partial<ProjectMemberInfo> = {}): ProjectMemberInfo => {
   const s = sessions.find((x) => x.id === sessionId)!;
-  return { id, projectId: 1, sessionId, sessionName: s.name, roleKey, roleTitle, duty, agent: s.agent as 'claude', args: '', worktreeBranch: '', subagents: false, roleKeys: [roleKey], hiredBy: '', lead: false, canStaff: false, canBroadcast: false, status: s.status, activityAt: s.activityAt, position: id, ...more };
+  return { id, projectId: 1, sessionId, sessionName: s.name, roleKey, roleTitle, duty, agent: s.agent as 'claude', args: '', worktreeBranch: '', subagents: false, roleKeys: [roleKey], hiredBy: '', lead: false, canStaff: false, canBroadcast: false, agentMail: true, status: s.status, activityAt: s.activityAt, position: id, ...more };
 };
 const members = [
   member(1, 11, 'pm', '负责人', '把住方向，安排和验收', { lead: true, canStaff: true }),
   member(2, 12, 'dev', '前端', '结算页和商品页', { worktreeBranch: 'feat/checkout' }),
-  member(3, 13, 'qa', '测试', '每次改动后回归', { hiredBy: '负责人' }),
+  member(3, 13, 'qa', '测试', '每次改动后回归', { hiredBy: '负责人', agentMail: false }),
 ];
 const task = (id: number, title: string, status: ProjectTask['status'], who: number, startOn: string, dueOn: string, more: Partial<ProjectTask> = {}): ProjectTask => ({
   id, projectId: 1, title, description: '', status, priority: 'medium', assigneeMemberId: who, assigneeTitle: members[who - 1].roleTitle, branch: '', createdBy: '负责人', createdAt: ago(3000 - id), updatedAt: ago(200 - id), startOn, dueOn, doneAt: status === 'done' ? ago(300) : 0, ...more,

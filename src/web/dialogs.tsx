@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { api, type CodexProfile, type Folder, type Group, type HostInfo, type Me, type SessionInfo } from './api';
-import { AGENT_LABEL, coarsePointer, copyText, relTime, shortPath, store } from './lib';
+import { AGENT_LABEL, coarsePointer, copyText, fullName, relTime, shortPath, store } from './lib';
 import { codexProfileOf, setCodexProfile } from './codex-profile';
 import { Modal } from './ui';
 import { restartAgent } from './chat';
@@ -414,12 +414,19 @@ export function NewSession({ me, at, onClose, onCreated }: { me: Me; at?: { host
   );
 }
 
-/** `onAlarms`: to the 定时看板 of the project it is in, if that one is yours */
-export function SessionSettings({ me, session, folders, onClose, onAlarms }: { me: Me; session: SessionInfo; folders: Folder[]; onClose: () => void; onAlarms?: () => void }) {
+/** `onAlarms`: to the 定时看板 of the project it is in, if that one is yours; `onMember`: to its settings there */
+export function SessionSettings({ me, session, folders, onClose, onAlarms, onMember }: { me: Me; session: SessionInfo; folders: Folder[]; onClose: () => void; onAlarms?: () => void; onMember?: () => void }) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
-  const initialArgs = (session.args ?? '').trim();
+  // its name, folder, messages and subagents are set in the project, in one place
+  const [there] = useState(!!onMember);
+  // (of a session taken over, the project can't change the options)
+  const noSub = there && !session.adopted ? ARG_PRESETS[session.agent]?.find((p) => p.label === NO_SUB) : undefined;
+  const without = (a: string) => (noSub ? norm1(a).replace(` ${noSub.arg} `, ' ').trim() : a.trim());
+  const held = !!noSub && norm1(session.args ?? '').includes(` ${noSub.arg} `);
+  const whole = (a: string) => `${without(a)}${held ? ` ${noSub!.arg}` : ''}`.trim();
+  const initialArgs = without(session.args ?? '');
   const [args, setArgs] = useState(initialArgs);
   const argsChanged = args.trim() !== initialArgs;
   // as it was when this opened: if it leaves meanwhile, its own settings aren't in the form and must not be written over
@@ -464,8 +471,8 @@ export function SessionSettings({ me, session, folders, onClose, onAlarms }: { m
       if (session.access === 'control') {
         patch.note = f.note ?? '';
         if (session.agent !== 'bash') {
-          patch.args = args.trim();
-          patch.agentMail = mail;
+          if (argsChanged) patch.args = whole(args);
+          if (!there) patch.agentMail = mail;
           if (!inProject) patch.autoContinue = {
             enabled: acEnabled,
             intervalMin: Math.max(1, Math.min(240, Math.round(Number(acInterval) || 30))),
@@ -474,10 +481,10 @@ export function SessionSettings({ me, session, folders, onClose, onAlarms }: { m
           };
         }
       }
-      if (owner) Object.assign(patch, { name: f.name, groupId: f.groupId ? Number(f.groupId) : null, share: f.groupId ? f.share : 'none' });
+      if (owner) Object.assign(patch, { ...(there ? {} : { name: f.name }), groupId: f.groupId ? Number(f.groupId) : null, share: f.groupId ? f.share : 'none' });
       if (Object.keys(patch).length) await api('PATCH', `/_tw/api/sessions/${session.id}`, patch);
       const folderId = f.folderId ? Number(f.folderId) : null;
-      if (folderId !== session.folderId) await api('PUT', `/_tw/api/sessions/${session.id}/folder`, { folderId });
+      if (!there && folderId !== session.folderId) await api('PUT', `/_tw/api/sessions/${session.id}/folder`, { folderId });
       setSaved(true);
       setTimeout(onClose, 320);
     } catch (e: any) {
@@ -487,7 +494,7 @@ export function SessionSettings({ me, session, folders, onClose, onAlarms }: { m
     }
   };
   const restart = async () => {
-    const cleanArgs = session.agent !== 'bash' ? args.trim() : undefined;
+    const cleanArgs = session.agent !== 'bash' ? whole(args) : undefined;
     const canInPlace = session.adopted && (session.agent === 'claude' || session.agent === 'agy') && session.status !== 'dead' && session.status !== 'offline';
     if (canInPlace) {
       setBusy(true);
@@ -504,8 +511,8 @@ export function SessionSettings({ me, session, folders, onClose, onAlarms }: { m
     if (
       !confirm(
         session.adopted
-          ? `重启会话「${session.name}」？这会关闭原 tmux 会话「${session.tmux}」并按当前启动参数重新创建，对话会自动继续。`
-          : `重启会话「${session.name}」？将按当前启动参数重启（正在运行的任务会中断），对话会自动恢复。`,
+          ? `重启会话「${fullName(session)}」？这会关闭原 tmux 会话「${session.tmux}」并按当前启动参数重新创建，对话会自动继续。`
+          : `重启会话「${fullName(session)}」？将按当前启动参数重启（正在运行的任务会中断），对话会自动恢复。`,
       )
     )
       return;
@@ -548,7 +555,17 @@ export function SessionSettings({ me, session, folders, onClose, onAlarms }: { m
             接管自你的 tmux 会话 <code>{session.tmux}</code>。删除只是停止接管；重启会保留原 tmux 窗口并按下面的启动参数接着继续对话。
           </p>
         )}
-        {owner && (
+        {there && (
+          <p class="dim small ac-proj">
+            名称、文件夹、互发消息{noSub ? '和开子 Agent' : ''}：
+            <button type="button" class="link small" onClick={() => (onClose(), onMember!())}>
+              在项目里设置
+            </button>
+            <br />
+            会话名 {session.name}，用它也能发消息。
+          </p>
+        )}
+        {owner && !there && (
           <label>
             名称
             <input name="name" defaultValue={session.name} maxLength={60} />
@@ -573,11 +590,13 @@ export function SessionSettings({ me, session, folders, onClose, onAlarms }: { m
                 spellcheck={false}
               />
             </label>
-            {ARG_PRESETS[session.agent] && <ArgPresets presets={ARG_PRESETS[session.agent]!} args={args} onChange={setArgs} />}
-            <label class="wt-check">
-              <input type="checkbox" checked={mail} onChange={(e) => setMail((e.target as HTMLInputElement).checked)} />
-              <span>可以和我的其他 agent 会话互发消息</span>
-            </label>
+            {ARG_PRESETS[session.agent] && <ArgPresets presets={ARG_PRESETS[session.agent]!.filter((p) => p !== noSub)} args={args} onChange={setArgs} />}
+            {!there && (
+              <label class="wt-check">
+                <input type="checkbox" checked={mail} onChange={(e) => setMail((e.target as HTMLInputElement).checked)} />
+                <span>可以和我的其他 agent 会话互发消息</span>
+              </label>
+            )}
             {inProject ? (
               <p class="dim small ac-proj">
                 API 错误自动继续：由项目的定时看板处理{onAlarms && (
@@ -623,7 +642,7 @@ export function SessionSettings({ me, session, folders, onClose, onAlarms }: { m
             )}
           </>
         )}
-        <label>
+        {!there && <label>
           文件夹
           <select name="folderId">
             <option value="">未分组</option>
@@ -634,7 +653,7 @@ export function SessionSettings({ me, session, folders, onClose, onAlarms }: { m
             ))}
           </select>
           {!folders.length && <small>还没有文件夹，可以在会话列表上方新建</small>}
-        </label>
+        </label>}
         {owner && <ShareFields groups={groups} groupId={session.groupId} share={session.share === 'none' ? 'view' : session.share} />}
         {owner && wtInfo && !session.adopted && (
           <label class="wt-check wt-del">
@@ -649,8 +668,8 @@ export function SessionSettings({ me, session, folders, onClose, onAlarms }: { m
           <div class="del-ask">
             <p>
               {session.adopted
-                ? `停止接管「${session.name}」？你原来的 tmux 会话不受影响。`
-                : `删除会话「${session.name}」？里面的程序会被结束，对话记录文件会保留。`}
+                ? `停止接管「${fullName(session)}」？你原来的 tmux 会话不受影响。`
+                : `删除会话「${fullName(session)}」？里面的程序会被结束，对话记录文件会保留。`}
               {wtInfo && removeWt && ` 同时删除工作目录 ${session.cwd}${wtInfo.dirty ? '，里面还有没提交的改动！' : '。'}`}
             </p>
             <div class="row-actions">
@@ -1082,6 +1101,7 @@ const AGENT_DESC: Record<keyof typeof AGENT_LABEL, string> = {
 };
 
 /** Common launch options per agent (checked against `claude --help` / `codex --help` / `agy --help`). */
+const NO_SUB = '禁止子 Agent';
 const ARG_PRESETS: Partial<Record<keyof typeof AGENT_LABEL, ArgPreset[]>> = {
   claude: [
     { arg: '--dangerously-skip-permissions', label: '跳过所有确认', group: 'perm', danger: true },
@@ -1093,14 +1113,14 @@ const ARG_PRESETS: Partial<Record<keyof typeof AGENT_LABEL, ArgPreset[]>> = {
     { arg: '--model fable', label: 'Fable', group: 'model' },
     { arg: '--effort high', label: '思考 high', group: 'effort' },
     { arg: '--effort max', label: '思考 max', group: 'effort' },
-    { arg: '--disallowedTools Agent,Task,Workflow', label: '禁止子 Agent' },
+    { arg: '--disallowedTools Agent,Task,Workflow', label: NO_SUB },
   ],
   codex: [
     { arg: '--yolo', label: 'YOLO（跳过确认）', group: 'perm', danger: true },
     { arg: '--dangerously-bypass-approvals-and-sandbox', label: '跳过确认和沙箱', group: 'perm', danger: true },
     { arg: '-s workspace-write', label: '可写工作区沙箱', group: 'perm' },
     { arg: '--search', label: '联网搜索' },
-    { arg: '--disable multi_agent --disable multi_agent_v2', label: '禁止子 Agent' },
+    { arg: '--disable multi_agent --disable multi_agent_v2', label: NO_SUB },
   ],
   agy: [
     { arg: '--dangerously-skip-permissions', label: '跳过所有确认', group: 'perm', danger: true },

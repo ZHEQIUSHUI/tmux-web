@@ -1,7 +1,7 @@
 import { AgentMailModal } from './mail-view';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { api, type Folder, type HostInfo, type JumpTarget, type Notice, type Me, type ProjectRoleKey, type ProjectSummary, type SessionInfo } from './api';
-import { AGENT_LABEL, STATUS_LABEL, coarsePointer, liveStream, quotePath, store, useHashFilePreview, useHashFiles, useHashSession, useNarrow } from './lib';
+import { AGENT_LABEL, STATUS_LABEL, coarsePointer, fullName, nameHay, shownName, liveStream, quotePath, store, useHashFilePreview, useHashFiles, useHashSession, useNarrow } from './lib';
 import { Icon, Safe } from './ui';
 import { ChatView } from './chat';
 import { TerminalView } from './terminal-view';
@@ -43,6 +43,7 @@ export function SessionPane({
   projectCtx,
   onOpenProject,
   onOpenAlarms,
+  onOpenMember,
 }: {
   me: Me;
   session: SessionInfo;
@@ -56,6 +57,7 @@ export function SessionPane({
   projectCtx?: { projectId: number; projectName: string; roleTitle: string; roleKey: ProjectRoleKey } | null;
   onOpenProject?: (projectId: number) => void;
   onOpenAlarms?: (projectId: number, add?: boolean) => void;
+  onOpenMember?: (projectId: number, sessionId: number) => void;
 }) {
   const tabKey = `tw:tab:${session.id}`;
   const initialTab = (): Tab => (store.get(tabKey) as Tab) || (session.agent === 'bash' ? 'term' : 'chat');
@@ -119,7 +121,7 @@ export function SessionPane({
           </button>
         )}
         <div class="title">
-          <span class="t-name">{session.name}</span>
+          <span class="t-name">{shownName(session)}</span>
           <span class="t-sub">
             <span class={`dot ${session.status}`} /> {session.deleting ? '没删掉' : STATUS_LABEL[session.status]}
             {narrow ? '' : ` · ${session.host}:${session.cwd}`}
@@ -188,7 +190,7 @@ export function SessionPane({
         />
       )}
       {tab === 'preview' && <PreviewView key={session.id} session={session} onInsert={session.access === 'control' && session.agent !== 'bash' ? insert : undefined} />}
-      {settings && <SessionSettings me={me} session={session} folders={folders} onClose={() => setSettings(false)} onAlarms={projectCtx && onOpenAlarms ? () => onOpenAlarms(projectCtx.projectId) : undefined} />}
+      {settings && <SessionSettings me={me} session={session} folders={folders} onClose={() => setSettings(false)} onAlarms={projectCtx && onOpenAlarms ? () => onOpenAlarms(projectCtx.projectId) : undefined} onMember={projectCtx && onOpenMember ? () => onOpenMember(projectCtx.projectId, session.id) : undefined} />}
     </section>
   );
 }
@@ -473,6 +475,12 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     openProject(pid);
     setToAlarms({ project: pid, add });
   };
+  /** The same: a member's settings there. */
+  const [toMember, setToMember] = useState<{ project: number; sessionId: number } | null>(null);
+  const openMember = (pid: number, sessionId: number) => {
+    openProject(pid);
+    setToMember({ project: pid, sessionId });
+  };
   const closeProject = () => {
     setUnder(null);
     setCurrentProject(null);
@@ -536,10 +544,10 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
       : activeProject
         ? `${activeProject.name} · 项目 · Banyan`
         : session
-          ? `${session.status === 'waiting' ? '⚠ ' : ''}${session.name} · Banyan`
+          ? `${session.status === 'waiting' ? '⚠ ' : ''}${fullName(session)} · Banyan`
           : 'Banyan';
     document.title = missed ? `(${missed}) ${base}` : base;
-  }, [session?.name, session?.status, activeProject?.name, filePreview?.path, missed]);
+  }, [session && fullName(session), session?.status, activeProject?.name, filePreview?.path, missed]);
 
   const shownProject = currentProject ?? under;
 
@@ -624,6 +632,8 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
               onBack={closeProject}
               toAlarms={toAlarms?.project === shownProject ? toAlarms : null}
               onAtAlarms={() => setToAlarms(null)}
+              toMember={toMember?.project === shownProject ? toMember : null}
+              onAtMember={() => setToMember(null)}
               onOpenSession={(sid: number) => pick(sid, undefined, currentProject)}
               onDeleted={() => {
                 closeProject();
@@ -654,6 +664,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
               projectCtx={projectCtxFor(s.id)}
               onOpenProject={openProject}
               onOpenAlarms={openAlarms}
+              onOpenMember={openMember}
             />
           )}
           onSingle={(sid) => {
@@ -676,6 +687,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             projectCtx={projectCtxFor(session.id)}
             onOpenProject={openProject}
             onOpenAlarms={openAlarms}
+            onOpenMember={openMember}
           />
           {/* drag another session in: the two side by side */}
           {!narrow && dragging && (
@@ -814,7 +826,7 @@ function QuickSwitch({ sessions, current, onPick, onClose }: { sessions: Session
   const matches = sessions
     .filter((s) => {
       if (!terms.length) return true;
-      const hay = `${s.name} ${s.note || ''} ${s.cwd} ${s.host} ${s.agent} ${AGENT_LABEL[s.agent]}`.toLowerCase();
+      const hay = `${nameHay(s)} ${s.note || ''} ${s.cwd} ${s.host} ${s.agent} ${AGENT_LABEL[s.agent]}`.toLowerCase();
       return terms.every((t) => hay.includes(t));
     })
     .sort((a, b) => {
@@ -876,7 +888,7 @@ function QuickSwitch({ sessions, current, onPick, onClose }: { sessions: Session
             >
               <span class={`dot ${s.status}`} />
               <span class="qs-main">
-                <b>{s.name}</b>
+                <b>{fullName(s)}</b>
                 <span class="dim small">{s.note || `${s.host}:${s.cwd}`}</span>
               </span>
               <span class={`tag qs-agent ${s.agent}`}>{AGENT_LABEL[s.agent]}</span>

@@ -1419,7 +1419,7 @@ function AddMemberModal({
 
 // ---------------- MemberEditRow ----------------
 
-type MemberPatch = Partial<Perms> & { roleKeys?: ProjectRoleKey[]; roleTitle?: string; duty?: string; worktreeBranch?: string };
+type MemberPatch = Partial<Perms> & { agentMail?: boolean; roleKeys?: ProjectRoleKey[]; roleTitle?: string; duty?: string; worktreeBranch?: string };
 
 function MemberEditRow({
   member,
@@ -1428,6 +1428,8 @@ function MemberEditRow({
   roles,
   liveStatus,
   sessions,
+  openNow,
+  onOpened,
   onReplace,
   onOpenSession,
   onSave,
@@ -1441,6 +1443,9 @@ function MemberEditRow({
   onOpenSession: (sessionId: number) => void;
   sessions: SessionInfo[];
   onReplace: (memberId: number, sessionId: number) => Promise<void>;
+  /** somebody comes for its settings */
+  openNow: boolean;
+  onOpened?: () => void;
   onSave: (memberId: number, patch: MemberPatch) => Promise<void>;
   onRemove: (member: ProjectMemberInfo) => void;
 }) {
@@ -1454,6 +1459,16 @@ function MemberEditRow({
   const [saved, setSaved] = useState(false);
   const [err, setErr] = useState('');
   const [open, setOpen] = useState(false);
+  const [mail, setMail] = useState(member.agentMail);
+  useEffect(() => setMail(member.agentMail), [member.id, member.agentMail]);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!openNow) return;
+    setOpen(true);
+    onOpened?.();
+    // (after the board, which comes into view first)
+    requestAnimationFrame(() => requestAnimationFrame(() => box.current?.scrollIntoView({ block: 'start' })));
+  }, [openNow]);
 
   useEffect(() => {
     setRoleKeys(member.roleKeys);
@@ -1468,6 +1483,7 @@ function MemberEditRow({
     roleTitle.trim() !== member.roleTitle ||
     duty.trim() !== member.duty ||
     branch.trim() !== member.worktreeBranch ||
+    mail !== member.agentMail ||
     JSON.stringify(permsOf(perms)) !== JSON.stringify(permsOf(member));
 
   const save = async () => {
@@ -1490,6 +1506,7 @@ function MemberEditRow({
         canStaff: perms.canStaff,
         canBroadcast: perms.canBroadcast,
         ...(perms.lead && !member.lead ? { lead: true } : {}),
+        ...(mail !== member.agentMail ? { agentMail: mail } : {}),
         ...(perms.subagents !== member.subagents ? { subagents: perms.subagents } : {}),
       });
       setSaved(true);
@@ -1502,8 +1519,25 @@ function MemberEditRow({
   };
 
   return (
-    <div class={`proj-member-edit${open ? ' open' : ''}`}>
+    <div ref={box} class={`proj-member-edit${open ? ' open' : ''}`}>
       <MemberRow member={member} detail={detail} status={liveStatus} at={at} open={open} onEdit={() => setOpen(!open)} onOpenSession={onOpenSession} />
+      {!member.agentMail && (
+        <p class="crew-deaf small">
+          已关掉互发消息，队友和项目的消息都到不了它。
+          <button
+            type="button"
+            class="small-btn"
+            disabled={saving}
+            onClick={() => {
+              setSaving(true);
+              setErr('');
+              onSave(member.id, { agentMail: true }).then(() => setSaving(false), (e) => (setSaving(false), setErr(e?.message || '没有打开'), setOpen(true)));
+            }}
+          >
+            打开
+          </button>
+        </p>
+      )}
       {open && (
       <div class="mem-body">
       <div class="row2">
@@ -1533,6 +1567,17 @@ function MemberEditRow({
         }}
       />
       <PermFields perms={perms} agent={member.agent} leadFixed={member.lead} onChange={(patch) => setPerms((p) => ({ ...p, ...patch }))} />
+      {member.sessionId !== null && (
+        <div class="proj-perms">
+          <label class="proj-perm">
+            <input type="checkbox" checked={mail} onChange={(e) => setMail((e.target as HTMLInputElement).checked)} />
+            <span>
+              和队友互发消息
+              <small class="dim">关掉后，队友和项目的消息都到不了它</small>
+            </span>
+          </label>
+        </div>
+      )}
       {err && <p class="error small">{err}</p>}
       <div class="proj-member-edit-ops">
         <button type="button" class="primary small-btn" disabled={!dirty || saving} onClick={save}>
@@ -1606,6 +1651,8 @@ export function ProjectView({
   onChanged,
   toAlarms = null,
   onAtAlarms,
+  toMember = null,
+  onAtMember,
 }: {
   me: Me;
   projectId: number;
@@ -1622,6 +1669,9 @@ export function ProjectView({
   /** to its 定时看板 first; said back once it is there */
   toAlarms?: { add: boolean } | null;
   onAtAlarms?: () => void;
+  /** to the settings of the member with this session, likewise */
+  toMember?: { sessionId: number } | null;
+  onAtMember?: () => void;
 }) {
   // as it was when last seen, until the server answers
   const [detail, setDetail] = useState<ProjectDetail | null>(() => peekProject(projectId));
@@ -1629,7 +1679,7 @@ export function ProjectView({
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [tab, setTab] = useState<'over' | 'collab' | 'settings'>('over');
-  useEffect(() => void (toAlarms && setTab('over')), [toAlarms]);
+  useEffect(() => void ((toAlarms || toMember) && setTab('over')), [toAlarms, toMember]);
   const [wide, setWide] = useState(!narrow);
   const watch = useRef<ResizeObserver | null>(null);
   const root = useCallback((el: HTMLDivElement | null) => {
@@ -2465,6 +2515,7 @@ const missed = tell.length - res.sent - res.same;
           <BoardCard
             project={projectId}
             name="成员看板"
+            show={toMember}
             note={crewLine}
             ops={
               <button type="button" class="icon-btn" onClick={() => setAddMemberOpen(true)} aria-label="添加成员" title="添加成员">
@@ -2489,6 +2540,8 @@ const missed = tell.length - res.sent - res.same;
                         onOpenSession={onOpenSession}
                         sessions={swappable}
                         onReplace={replaceMember}
+                        openNow={toMember !== null && toMember.sessionId === m.sessionId}
+                        onOpened={onAtMember}
                         onSave={saveMember}
                         onRemove={(target) => {
                           setRemoveTarget(target);

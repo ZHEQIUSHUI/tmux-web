@@ -73,6 +73,8 @@ export interface SessionInfo {
   /** not of a project's member: the project's 定时看板 does it there */
   autoContinue?: AutoContinueConfig;
   inProject?: boolean;
+  /** what it is called in its project */
+  member?: { title: string; project: string };
   note: string;
   /** exchanges messages with your other agents (`tw send`); how many wait to be typed in here */
   agentMail?: boolean;
@@ -167,6 +169,7 @@ export interface ProjectMemberInfo {
   /** minutes between reminders to look after open tasks; 0: none */
   canStaff: boolean;
   canBroadcast: boolean;
+  agentMail: boolean;
   status: Status;
   activityAt: number;
   position: number;

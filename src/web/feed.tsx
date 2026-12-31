@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { api, type Notice, type SessionInfo, type Status } from './api';
-import { AGENT_LABEL, ago } from './lib';
+import { AGENT_LABEL, ago, fullName } from './lib';
 import { Modal } from './ui';
 
 export interface FeedChoice {
@@ -21,6 +21,7 @@ export interface FeedChoices {
 export interface FeedActive {
   id: number;
   name: string;
+  member?: { title: string; project: string };
   agent: SessionInfo['agent'];
   status: Status;
   host: string;
@@ -165,7 +166,7 @@ export function FeedModal({
                 <div key={w.id} class="feed-card waiting">
                   <div class="feed-card-head">
                     <button type="button" class="feed-title-btn" onClick={() => onPick(w.id)}>
-                      <b>{w.name}</b>
+                      <b>{fullName(w)}</b>
                       <span class={`tag ${w.agent}`}>{AGENT_LABEL[w.agent]}</span>
                     </button>
                     <span class="dim small">{w.host}</span>
@@ -208,7 +209,7 @@ export function FeedModal({
                 <button key={b.id} type="button" class="feed-card busy clickable" onClick={() => onPick(b.id)}>
                   <div class="feed-card-head">
                     <span class="feed-title-text">
-                      <b>{b.name}</b>
+                      <b>{fullName(b)}</b>
                       <span class={`tag ${b.agent}`}>{AGENT_LABEL[b.agent]}</span>
                     </span>
                     <span class="dim small">{ago(b.activityAt)}</span>
@@ -228,7 +229,7 @@ export function FeedModal({
                 <button key={o.id} type="button" class="feed-card err clickable" onClick={() => onPick(o.id)}>
                   <div class="feed-card-head">
                     <span class="feed-title-text">
-                      <b>{o.name}</b>
+                      <b>{fullName(o)}</b>
                       <span class="dim small">{o.host}</span>
                     </span>
                     <span class="tag">离线</span>
