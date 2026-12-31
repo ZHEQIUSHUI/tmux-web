@@ -217,6 +217,18 @@ function Said({ text }: { text: string }) {
   );
 }
 
+/** What it is all for: its first line, all of it when asked. */
+function Goal({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  if (!text) return null;
+  const first = text.split('\n')[0].replace(/^\s*(#+|[-*>])\s+/, '');
+  return (
+    <button type="button" class={`stand-aim${open ? '' : ' cut'}`} aria-expanded={open} title={open ? '收起' : '看完整的项目目标'} onClick={() => setOpen(!open)}>
+      {open ? text : `目标：${first}`}
+    </button>
+  );
+}
+
 function Standing({ detail }: { detail: ProjectDetail }) {
   const b = detail.board;
   const n = countTasks(detail.tasks);
@@ -225,7 +237,7 @@ function Standing({ detail }: { detail: ProjectDetail }) {
     <>
       <div class="stand-top">
         <p class={`stand-stage${b?.stage ? '' : ' none'}`}>{b?.stage || '负责人还没有写进展'}</p>
-        {b?.aim && <p class="stand-aim">{b.aim}</p>}
+        <Goal key={detail.id} text={detail.goal.trim()} />
       </div>
       {total > 0 && (
         <div class="stand-bar">

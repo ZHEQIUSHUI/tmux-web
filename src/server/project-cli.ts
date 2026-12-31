@@ -51,7 +51,7 @@ import {
   TASK_STATUS_ZH,
 } from './project-roles.js';
 import { changesFor, noteTold } from './project-brief.js';
-import { BOARD_PARTS, BOARD_ZH, boardLines, boardOf, syncProjectDocs } from './project-md.js';
+import { BOARD_PARTS, BOARD_ZH, boardLines, boardOf, goalLine, syncProjectDocs } from './project-md.js';
 import type { ProjectBoard } from './project-types.js';
 
 function maskSecret(v: string): string {
@@ -342,6 +342,8 @@ export function agentTeam(senderRow: SessionRow) {
   };
 }
 
+const NO_AIM = '「总体方向」已经并到项目目标，不再单独写，以后不要带 --aim。项目目标由用户在项目设置里改；觉得方向要改，先用 tw report 问用户。';
+
 /** `tw board`: how the project stands, who is on what; `set` is for the one who answers for it. */
 export function agentBoard(senderRow: SessionRow, input: Record<string, unknown> = {}) {
   const { proj, me } = requireSenderProject(senderRow);
@@ -355,7 +357,8 @@ export function agentBoard(senderRow: SessionRow, input: Record<string, unknown>
     let blocks = old?.blocks ?? [];
     let said = '看板已更新';
     if (action === 'set') {
-      if (!str('show') && !(Object.keys(BOARD_ZH) as (keyof typeof BOARD_ZH)[]).some((k) => str(k))) throw new HttpError(400, '至少写一项：--aim、--stage、--now、--next、--risk、--show');
+      if (str('aim')) said = `看板已更新，但 --aim 没有保存。${NO_AIM}`;
+      if (!str('show') && !(Object.keys(BOARD_ZH) as (keyof typeof BOARD_ZH)[]).some((k) => str(k))) throw new HttpError(400, str('aim') ? `没有保存。${NO_AIM}` : '至少写一项：--stage、--now、--next、--risk、--show');
       if (str('show')) {
         const names = [...new Set(str('show').split(/[,，、]/).map((x) => x.trim()).filter(Boolean))];
         const known = [...BOARD_PARTS, ...blocks.map((b) => b.name)];
@@ -388,18 +391,19 @@ export function agentBoard(senderRow: SessionRow, input: Record<string, unknown>
       const v = action === 'set' ? str(k).slice(0, 1000) : '';
       return v ? (/^(无|没有|-)[。.]?$/.test(v) ? '' : v) : (old?.[k] ?? '');
     };
-    const board: ProjectBoard = { aim: pick('aim'), stage: pick('stage'), now: pick('now'), next: pick('next'), risk: pick('risk'), show, blocks, by: me.role_title, at: Date.now() };
+    const board: ProjectBoard = { aim: old?.aim ?? '', stage: pick('stage'), now: pick('now'), next: pick('next'), risk: pick('risk'), show, blocks, by: me.role_title, at: Date.now() };
     q.setProjectBoard.run(JSON.stringify(board), board.at, proj.id);
     void syncProjectDocs(proj.id);
     hub.emit('list');
     const undated = show.includes('甘特图') ? q.projectTasks.all(proj.id).filter((t) => t.status !== 'done' && !t.due_on).length : 0;
-    return { board, text: `${said}。现在依次显示：${show.join('、')}${undated ? `。还有 ${undated} 项任务没排日期，甘特图上看不到：tw task update <id> --start 日期 --due 日期` : ''}` };
+    return { board, text: `${said.replace(/。$/, '')}。现在依次显示：${show.join('、')}${undated ? `。还有 ${undated} 项任务没排日期，甘特图上看不到：tw task update <id> --start 日期 --due 日期` : ''}` };
   }
   const board = boardOf(proj);
   const tasks = q.projectTasks.all(proj.id);
   const count = (st: ProjectTaskStatus) => tasks.filter((t) => t.status === st).length;
   const text = [
     `项目：${proj.name}`,
+    ...(goalLine(proj) ? [`目标：${goalLine(proj)}`] : []),
     ...(board ? [`看板依次显示：${board.show.join('、')}`, ...boardLines(board)] : ['概况：还没有写']),
     `任务：进行中 ${count('doing')}，待验收 ${count('review')}，阻塞 ${count('blocked')}，待办 ${count('todo')}，已完成 ${count('done')}`,
     '',

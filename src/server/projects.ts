@@ -66,7 +66,7 @@ import type {
 } from './project-types.js';
 import { FIRST, folderOf, newFolder, settleFolder } from './project-folder.js';
 import { makeDir, type NewDir } from './project-dir.js';
-import { BOARD_PARTS, boardOf, syncProjectDocs } from './project-md.js';
+import { BOARD_PARTS, boardOf, goalLine, syncProjectDocs } from './project-md.js';
 import {
   ALARMS,
   briefOf,
@@ -499,7 +499,7 @@ export function getProjectDetail(user: UserRow, projectId: number): ProjectDetai
     tasks,
     kv,
     timeline,
-    board: boardOf(proj),
+    board: ((b) => b && { ...b, aim: goalLine(proj) })(boardOf(proj)),
     roundsUsed: count,
     budgetPaused,
   };

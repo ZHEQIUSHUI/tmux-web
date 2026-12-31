@@ -36,6 +36,14 @@ const openProject = async (t: Tab) => {
   await t.click('商城改版');
   await t.see('.board');
 };
+const newProject = async (t: Tab, phone: boolean) => {
+  if (phone) {
+    await t.click('新建');
+    await t.click('项目', '.new-menu');
+  } else await t.click('+ 团队项目');
+  // the machines come in later, and move what is below them
+  await t.until('运行主机', `document.querySelector('.proj-form')?.innerText.includes('运行主机')`);
+};
 /** On its side and back again: that goes to the computer's layout and back, and what was typed must live through it. */
 async function turn(t: Tab, typed: [selector: string, text: string][]) {
   for (const [w, h] of [[PHONE.height, PHONE.width], [PHONE.width, PHONE.height]]) {
@@ -90,6 +98,7 @@ const PAGES: Shot[] = [
   { name: 'AGY 状态面板', hash: '#/s/3', go: async (t) => (await t.see('.cbar-quota'), await t.eval(`document.querySelector('.cbar-main').click()`), await t.see('.cp-usage')) },
   { name: '文件', hash: '#/s/1', go: async (t) => (await t.click('文件', '.pane-head'), await t.click('checkout.tsx'), await t.see('.pane pre, .pane code')) },
   { name: '项目看板', dark: true, go: openProject },
+  { name: '看完整的项目目标', go: async (t) => (await openProject(t), await t.see('.stand-aim'), await t.eval(`document.querySelector('.stand-aim').click()`), await t.see('.stand-aim[aria-expanded=true]')) },
   { name: '项目其他看板', go: async (t) => (await openProject(t), await t.scrollTo('定时看板')) },
   { name: '项目消息记录', go: async (t) => (await openProject(t), await t.click('消息记录')) },
   { name: '项目设置', go: async (t) => (await openProject(t), await t.click('项目设置')) },
@@ -248,10 +257,7 @@ const PAGES: Shot[] = [
     // the name is taken there, so it gets another
     name: '新建项目的新目录',
     go: async (t, phone) => {
-      if (phone) {
-        await t.click('新建');
-        await t.click('项目', '.new-menu');
-      } else await t.click('+ 团队项目');
+      await newProject(t, phone);
       await t.type('.overlay [placeholder="例如：推理加速重构"]', '商城 改版/二期');
       await t.click('精简 3 人组');
       await t.until('完整路径', `document.querySelector('.proj-dir-path')?.textContent.includes('/home/demo/workspace/商城-改版-二期-2')`);
@@ -261,10 +267,7 @@ const PAGES: Shot[] = [
   {
     name: '新建项目不设消息上限',
     go: async (t, phone) => {
-      if (phone) {
-        await t.click('新建');
-        await t.click('项目', '.new-menu');
-      } else await t.click('+ 团队项目');
+      await newProject(t, phone);
       await t.click('协作护栏');
       await t.type('.proj-guard-fields input', '0');
       await t.see('.proj-no-limit');
@@ -283,10 +286,7 @@ const PAGES: Shot[] = [
   {
     name: '新建项目用负责人的目录',
     go: async (t, phone) => {
-      if (phone) {
-        await t.click('新建');
-        await t.click('项目', '.new-menu');
-      } else await t.click('+ 团队项目');
+      await newProject(t, phone);
       await t.see('.proj-roster-from');
       await t.click('精简 3 人组');
       await t.eval(`(() => { const e = document.querySelector('.proj-roster-from'); e.value = '1'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
@@ -298,10 +298,7 @@ const PAGES: Shot[] = [
   {
     name: '新建项目用现有会话',
     go: async (t, phone) => {
-      if (phone) {
-        await t.click('新建');
-        await t.click('项目', '.new-menu');
-      } else await t.click('+ 团队项目');
+      await newProject(t, phone);
       await t.see('.proj-roster-from');
       await t.click('精简 3 人组');
       await t.eval(`(() => { const e = document.querySelector('.proj-roster-from'); e.value = '1'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);

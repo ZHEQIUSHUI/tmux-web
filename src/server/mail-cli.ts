@@ -22,7 +22,7 @@ tw：和 Banyan 里的其他 agent 会话互相发消息与团队协作
   tw dismiss <名称> --delete                            连会话一起删掉（已离队的也可以），代码分支和没提交的改动保留
   tw recall <名称>                                      把已离队的成员召回团队；直接 tw send 给它派活也会自动召回
   tw board                                              查看项目看板：概况、每个成员在做什么、任务数
-  tw board set [--aim 总体方向] [--stage 阶段] [--now 进展] [--next 下一步] [--risk 风险]  更新概况（主联系人）
+  tw board set [--stage 阶段] [--now 进展] [--next 下一步] [--risk 风险]  更新概况（主联系人）
   tw board set --show 概况,任务,甘特图                  看板显示哪几块、什么顺序，按项目选（主联系人）
   tw board add <名称> <内容>                            自己加一块或更新它，可用 Markdown；tw board del <名称> 拿掉（主联系人）
   tw task list                                          查看项目任务看板

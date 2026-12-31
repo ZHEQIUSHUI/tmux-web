@@ -9,7 +9,7 @@ type Db = Database.Database;
  * each runs once, and what is here is never changed or taken out, only added to.
  * The program before must still be able to open the result: columns and tables are added, not renamed or dropped.
  */
-const STEPS: ((db: Db) => void)[] = [first];
+const STEPS: ((db: Db) => void)[] = [first, aimToGoal];
 
 /** Its own copies, and one that was not finished. */
 const COPY = /^tmux-web-v\d+-\d{8}-\d{6}\.db$/;
@@ -520,4 +520,20 @@ create table if not exists project_roles (
 create index if not exists project_roles_owner on project_roles (owner_id);
 `);
   separateNames(db);
+}
+
+/**
+ * The lead's 总体方向 and the person's goal were two of the same: the goal stays, and where there was none it is
+ * what the lead wrote. The old words stay on the board's record, though nothing shows them any more.
+ */
+function aimToGoal(db: Db) {
+  for (const p of db.prepare("select id, board from projects where trim(goal) = '' and board <> ''").all() as { id: number; board: string }[]) {
+    let aim: unknown;
+    try {
+      aim = JSON.parse(p.board)?.aim;
+    } catch {
+      continue;
+    }
+    if (typeof aim === 'string' && aim.trim()) db.prepare('update projects set goal = ? where id = ?').run(aim.trim(), p.id);
+  }
 }

@@ -1156,7 +1156,7 @@ test('a team of one lead: it takes on whom it needs, as asked or on its own, no 
     assert.deepEqual([b.stage, b.now, b.next, b.risk, b.by], ['开发中', '接口做完', '联调', '', '负责人']);
     // the plan: days of tasks, which the lead sets and the chart is drawn from
     assert.equal(task.startOn.length, 10); // work under way has a first day
-    assert.match((db.prepare('select text from agent_mail where to_id = ? order by rowid limit 1').get(lead.id) as { text: string }).text, /把住项目的总体方向[^]*甘特图不是必要的/);
+    assert.match((db.prepare('select text from agent_mail where to_id = ? order by rowid limit 1').get(lead.id) as { text: string }).text, /把住项目目标[^]*甘特图不是必要的/);
     assert.throws(() => agentTasks(at(dev.sessionId!), 'update', { id: task.id, due: '2026-01-09' }), /排期由主联系人/);
     assert.throws(() => agentTasks(at(lead.id), 'update', { id: task.id, start: '2026-02-30' }), /看不懂/);
     assert.throws(() => agentTasks(at(lead.id), 'update', { id: task.id, start: '2026-01-09', due: '2026-01-05' }), /早于/);
@@ -1164,8 +1164,14 @@ test('a team of one lead: it takes on whom it needs, as asked or on its own, no 
     assert.deepEqual([planned.startOn, planned.dueOn, planned.doneAt], ['2026-01-05', '2026-01-09', 0]);
     assert.ok(agentTasks(at(dev.sessionId!), 'done', { id: task.id }).task!.doneAt > 0);
     assert.deepEqual(((t) => [t.doneAt, t.dueOn])(agentTasks(at(dev.sessionId!), 'update', { id: task.id, status: 'doing' }).task!), [0, '2026-01-09']);
-    agentBoard(at(lead.id), { action: 'set', aim: '先稳后快' });
+    // the goal is the person's: the old way of writing one says so, and keeps the rest that came with it
+    db.prepare('update projects set goal = ?, board = json_set(board, \'$.aim\', \'以前写的\') where id = ?').run('\n# 先稳后快\n验收：全过', d.id);
+    assert.throws(() => agentBoard(at(lead.id), { action: 'set', aim: '改方向' }), /没有保存。「总体方向」已经并到项目目标/);
+    assert.match(agentBoard(at(lead.id), { action: 'set', aim: '改方向', next: '联调' }).text, /--aim 没有保存。[^]*现在依次显示/);
+    assert.match(agentBoard(at(lead.id)).text, /目标：先稳后快\n/);
+    assert.ok(!agentBoard(at(lead.id)).text.includes('以前写的'));
     assert.equal(getProjectDetail(user, d.id).board!.aim, '先稳后快');
+    assert.equal(getProjectDetail(user, d.id).goal, '\n# 先稳后快\n验收：全过');
     // what is on it is the lead's choice: the parts, their order, blocks of its own
     assert.deepEqual(getProjectDetail(user, d.id).board!.show, ['概况', '任务']);
     assert.throws(() => agentBoard(at(dev.sessionId!), { action: 'add', name: '测速', text: 'x' }), /由主联系人/);
@@ -1178,6 +1184,7 @@ test('a team of one lead: it takes on whom it needs, as asked or on its own, no 
     assert.deepEqual(getProjectDetail(user, d.id).board!.show, ['概况', '甘特图']);
     const mine = setBoardParts(user, d.id, { show: ['成本', '任务'], block: { name: '成本', text: '本周 3 元' } }).board!;
     assert.deepEqual([mine.show, mine.blocks[0].text, mine.by, mine.stage], [['成本', '任务'], '本周 3 元', '负责人', '开发中']);
+    assert.equal(JSON.parse(q.projectById.get(d.id)!.board!).aim, '以前写的', '旧的留着');
     assert.throws(() => setBoardParts(user, d.id, { block: { name: '任务', text: 'x' } }), /自带/);
     // the lead adds one while the person moves others about: both stay
     agentBoard(at(lead.id), { action: 'add', name: '测速', text: '42' });

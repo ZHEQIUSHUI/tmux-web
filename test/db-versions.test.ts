@@ -110,6 +110,8 @@ test('back to the version before: it opens and uses a database this one has work
   assert.deepEqual(await open('new', dir, 'return [q.pendingDeletes.all().length, q.sessions.all().length]'), [0, 1]);
 });
 
+/** the version this program makes of it */
+const NOW = 2;
 const place = (name: string) => fs.mkdtempSync(path.join(tmp, name));
 const copies = (dir: string) => (fs.existsSync(path.join(dir, 'backups')) ? fs.readdirSync(path.join(dir, 'backups')).sort() : []);
 const version = (file: string) => {
@@ -134,7 +136,7 @@ const two = (d: Database.Database) => void d.exec("alter table t add column b te
 
 test('a new database: made at the current version, and nothing to copy', async () => {
   const dir = place('new-');
-  assert.equal(await open('new', dir, "return db.pragma('user_version', { simple: true })"), 1);
+  assert.equal(await open('new', dir, "return db.pragma('user_version', { simple: true })"), NOW);
   assert.deepEqual(copies(dir), []);
 });
 
@@ -150,7 +152,7 @@ test('there and back: upgraded, used, the program before, upgraded again, and on
   // up: nothing in it changes, and the copy is the same, whole, and nobody else's to read
   await open('new', dir, '');
   assert.deepEqual(contents(dir), before);
-  assert.equal(version(dbIn(dir)), 1);
+  assert.equal(version(dbIn(dir)), NOW);
   const [copy, ...more] = copies(dir);
   assert.match(copy, /^tmux-web-v0-\d{8}-\d{6}\.db$/);
   assert.deepEqual(more, []);
@@ -164,7 +166,7 @@ test('there and back: upgraded, used, the program before, upgraded again, and on
   // used by the new one, then by the one before: each finds what the other wrote
   await open('new', dir, "q.setNote.run('新程序写的', 1); q.noteSentMsg.run(1, 'x', 'sent', 1);");
   const seen = await open('uncounted', dir, "const was = q.sessionById.get(1).note; q.setNote.run('旧程序写的', 2); return [was, db.pragma('user_version', { simple: true }), db.pragma('integrity_check', { simple: true }), db.pragma('foreign_key_check').length]");
-  assert.deepEqual(seen, ['新程序写的', 1, 'ok', 0]);
+  assert.deepEqual(seen, ['新程序写的', NOW, 'ok', 0]);
   const used = contents(dir);
   assert.deepEqual(await open('new', dir, 'return [q.sessionById.get(1).note, q.sessionById.get(2).note]'), ['新程序写的', '旧程序写的']);
   assert.deepEqual(contents(dir), used, '再升级：什么都没变');
@@ -277,7 +279,7 @@ test('two that start at once: the second waits, and one copy is made', { skip: !
     });
   assert.deepEqual(await Promise.all([run(), run(), run()]), [0, 0, 0]);
   assert.equal(copies(dir).length, 1);
-  assert.equal(version(dbIn(dir)), 1);
+  assert.equal(version(dbIn(dir)), NOW);
 });
 
 test('killed in the middle: the next start goes on from what was there', { skip: !haveUncounted }, async () => {
@@ -296,7 +298,7 @@ test('killed in the middle: the next start goes on from what was there', { skip:
   assert.equal(version(dbIn(dir)), 0);
   await open('new', dir, '');
   assert.deepEqual(contents(dir), was);
-  assert.equal(version(dbIn(dir)), 1);
+  assert.equal(version(dbIn(dir)), NOW);
 });
 
 test('it does not start without its upgrade, says why, and does not hurry to try again', { skip: !haveUncounted }, async () => {
@@ -313,4 +315,27 @@ test('it does not start without its upgrade, says why, and does not hurry to try
   assert.ok(!said.includes('started'));
   p.kill();
   assert.equal(version(dbIn(dir)), 0);
+});
+
+test("the lead's 总体方向 becomes the goal where there is none; nothing the person wrote changes, and the old words stay", { skip: !haveUncounted }, async () => {
+  const dir = place('aim-');
+  const rows: [string, string][] = [
+    ['', '{"aim":" 先稳后快 ","stage":"开发"}'],
+    ['  ', '{"aim":"方向二"}'],
+    ['用户写的\n第二行', '{"aim":"负责人写的"}'],
+    ['', '{"stage":"没有方向"}'],
+    ['', ''],
+    ['', '坏的{'],
+    ['只有目标', ''],
+  ];
+  await open('uncounted', dir, `db.pragma('foreign_keys = off'); for (const [g, b] of ${JSON.stringify(rows)}) db.prepare('insert into projects (owner_id, name, host_id, cwd, goal, board, created_at, updated_at) values (1, ?, 1, ?, ?, ?, 5, 6)').run('p', '/', g, b);`);
+  const was = contents(dir).projects.rows as any[];
+  await open('new', dir, '');
+  const is = contents(dir).projects.rows as any[];
+  assert.deepEqual(is.map((r) => r.goal), ['先稳后快', '方向二', '用户写的\n第二行', '', '', '', '只有目标']);
+  assert.deepEqual(is.map((r, i) => ({ ...r, goal: was[i].goal })), was, '其余一样不变');
+  // once only: emptied later, it stays empty
+  await open('new', dir, "db.prepare(\"update projects set goal = '' where id = 1\").run()");
+  await open('new', dir, '');
+  assert.equal((contents(dir).projects.rows as any[])[0].goal, '');
 });

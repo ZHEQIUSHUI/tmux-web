@@ -154,7 +154,7 @@ export interface ProjectDetail extends Omit<ProjectSummary, 'members'> {
 }
 
 export interface ProjectBoard {
-  /** where the whole thing is heading, in a sentence */
+  /** the first line of the goal; on record, what the lead once wrote for it (no longer shown) */
   aim: string;
   stage: string;
   now: string;

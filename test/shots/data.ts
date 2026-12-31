@@ -79,7 +79,7 @@ const summary: ProjectSummary = {
   members: members.map(({ id, sessionId, roleKey, roleTitle, lead, status, agent }) => ({ id, sessionId, roleKey, roleTitle, lead, status, agent, task: id === 2 ? '结算页分成两步' : '' })),
 };
 const project: ProjectDetail = {
-  ...summary, members, tasks, roundsUsed: 4, budgetPaused: false,
+  ...summary, goal: '两周内上线新的结算流程\n\n验收：\n- 手机和电脑都能付款\n- 付款失败时说明原因', members, tasks, roundsUsed: 4, budgetPaused: false,
   kv: [
     { id: 1, projectId: 1, key: '测试地址', value: 'http://10.0.0.5:3000', category: '地址', note: '每晚更新', sensitive: false, updatedBy: '负责人', updatedAt: ago(400) },
     { id: 2, projectId: 1, key: '支付密钥', value: '', category: '账号', note: '只用于测试', sensitive: true, unread: true, updatedBy: '用户', updatedAt: ago(800) },

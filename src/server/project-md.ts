@@ -7,7 +7,7 @@ import { dutiesOf, TASK_PRIORITY_ZH, TASK_STATUS_ZH } from './project-roles.js';
 
 /** the parts that draw themselves */
 export const BOARD_PARTS = ['概况', '任务', '甘特图'];
-export const BOARD_ZH = { aim: '总体方向', stage: '当前阶段', now: '进展', next: '下一步', risk: '风险与阻塞' } as const;
+export const BOARD_ZH = { stage: '当前阶段', now: '进展', next: '下一步', risk: '风险与阻塞' } as const;
 export function boardOf(proj: ProjectRow): ProjectBoard | null {
   try {
     return proj.board ? { aim: '', show: ['概况', '任务'], blocks: [], ...(JSON.parse(proj.board) as Partial<ProjectBoard>) } as ProjectBoard : null;
@@ -15,6 +15,8 @@ export function boardOf(proj: ProjectRow): ProjectBoard | null {
     return null;
   }
 }
+/** The goal in a line, for where there is room for no more. */
+export const goalLine = (proj: ProjectRow) => (proj.goal.split('\n').find((l) => l.trim()) ?? '').replace(/^\s*(#+|[-*>])\s+/, '').trim();
 export const boardLines = (b: ProjectBoard) => [
   ...(Object.keys(BOARD_ZH) as (keyof typeof BOARD_ZH)[]).filter((k) => b[k]).map((k) => `${BOARD_ZH[k]}：${b[k]}`),
   ...b.blocks.map((x) => `${x.name}：\n${x.text}`),
