@@ -94,13 +94,13 @@ const PAGES: Shot[] = [
   { name: '对话', hash: '#/s/1', dark: true, go: (t) => t.see('.msg table') },
   { name: '没删掉的会话', hash: '#/s/5', dark: true, go: (t) => t.see('.del-pending') },
   { name: '会话设置', hash: '#/s/1', go: async (t) => (await t.see('.msg table'), await t.click('设置', '.pane-head'), await t.see('.overlay form')) },
-  { name: 'Claude 状态面板', hash: '#/s/1', go: async (t) => (await t.see('.cbar-quota'), await t.eval(`document.querySelector('.cbar-main').click()`), await t.see('.cp-usage')) },
-  { name: 'AGY 状态面板', hash: '#/s/3', go: async (t) => (await t.see('.cbar-quota'), await t.eval(`document.querySelector('.cbar-main').click()`), await t.see('.cp-usage')) },
-  { name: 'Codex 状态面板', hash: '#/s/2', go: async (t) => (await t.see('.cbar-main'), await t.eval(`document.querySelector('.cbar-main').click()`), await t.see('.cp-actions')) },
+  { name: 'Claude 状态面板', hash: '#/s/1', go: async (t) => (await t.see('.cbar-quota'), await t.press('.cbar-main'), await t.see('.cp-usage')) },
+  { name: 'AGY 状态面板', hash: '#/s/3', go: async (t) => (await t.see('.cbar-quota'), await t.press('.cbar-main'), await t.see('.cp-usage')) },
+  { name: 'Codex 状态面板', hash: '#/s/2', go: async (t) => (await t.see('.cbar-main'), await t.press('.cbar-main'), await t.see('.cp-actions')) },
   { name: 'Codex 会话设置', hash: '#/s/2', go: async (t) => (await t.see('.cbar-main'), await t.click('设置', '.pane-head'), await t.see('.arg-presets')) },
   { name: '文件', hash: '#/s/1', go: async (t) => (await t.click('文件', '.pane-head'), await t.click('checkout.tsx'), await t.see('.pane pre, .pane code')) },
   { name: '项目看板', dark: true, go: openProject },
-  { name: '看完整的项目目标', go: async (t) => (await openProject(t), await t.see('.stand-aim'), await t.eval(`document.querySelector('.stand-aim').click()`), await t.see('.stand-aim[aria-expanded=true]')) },
+  { name: '看完整的项目目标', go: async (t) => (await openProject(t), await t.see('.stand-aim'), await t.press('.stand-aim'), await t.see('.stand-aim[aria-expanded=true]')) },
   { name: '项目其他看板', go: async (t) => (await openProject(t), await t.scrollTo('定时看板')) },
   { name: '项目消息记录', go: async (t) => (await openProject(t), await t.click('消息记录')) },
   { name: '更早的项目消息', go: async (t) => (await openProject(t), await t.click('消息记录'), await t.click('更早的消息'), await t.until('更早的一条', `(() => { const s = document.querySelector('.proj-timeline').innerText; return s.includes('上一版的回归都过了') && !s.includes('更早的消息') && !s.includes('欢迎加入'); })()`)) },
@@ -193,7 +193,7 @@ const PAGES: Shot[] = [
     go: async (t) => {
       await openProject(t);
       await t.type('.say-box textarea', '写到一半');
-      await t.eval(`document.querySelector('.crew-list button').click()`);
+      await t.press('.crew-list button');
       await t.see('.composer textarea');
       await turn(t, [['.say-box textarea', '写到一半']]);
       await t.click('返回', '.pane-head');
@@ -219,11 +219,11 @@ const PAGES: Shot[] = [
       await t.see('.choices');
       await keysShown(t, !phone);
       await watchKeys(t);
-      await t.eval(`document.querySelector('.choices button:last-child').click()`);
+      await t.press('.choices button:last-child');
       await t.type('.choice-custom input', '弹窗说明');
       await t.click('发送', '.choice-custom');
       await sent(t, '3', '弹窗说明');
-      await t.eval(`document.querySelector('.choices button:last-child').click()`);
+      await t.press('.choices button:last-child');
       await t.see('.choice-custom');
     },
   },
@@ -234,7 +234,7 @@ const PAGES: Shot[] = [
       await t.see('.choices');
       await keysShown(t, !phone);
       await watchKeys(t);
-      await t.eval(`document.querySelectorAll('.choices button')[1].click()`);
+      await t.press('.choices button:nth-child(2)');
       await sent(t, 'Down', 'Space');
       await t.click('确认提交');
       await sent(t, 'Down', 'Space', 'Enter');
@@ -252,8 +252,8 @@ const PAGES: Shot[] = [
   },
   { name: '打不进去的消息', hash: '#/s/4', go: (t) => t.see('.pending-tag.stuck') },
   { name: '项目成员出错时的对话', hash: '#/s/12', go: (t) => t.see('.ac-banner') },
-  { name: '项目成员的会话设置', hash: '#/s/12', go: async (t) => (await t.see('.ac-banner'), await t.click('设置', '.pane-head'), await t.see('.ac-proj'), await t.eval(`document.querySelector('.ac-proj').scrollIntoView({ block: 'center' })`)) },
-  { name: '关掉了互发消息的成员', go: async (t) => (await openProject(t), await t.see('.crew-deaf'), await t.eval(`document.querySelector('.crew-deaf').scrollIntoView({ block: 'center' })`)) },
+  { name: '项目成员的会话设置', hash: '#/s/12', go: async (t) => (await t.see('.ac-banner'), await t.click('设置', '.pane-head'), await t.see('.ac-proj'), await t.show('.ac-proj')) },
+  { name: '关掉了互发消息的成员', go: async (t) => (await openProject(t), await t.see('.crew-deaf'), await t.show('.crew-deaf')) },
   {
     name: '从会话设置去成员设置',
     hash: '#/s/12',
@@ -262,6 +262,7 @@ const PAGES: Shot[] = [
       await t.click('设置', '.pane-head');
       await t.click('在项目里设置');
       await t.until('它的设置在眼前', `(() => { const r = document.querySelector('.proj-member-edit.open')?.getBoundingClientRect(); return r && r.top >= 0 && r.top < innerHeight / 2; })()`);
+      await t.show('.proj-member-edit.open', 'start');
     },
   },
   {
@@ -272,6 +273,8 @@ const PAGES: Shot[] = [
       await t.click('设置自动继续');
       await t.holds('.alarm-form textarea', '继续');
       await t.until('定时看板在眼前', `(() => { const r = document.querySelector('.alarm-form').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight / 2; })()`);
+      // the page scrolls there once, and what comes in above it later moves it on
+      await t.scrollTo('定时看板');
     },
   },
   {
@@ -292,7 +295,7 @@ const PAGES: Shot[] = [
       await t.click('协作护栏');
       await t.type('.proj-guard-fields input', '0');
       await t.see('.proj-no-limit');
-      await t.eval(`document.querySelector('.proj-guard-box').scrollIntoView({ block: 'center' })`);
+      await t.show('.proj-guard-box');
     },
   },
   {
@@ -313,7 +316,7 @@ const PAGES: Shot[] = [
       await t.eval(`(() => { const e = document.querySelector('.proj-roster-from'); e.value = '1'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
       await t.click('用这个会话的目录');
       await t.until('共用的提醒', `document.querySelector('.proj-dir .warn')?.textContent.includes('商城改版')`);
-      await t.eval(`document.querySelector('.proj-dir').scrollIntoView({ block: 'start' })`);
+      await t.show('.proj-dir', 'start');
     },
   },
   {
@@ -324,7 +327,7 @@ const PAGES: Shot[] = [
       await t.click('精简 3 人组');
       await t.eval(`(() => { const e = document.querySelector('.proj-roster-from'); e.value = '1'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
       await t.see('.proj-roster-from.on');
-      await t.eval(`document.querySelector('.proj-roster-list').scrollIntoView({ block: 'center' })`);
+      await t.show('.proj-roster-list');
     },
   },
 ];
@@ -370,6 +373,7 @@ function serve(web: Record<Side, string>, missing: Set<string>) {
       if (req.headers.accept?.includes('event-stream')) {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         for (const [event, data] of live(name, url.searchParams)) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        res.write('event: said\ndata: 1\n\n'); // the page is not at rest before this, see browser.ts
         return;
       }
       const json = (status: number, body: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
@@ -431,7 +435,9 @@ say(`两份都构建好了（${took()}），开始截图`);
 const missing = new Set<string>();
 const server = serve({ old: oldWeb, new: newWeb }, missing);
 await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-const browser = await Browser.open((server.address() as AddressInfo).port);
+// A browser draws its pages one after the other: with a few of them, more is drawn at once.
+const many = Math.max(1, Math.min(8, Math.floor(os.cpus().length / 2)));
+const browsers = await Promise.all(Array.from({ length: Math.ceil(many / 2) }, () => Browser.open((server.address() as AddressInfo).port)));
 for (const d of ['new', 'changed']) {
   fs.rmSync(path.join(out, d), { recursive: true, force: true });
   fs.mkdirSync(path.join(out, d), { recursive: true });
@@ -440,7 +446,7 @@ for (const d of ['new', 'changed']) {
 const jobs = PAGES.filter((p) => p.name.includes(only)).flatMap((p) => (p.phone ? [PHONE] : [DESK, PHONE]).flatMap((v) => [{ p, v }, ...(p.dark ? [{ p, v: { ...v, dark: true } }] : [])]));
 const changed: string[] = [];
 const broken: string[] = [];
-async function take(p: Shot, v: View, side: Side): Promise<{ png?: Buffer; error: string }> {
+async function take(browser: Browser, p: Shot, v: View, side: Side): Promise<{ png?: Buffer; error: string }> {
   const t = await browser.page(v, NOW, { 'X-Shots-Side': side, ...(p.out ? { 'X-Shots-Out': '1' } : {}) });
   try {
     await t.goto(HOME + (p.hash ?? ''));
@@ -453,10 +459,10 @@ async function take(p: Shot, v: View, side: Side): Promise<{ png?: Buffer; error
     await t.close();
   }
 }
-const desk = await browser.page(DESK, NOW, {});
-async function one({ p, v }: (typeof jobs)[number]) {
+const desk = await browsers[0].page(DESK, NOW, {});
+async function one(browser: Browser, { p, v }: (typeof jobs)[number]) {
   const name = `${p.name}-${v.phone ? '手机' : '电脑'}${v.dark ? '-深色' : ''}`;
-  const [was, is] = await Promise.all([take(p, v, 'old'), take(p, v, 'new')]);
+  const [was, is] = await Promise.all([take(browser, p, v, 'old'), take(browser, p, v, 'new')]);
   if (is.png) fs.writeFileSync(path.join(out, 'new', `${name}.png`), is.png);
   // an old version that can't show it: nothing to compare with, but no fault of this one
   if (is.error) return void broken.push(`${name}：${is.error}${was.error ? '（对比的那份也一样）' : ''}`);
@@ -468,10 +474,10 @@ async function one({ p, v }: (typeof jobs)[number]) {
   changed.push(`${name}：${n} 个点不同`);
 }
 const queue = [...jobs];
-await Promise.all(Array.from({ length: Math.max(1, Math.min(4, Math.floor(os.cpus().length / 2))) }, async () => {
-  for (let j; (j = queue.shift()); ) await one(j);
+await Promise.all(Array.from({ length: many }, async (_, i) => {
+  for (let j; (j = queue.shift()); ) await one(browsers[i % browsers.length], j);
 }));
-await browser.close();
+await Promise.all(browsers.map((b) => b.close()));
 server.closeAllConnections();
 server.close();
 

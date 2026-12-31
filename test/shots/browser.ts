@@ -31,8 +31,60 @@ const STILL = (now: number) => `(() => {
   Element.prototype.scrollIntoView = ((was) => function (o) { return was.call(this, o && typeof o === 'object' ? { ...o, behavior: 'auto' } : o); })(Element.prototype.scrollIntoView);
   const style = document.createElement('style');
   style.textContent = '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important} canvas{visibility:hidden!important} ::-webkit-scrollbar{display:none}';
+  // what is still to come, for BUSY below: short timers, and when the page last changed
+  const soon = new Set();
+  const later = window.setTimeout, never = window.clearTimeout;
+  window.setTimeout = (f, ms = 0, ...a) => {
+    if (typeof f !== 'function') return later(f, ms, ...a);
+    const id = later(() => (soon.delete(id), f(...a)), ms);
+    // (the model of a session is asked for 0.8 s after its state has changed)
+    if (!(ms > 1000)) soon.add(id);
+    return id;
+  };
+  window.clearTimeout = (id) => (soon.delete(id), never(id));
+  // live streams that haven't told yet what they open with; the server ends that with "said"
+  const quiet = new Set();
+  window.EventSource = class extends EventSource {
+    constructor(...a) {
+      super(...a);
+      quiet.add(this);
+      this.addEventListener('said', () => quiet.delete(this));
+    }
+    close() {
+      quiet.delete(this);
+      super.close();
+    }
+  };
+  const still = (window.__still = { soon, quiet, changes: 0 });
+  // A browser gives the focus of an autofocus once per page, with some later frame, and not if something has it by then:
+  // on a busy machine another field gets it. Here each gets it, as soon as it is there.
+  const seen = new MutationObserver((all) => {
+    still.changes++;
+    for (const { addedNodes } of all)
+      for (const n of addedNodes) if (n.isConnected && n.nodeType === 1) (n.autofocus ? n : n.querySelector('[autofocus]'))?.focus();
+  });
+  seen.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   const add = () => document.documentElement ? document.documentElement.append(style) : requestAnimationFrame(add);
   add();
+})()`;
+
+/**
+ * What the page is still busy with, looked at over three frames; '' once it is at rest. What comes
+ * in late moves what is below it, or how far can be scrolled, so whatever is done before that may be undone.
+ */
+const BUSY = `(async () => {
+  const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+  const look = () => JSON.stringify([__still.changes, innerWidth, innerHeight, document.documentElement.scrollHeight, [...document.querySelectorAll('*')].flatMap((e, i) => (e === document.activeElement ? [i, 'focus'] : []).concat(e.scrollTop || e.scrollLeft ? [i, e.scrollTop, e.scrollLeft, e.scrollHeight] : []))]);
+  await document.fonts.ready;
+  const was = look();
+  await frame(), await frame(), await frame();
+  if (document.readyState !== 'complete') return '页面还没读完';
+  if (document.fonts.status !== 'loaded') return '字体';
+  if ([...document.images].some((i) => !i.complete && i.loading !== 'lazy')) return '图片';
+  if (document.getAnimations().some((a) => a.playState === 'running')) return '动画';
+  if (__still.quiet.size) return '实时推送';
+  if (__still.soon.size) return '定时器';
+  return look() === was ? '' : '内容、焦点或滚动位置';
 })()`;
 
 export interface View {
@@ -121,6 +173,7 @@ export class Tab {
   /** what went wrong in the page */
   errors: string[] = [];
   private loading = new Set<string>();
+  private asked = 0;
   constructor(
     private send: (method: string, params?: object) => Promise<any>,
     readonly close: () => Promise<unknown>,
@@ -128,7 +181,7 @@ export class Tab {
 
   on = (method: string, p: any) => {
     // a live stream never ends: not waited for
-    if (method === 'Network.requestWillBeSent' && p.type !== 'EventSource') this.loading.add(p.requestId);
+    if (method === 'Network.requestWillBeSent' && p.type !== 'EventSource') (this.asked++, this.loading.add(p.requestId));
     else if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') this.loading.delete(p.requestId);
     else if (method === 'Runtime.exceptionThrown') this.errors.push(String(p.exceptionDetails.exception?.description ?? p.exceptionDetails.text).split('\n')[0]);
     else if (method === 'Page.javascriptDialogOpening') void this.send('Page.handleJavaScriptDialog', { accept: false });
@@ -140,6 +193,8 @@ export class Tab {
     await this.send('Emulation.setDeviceMetricsOverride', { width: v.width, height: v.height, deviceScaleFactor: v.scale, mobile: v.phone });
     if (v.phone) await this.send('Emulation.setTouchEmulationEnabled', { enabled: true });
     await this.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: v.dark ? 'dark' : 'light' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
+    // each page has the focus, also with others open beside it
+    await this.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await this.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Shanghai' });
     await this.send('Emulation.setLocaleOverride', { locale: 'zh-CN' });
     await this.send('Page.addScriptToEvaluateOnNewDocument', { source: STILL(now) });
@@ -165,41 +220,65 @@ export class Tab {
 
   async type(selector: string, text: string) {
     await this.see(selector);
+    await this.rest(); // the focus scrolls to it
     await this.eval(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.focus(); e.value = ${JSON.stringify(text)}; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   }
 
   /** Waits for this in the field. */
   holds = (selector: string, text: string) => this.until(`${selector} 里的「${text}」`, `!!document.querySelector(${JSON.stringify(selector)})?.value.includes(${JSON.stringify(text)})`);
 
+  /** Until nothing is being loaded and the page is at rest: only then is it touched, or looked at. */
+  async rest() {
+    let busy = '';
+    for (const end = Date.now() + 10_000; Date.now() < end; await sleep(10)) {
+      const asked = this.asked;
+      busy = this.loading.size ? '网络请求' : await this.eval<string>(BUSY).catch(() => '换页');
+      if (!busy && !this.loading.size && asked === this.asked) return;
+    }
+    throw new Error(`页面一直在变，停不下来（${busy || '网络请求'}）`);
+  }
+
+  /** Scrolls to it, and it stays there. */
+  async show(selector: string, block: 'start' | 'center' = 'center') {
+    await this.see(selector);
+    await this.bring(`document.querySelector(${JSON.stringify(selector)})`, block);
+  }
+  private async bring(find: string, block: 'start' | 'center') {
+    await this.rest();
+    await this.eval(`${find}.scrollIntoView({ block: '${block}' })`);
+  }
+
+  /** Clicks it. */
+  async press(selector: string) {
+    await this.see(selector);
+    await this.rest();
+    await this.eval(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  }
+
   /** The first visible thing with this label, or exactly this text but for a count after it. */
   async click(text: string, within = '') {
     const find = `[...document.querySelectorAll('button,a,[role=button],summary,span,b,h3,label,div')].filter((e) => !${JSON.stringify(within)} || e.closest(${JSON.stringify(within)})).filter((e) => (e.getAttribute('aria-label') === ${JSON.stringify(text)} || (!e.querySelector('div,button') && e.textContent.trim().replace(/[\\s\\d]+$/, '') === ${JSON.stringify(text)})) && e.getClientRects().length)[0]`;
     await this.until(`「${text}」`, `!!${find}`);
+    await this.rest();
     await this.eval(`${find}.click()`);
   }
 
   /** Brings the heading with this text to the top, once what is above it has come in. */
   async scrollTo(text: string) {
-    await this.shot();
     const find = `[...document.querySelectorAll('h2,h3,b,span')].find((e) => e.textContent.trim() === ${JSON.stringify(text)})`;
     await this.until(`「${text}」`, `!!${find}`);
-    await this.eval(`${find}.scrollIntoView({ block: 'start' })`);
+    await this.bring(find, 'start');
   }
 
-  /** Once nothing is being loaded, and two looks in a row are the same. */
+  /** At rest, and two looks in a row are the same. */
   async shot(): Promise<Buffer> {
     let was = '';
-    let quiet = 0;
-    for (const end = Date.now() + 10_000; Date.now() < end; await sleep(120)) {
-      if (this.loading.size) {
-        quiet = 0;
-        continue;
-      }
-      if (++quiet < 3) continue;
-      const { data } = await this.send('Page.captureScreenshot', { format: 'png' });
+    for (const end = Date.now() + 10_000; Date.now() < end; ) {
+      await this.rest();
+      const { data } = await this.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true });
       if (data === was) return Buffer.from(data, 'base64');
       was = data;
     }
-    throw new Error('页面一直在变，停不下来');
+    throw new Error('页面一直在变，停不下来（画面）');
   }
 }
