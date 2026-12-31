@@ -29,6 +29,7 @@ import { AlarmBoard } from './project-alarms';
 import { type DirChoice, DirField, lookAt, NEW_DIR, newDirName, useDirLook } from './project-dir';
 import { ProjectLog } from './project-log';
 import { DocBoard } from './project-docs';
+import { keepInView } from './keep-in-view';
 import { AGENT_LABEL, STATUS_LABEL, ago, relTime, shortPath } from './lib';
 import { PinchZoom } from './pinch';
 import { CopyBtn, Icon, Modal } from './ui';
@@ -1427,7 +1428,7 @@ function MemberEditRow({
     setOpen(true);
     onOpened?.();
     // (after the board, which comes into view first)
-    requestAnimationFrame(() => requestAnimationFrame(() => box.current?.scrollIntoView({ block: 'start' })));
+    requestAnimationFrame(() => requestAnimationFrame(() => keepInView(box.current)));
   }, [openNow]);
 
   useEffect(() => {

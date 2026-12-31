@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ProjectDetail, ProjectMemberInfo, ProjectSummary, ProjectTaskStatus } from './api';
 import { Markdown } from './chat';
+import { keepInView } from './keep-in-view';
 import { ago } from './lib';
 import { countTasks, Face, TASK_STATES, TaskBar, TaskColumns, TaskEdit, type TaskPatch, useKept } from './project-parts';
 import { Chevron } from './ui';
@@ -14,7 +15,7 @@ export function BoardCard({ project, name, note, ops, children, class: cls, show
   useEffect(() => {
     if (!show) return;
     setShut('');
-    requestAnimationFrame(() => card.current?.scrollIntoView({ block: 'start' }));
+    requestAnimationFrame(() => keepInView(card.current));
   }, [show]);
   return (
     <section ref={card} class={`board ${cls ?? ''}`} aria-label={name}>

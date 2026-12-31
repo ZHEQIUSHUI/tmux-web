@@ -70,6 +70,34 @@ const watchKeys = (t: Tab) => t.eval(`(() => { const was = fetch; window.sent = 
 const sent = (t: Tab, ...keys: string[]) => t.until(`按键 ${keys.join(' ')}`, `sent.join(' ') === ${JSON.stringify(keys.join(' '))}`);
 /** On a phone the quick keys are there only if asked for; on a computer always. */
 const keysShown = (t: Tab, yes: boolean) => t.until(yes ? '快捷键' : '快捷键收着', `!!document.querySelector('.composer .keys') === ${yes}`);
+/** Holds back what the page asks for from now on, if its address has this in it, until `late` lets it in. */
+const holdBack = (t: Tab, what: string) => t.eval(`(() => { const was = fetch; const free = new Promise((r) => (window.letIn = r)); window.held = 0; window.fetch = async (u, o) => { if (String(u).includes(${JSON.stringify(what)})) { held++; await free; } return was(u, o); }; })()`);
+/** From a session to a part of its project: it stays where it was brought when something above it comes in late, until the user scrolls. */
+async function stays(t: Tab, part: string, above: string, late: () => Promise<unknown>) {
+  const at = `Math.round(document.querySelector(${JSON.stringify(part)}).getBoundingClientRect().top - document.querySelector('.deck').getBoundingClientRect().top) + 0`; // (a -0 doesn't come through)
+  const height = `document.querySelector(${JSON.stringify(above)}).offsetHeight`;
+  await t.see(part);
+  // Chrome makes up for some of it by itself, not every browser does
+  await t.eval(`document.querySelector('.deck').style.overflowAnchor = 'none'`);
+  await t.rest();
+  const was = await t.eval<number>(at);
+  if (Math.abs(was) > 20) throw new Error(`没有滚到顶上：差 ${was}`);
+  const tall = await t.eval<number>(height);
+  await late();
+  await t.until('晚到的内容', `${height} > ${tall}`);
+  await t.rest();
+  const is = await t.eval<number>(at);
+  if (Math.abs(is - was) > 1) throw new Error(`晚到的内容把它顶开了 ${is - was}`);
+  // now by hand, and then more comes in
+  await t.eval(`(() => { const d = document.querySelector('.deck'); d.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -150 })); d.scrollTop -= 150; })()`);
+  await t.rest();
+  await grow(t, above);
+  await t.rest();
+  const free = await t.eval<number>(at);
+  if (free < was + 100) throw new Error(`用户滚开以后又被拉了回去：${free}`);
+}
+/** As with a picture that comes in. */
+const grow = (t: Tab, what: string) => t.eval(`(() => { const e = document.createElement('div'); e.style.height = '80px'; document.querySelector(${JSON.stringify(what)}).append(e); })()`);
 const PAGES: Shot[] = [
   { name: '登录', out: true, go: (t) => t.see('.login-form') },
   { name: '会话列表', dark: true, go: async (t, phone) => (phone ? t.click('会话') : t.see('.s-main')) },
@@ -273,8 +301,30 @@ const PAGES: Shot[] = [
       await t.click('设置自动继续');
       await t.holds('.alarm-form textarea', '继续');
       await t.until('定时看板在眼前', `(() => { const r = document.querySelector('.alarm-form').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight / 2; })()`);
-      // the page scrolls there once, and what comes in above it later moves it on
+      // (older versions scroll there only once, and what comes in above it later moves it on)
       await t.scrollTo('定时看板');
+    },
+  },
+  {
+    name: '额度晚到时定时看板不被顶开',
+    hash: '#/s/12',
+    go: async (t) => {
+      await t.see('.ac-banner');
+      await t.rest();
+      await holdBack(t, '-usage');
+      await t.click('设置自动继续');
+      await t.until('扣住的额度', 'window.held > 0');
+      await stays(t, '.board[aria-label=定时看板]', '.quota', () => t.eval('letIn()'));
+    },
+  },
+  {
+    name: '看板晚到时成员设置不被顶开',
+    hash: '#/s/12',
+    go: async (t) => {
+      await t.see('.ac-banner');
+      await t.click('设置', '.pane-head');
+      await t.click('在项目里设置');
+      await stays(t, '.proj-member-edit.open', '.deck > .board', () => grow(t, '.deck > .board'));
     },
   },
   {
