@@ -123,7 +123,10 @@ if (watch) {
   const r = await esbuild.build(webOptions);
   await buildAppScene();
   writeHtml(r.metafile);
-  const n = await compressAll(webOut);
-  report();
-  console.log(`压缩 ${n.made} 个，沿用 ${n.kept} 个`);
+  // --no-compress: for a build that is only looked at (npm run shots)
+  if (!process.argv.includes('--no-compress')) {
+    const n = await compressAll(webOut);
+    report();
+    console.log(`压缩 ${n.made} 个，沿用 ${n.kept} 个`);
+  }
 }
