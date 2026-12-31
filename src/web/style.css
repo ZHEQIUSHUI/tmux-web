@@ -7060,6 +7060,7 @@ button.danger-link {
 .alarm-when :is(input, select) {
   width: 100%;
   min-width: 0;
+  height: 38px;
 }
 .alarm-week {
   display: flex;
@@ -7819,4 +7820,16 @@ input[type='checkbox']:not([name]):checked::before {
 input[type='checkbox']:not([name]):disabled {
   opacity: 0.5;
   cursor: default;
+}
+/* the iPhone's own look for these goes past the width given, is taller and centers the text */
+input:is([type='date'], [type='time']) {
+  appearance: none;
+  -webkit-appearance: none;
+  box-sizing: border-box;
+  max-width: 100%;
+  text-align: left;
+}
+input::-webkit-date-and-time-value {
+  margin: 0;
+  text-align: left;
 }
