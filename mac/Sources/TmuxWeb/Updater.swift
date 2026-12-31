@@ -6,7 +6,7 @@ import SwiftUI
 /// Updates: version.json of the latest release, through our own server (the forward is there, and
 /// GitHub may be slow) or else from the mirrors; then the new app replaces this one and starts.
 enum Updater {
-  private static let github = "https://github.com/ZHEQIUSHUI/tmux-web/releases/latest/download/"
+  private static let github = "https://github.com/ZHEQIUSHUI/banyan/releases/latest/download/"
   // Besides our server: GitHub, GitHub's download proxies in mainland China, and the release in
   // GHCR (CI puts it there too) through Nanjing University's mirror. Whoever serves a file, it's
   // checked against version.json's SHA-256.

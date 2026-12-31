@@ -12,7 +12,7 @@ import { config } from './config.js';
 // same files in GitHub's container registry (GHCR) through Nanjing University's mirror. Files are
 // checked against version.json's SHA-256, whoever served them.
 
-const RELEASE = 'https://github.com/ZHEQIUSHUI/tmux-web/releases/latest/download/';
+const RELEASE = 'https://github.com/ZHEQIUSHUI/banyan/releases/latest/download/';
 /** download proxies for github.com in mainland China: prefixed to the github.com address */
 export const GH_PROXIES = ['https://ghfast.top/', 'https://gh-proxy.com/', 'https://gh.llkk.cc/', 'https://ghproxy.net/'];
 /** the release as an OCI artifact (CI pushes it): version.json in the manifest, the files as blobs */

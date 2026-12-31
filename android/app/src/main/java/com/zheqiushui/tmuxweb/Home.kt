@@ -406,6 +406,6 @@ private fun AboutDialog(a: Actions, close: () -> Unit) {
       }
     },
     confirmButton = { TextButton(onClick = close) { Text("好") } },
-    dismissButton = { TextButton(onClick = { close(); a.openUrl("https://github.com/ZHEQIUSHUI/tmux-web") }) { Text("GitHub") } },
+    dismissButton = { TextButton(onClick = { close(); a.openUrl("https://github.com/ZHEQIUSHUI/banyan") }) { Text("GitHub") } },
   )
 }

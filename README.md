@@ -23,7 +23,7 @@
 - **子 Agent 进度**：Claude Code 和 AGY 派出的子 Agent 在对话上方列出，能看到各自在运行、已完成还是出错，正在做哪一步、任务内容和回报
 - 手机端按终端 App 的方式设计：会话卡片列表、终端附加键栏（Ctrl/Alt/Esc/方向键/粘贴）、双指缩放字号，可以添加到主屏幕
 
-也可以用 App：[Mac](mac/README.md)、[Windows](windows/README.md) 和 [安卓](android/README.md)。它们自动维持 SSH 端口转发并打开网页，提醒会变成系统通知，并且会自动更新；三个版本都可以直接内置 EasyTier，不用另外打开 EasyTier App。下载：[最新版本](https://github.com/ZHEQIUSHUI/tmux-web/releases/latest)。
+也可以用 App：[Mac](mac/README.md)、[Windows](windows/README.md) 和 [安卓](android/README.md)。它们自动维持 SSH 端口转发并打开网页，提醒会变成系统通知，并且会自动更新；三个版本都可以直接内置 EasyTier，不用另外打开 EasyTier App。下载：[最新版本](https://github.com/ZHEQIUSHUI/banyan/releases/latest)。
 
 ## 快速开始
 
@@ -51,7 +51,7 @@ docker compose logs        # 第一次启动时，日志里会打印需要添加
 如果主机的 sshd 不允许只用密钥登录（比如开了「公钥 + 密码」双因子），或者你本来就不想用 Docker，可以直接在主机上以普通用户运行。这种方式不经过 SSH，tmux 和 agent 以当前用户身份运行：
 
 ```bash
-git clone https://github.com/ZHEQIUSHUI/tmux-web.git ~/tmux-web && cd ~/tmux-web
+git clone https://github.com/ZHEQIUSHUI/banyan.git ~/tmux-web && cd ~/tmux-web
 npm ci && npm run build
 mkdir -p ~/.config/systemd/user && cp deploy/tmux-web.service ~/.config/systemd/user/
 # 第一次启动时用环境变量创建管理员，之后可以在网页上修改密码

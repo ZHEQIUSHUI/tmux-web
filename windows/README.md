@@ -4,7 +4,7 @@
 
 ## 使用
 
-1. 下载 [tmux-web-windows.zip](https://github.com/ZHEQIUSHUI/tmux-web/releases/latest/download/tmux-web-windows.zip)，解压到自己的文件夹（比如「文档」里，不要放进 `C:\Program Files`，那里 App 没法自己更新），打开里面的 `tmux-web.exe`（就是 Banyan，文件名沿用旧名，这样旧版本也能直接更新上来）。
+1. 下载 [tmux-web-windows.zip](https://github.com/ZHEQIUSHUI/banyan/releases/latest/download/tmux-web-windows.zip)，解压到自己的文件夹（比如「文档」里，不要放进 `C:\Program Files`，那里 App 没法自己更新），打开里面的 `tmux-web.exe`（就是 Banyan，文件名沿用旧名，这样旧版本也能直接更新上来）。
 2. 第一次打开时 SmartScreen 可能提示「Windows 已保护你的电脑」（App 没有代码签名），点「更多信息 → 仍要运行」。
 3. 首页选连接方式，填好后点「保存并连接」：
    - **直接访问**：已经能直接访问服务器时用（局域网、公网、已连上的 EasyTier），只填网址，比如 `http://10.126.126.2:8080`

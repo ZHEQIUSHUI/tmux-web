@@ -4,7 +4,7 @@
 
 ## 使用
 
-1. 下载 [tmux-web-mac.zip](https://github.com/ZHEQIUSHUI/tmux-web/releases/latest/download/tmux-web-mac.zip)，解压，把 Banyan（文件名是 `tmux-web.app`，沿用旧名，这样旧版本也能直接更新上来）拖进「应用程序」。
+1. 下载 [tmux-web-mac.zip](https://github.com/ZHEQIUSHUI/banyan/releases/latest/download/tmux-web-mac.zip)，解压，把 Banyan（文件名是 `tmux-web.app`，沿用旧名，这样旧版本也能直接更新上来）拖进「应用程序」。
 2. **在终端执行一次**（App 没有苹果开发者签名，不执行的话系统会拦着不让打开）：
    ```sh
    xattr -c /Applications/tmux-web.app

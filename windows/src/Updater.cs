@@ -19,7 +19,7 @@ namespace TmuxWeb
   /// version.json's SHA-256, unpacked over this folder by a small script once we've quit, and started.
   static class Updater
   {
-    const string Github = "https://github.com/ZHEQIUSHUI/tmux-web/releases/latest/download/";
+    const string Github = "https://github.com/ZHEQIUSHUI/banyan/releases/latest/download/";
     static readonly string[] Proxies = { "https://ghfast.top/", "https://gh-proxy.com/", "https://gh.llkk.cc/", "https://ghproxy.net/", "" };
     static readonly string Dir = Path.Combine(Store.Dir, "update");
     const long Every = 6 * 3600 * 1000L;

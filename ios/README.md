@@ -6,7 +6,7 @@
 
 安装包没有苹果签名，需要用侧载工具安装，安装时用**你自己的 Apple ID** 签名：
 
-1. 下载 [tmux-web-ios.ipa](https://github.com/ZHEQIUSHUI/tmux-web/releases/download/ios/tmux-web-ios.ipa)（iOS 17 起）。
+1. 下载 [tmux-web-ios.ipa](https://github.com/ZHEQIUSHUI/banyan/releases/download/ios/tmux-web-ios.ipa)（iOS 17 起）。
 2. 用爱思助手（3uTools）：「工具箱 → IPA 签名」，用 Apple ID 签名后安装到手机；或者直接用它的「应用 → 导入安装」（会提示用 Apple ID 签名）。
 3. 第一次打开前，在手机「设置 → 通用 → VPN 与设备管理」里信任你的 Apple ID；iOS 16 起还要在「设置 → 隐私与安全性」里打开「开发者模式」（会要求重启）。
 

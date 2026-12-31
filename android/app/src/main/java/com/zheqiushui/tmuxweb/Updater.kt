@@ -54,7 +54,7 @@ import java.security.MessageDigest
  * already there, and GitHub may be slow or unreachable from the phone), else from the mirrors.
  */
 object Updater {
-  private const val GITHUB = "https://github.com/ZHEQIUSHUI/tmux-web/releases/latest/download/"
+  private const val GITHUB = "https://github.com/ZHEQIUSHUI/banyan/releases/latest/download/"
   private const val EVERY_MS = 6 * 3600 * 1000L
   // Besides our server: GitHub, GitHub's download proxies in mainland China, and the release in
   // GHCR (CI puts it there too) through Nanjing University's mirror. Whoever serves a file, it's

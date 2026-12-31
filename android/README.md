@@ -4,7 +4,7 @@
 
 ## 安装和使用
 
-1. 下载 [tmux-web-android.apk](https://github.com/ZHEQIUSHUI/tmux-web/releases/latest/download/tmux-web-android.apk)，点开安装（系统可能要求允许「安装未知应用」）。Android 8 起。
+1. 下载 [tmux-web-android.apk](https://github.com/ZHEQIUSHUI/banyan/releases/latest/download/tmux-web-android.apk)，点开安装（系统可能要求允许「安装未知应用」）。Android 8 起。
 2. 打开后是服务器首页，第一次会让你选连接方式：
    - **直接访问**：已经能直接访问服务器时用（比如在已打开的 EasyTier、局域网里），只填网址，比如 `http://10.126.126.2:8080`
    - **内置 EasyTier**：App 自己加入 EasyTier 网络，不需要另开 EasyTier，也不占用系统的 VPN。填写网络名称、网络密钥、公共节点、服务器虚拟 IP 和 Banyan 端口；App 用 no-TUN 模式只转发这一个本地端口。

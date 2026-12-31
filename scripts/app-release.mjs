@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const REPO = process.env.GITHUB_REPOSITORY || 'ZHEQIUSHUI/tmux-web';
+const REPO = process.env.GITHUB_REPOSITORY || 'ZHEQIUSHUI/banyan';
 
 /** What goes into each package (git pathspecs; `!` leaves out what doesn't). Keep in step with the build scripts. */
 export const APPS = {
