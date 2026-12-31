@@ -7,6 +7,7 @@ RUN apt-get update \
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY build.mjs tsconfig.json ./
+COPY scripts/compress.mjs ./scripts/
 COPY src ./src
 RUN npm run build && npm prune --omit=dev
 

@@ -2,7 +2,7 @@
 import * as esbuild from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
-import zlib from 'node:zlib';
+import { compressAll } from './scripts/compress.mjs';
 
 const watch = process.argv.includes('--watch');
 const out = 'dist';
@@ -70,18 +70,6 @@ async function buildAppScene() {
   fs.writeFileSync('app-scene/scene.html', fs.readFileSync('src/web/app-scene.html', 'utf8').replace('<!--JS-->', () => js.trim()));
 }
 
-function compressAll(dir) {
-  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, ent.name);
-    if (ent.isDirectory()) compressAll(p);
-    else if (/\.(m?js|css|html|svg|json|wasm|ttf|pfb)$/.test(ent.name)) {
-      const raw = fs.readFileSync(p);
-      fs.writeFileSync(p + '.gz', zlib.gzipSync(raw, { level: 9 }));
-      fs.writeFileSync(p + '.br', zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 } }));
-    }
-  }
-}
-
 function report() {
   const rows = [];
   const walk = (dir) => {
@@ -135,6 +123,7 @@ if (watch) {
   const r = await esbuild.build(webOptions);
   await buildAppScene();
   writeHtml(r.metafile);
-  compressAll(webOut);
+  const n = await compressAll(webOut);
   report();
+  console.log(`压缩 ${n.made} 个，沿用 ${n.kept} 个`);
 }
