@@ -38,7 +38,7 @@ export interface ProjectAlarm {
   days: string;
   /** minutes from one to the next, instead of a time of day; 0: at `time` */
   every: number;
-  /** with the state of the team and its open tasks; not sent while there are none */
+  /** with the state of the team and what it is working on; not sent while that is nothing */
   patrol: boolean;
   /** null: at a time */
   cond: AlarmCond | null;
@@ -450,7 +450,7 @@ export async function agentAlarm(sender: SessionRow, action: string, b: Record<s
 
 // ---------- going off ----------
 
-const NO_TASKS = '没有未完成的任务，没有发';
+const NO_TASKS = '没有任务在进行，没有发';
 
 /**
  * Sends what is due. One that comes every so often, or a patrol, waits until its member is idle:
@@ -547,7 +547,7 @@ const noticeOf = (proj: ProjectRow, sessionId: number, what: string, text: strin
 function began(a: ProjectAlarmRow, proj: ProjectRow, members: ProjectMemberRow[], what: string) {
   const to = target(members, a);
   const sess = sessionOf(to);
-  const note = a.patrol && to ? patrolNote(proj, to, members) : '';
+  const note = a.patrol && to ? patrolNote(proj, to, members, true) : ''; // it happens once: "blocked" with nothing else going on too
   a.last_at = Date.now();
   a.last_err =
     note === null

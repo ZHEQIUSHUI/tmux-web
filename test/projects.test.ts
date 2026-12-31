@@ -1233,19 +1233,38 @@ test('alarms: the lead sets them for anybody, others for themselves; each goes o
 
     // every so often: only when its member is idle, and not all at once afterwards
     const idle = () => 'idle' as const;
+    for (const a of await list()) await removeProjectAlarm(user, d.id, a.id);
     const every = (await addProjectAlarm(user, d.id, { every: 30, patrol: true })).alarms.find((a) => a.every)!;
     assert.deepEqual([every.to, every.every, every.patrol, every.time, every.days], ['经理', 30, true, '', '']);
     const t0 = every.nextAt + 1000;
     const sent = got(boss.id).length;
-    assert.equal(runAlarms(t0, idle), 0, 'no open task');
-    assert.match((await list()).find((a) => a.id === every.id)!.lastErr, /没有未完成/);
-    createTask(user, d.id, { title: '活' });
-    const t1 = t0 + 31 * 60_000;
+    assert.equal(runAlarms(t0, idle), 0, 'no task');
+    const patrol = async () => (await list()).find((a) => a.id === every.id)!;
+    assert.match((await patrol()).lastErr, /没有任务在进行/);
+    // only while something is being worked on
+    const taskNo = () => (db.prepare('select max(id) id from project_tasks where project_id = ?').get(d.id) as { id: number }).id;
+    createTask(user, d.id, { title: '以后做' });
+    const todo = taskNo();
+    assert.equal(runAlarms(t0 + 31 * 60_000, idle), 0, 'only to do');
+    updateTask(user, d.id, todo, { status: 'blocked' });
+    assert.equal(runAlarms(t0 + 62 * 60_000, idle), 0, 'only blocked');
+    assert.deepEqual([(await patrol()).sent, (await patrol()).on, got(boss.id).length], [0, true, sent], 'not counted, still on');
+    updateTask(user, d.id, todo, { status: 'review' });
+    assert.equal(runAlarms(t0 + 93 * 60_000, idle), 1, 'waiting to be checked');
+    assert.equal((await patrol()).lastErr, '');
+    assert.match(got(boss.id).at(-1)!, /\[待验收\] 以后做/);
+    updateTask(user, d.id, todo, { status: 'todo' });
+    createTask(user, d.id, { title: '卡住的', status: 'blocked' });
+    createTask(user, d.id, { title: '活', status: 'doing' });
+    const t1 = t0 + 124 * 60_000;
     assert.equal(runAlarms(t1, () => 'busy'), 0);
     assert.equal(runAlarms(t1 + 14 * 3600_000, idle), 1, 'never too late');
     assert.equal((await list()).find((a) => a.id === every.id)!.nextAt, t1 + 14 * 3600_000 + 30 * 60_000);
-    assert.equal(got(boss.id).length, sent + 1);
-    assert.match(got(boss.id).at(-1)!, /每 30 分钟一次，巡查进度：\n还有 1 项[^]*经理：[^]*活（未指派）[^]*tw alarm del/);
+    assert.equal(got(boss.id).length, sent + 2);
+    assert.match(got(boss.id).at(-1)!, /每 30 分钟一次，巡查进度：\n成员：经理 [^]*\[进行中\] 活（未指派）\n另有待办 1 项，阻塞 1 项。[^]*简短确认[^]*tw alarm del/);
+    assert.doesNotMatch(got(boss.id).at(-1)!, /以后做|卡住的/);
+    // for what follows: one open task, as before
+    for (const t of db.prepare('select id, title from project_tasks where project_id = ?').all(d.id) as { id: number; title: string }[]) if (['以后做', '卡住的', '活'].includes(t.title)) updateTask(user, d.id, t.id, { status: t.title === '活' ? 'todo' : 'done' });
     const was = (await list()).find((a) => a.id === every.id)!.nextAt;
     assert.equal((await updateProjectAlarm(user, d.id, every.id, { every: 30, patrol: true, text: '看测试' })).alarms.find((a) => a.id === every.id)!.nextAt, was, 'keeps its pace');
     await assert.rejects(() => updateProjectAlarm(user, d.id, every.id, { patrol: false, text: '' }), /要做什么/);

@@ -37,7 +37,7 @@ tw：和 Banyan 里的其他 agent 会话互相发消息与团队协作
   tw alarm add <时间> "要做什么" [--to 成员] [--daily|--weekdays|--days 1,3,5]
                                                         时间按本机的钟：07:00、12-31 07:00、+30m、+2h；不写重复就只发一次
   tw alarm add --every <30m|2h> "要做什么" [--to 成员] [--patrol]
-                                                        每隔一段时间重复；--patrol 是巡查：附上成员状态和未完成的任务，没有就不发，可以不写要做什么
+                                                        每隔一段时间重复；--patrol 是巡查：有任务在进行（进行中或待验收）才发，附上成员状态和这些任务，可以不写要做什么
   tw alarm add --on-error <成员|any> [--every 30m] "继续" [--to 成员]
                                                         遇到 API 错误时每隔一段时间发一次，直到恢复；不写 --to 就发给出错的成员自己
   tw alarm add --quota <claude|codex|agy> --below|--above <剩余百分比> [--window 5h|week] "要做什么" [--to 成员]

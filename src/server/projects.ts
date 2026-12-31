@@ -1221,7 +1221,7 @@ function changesFor(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMembe
 const ALARMS =
   '- 可以定闹钟，到时间会自动发消息给你或指定的成员：`~/.local/bin/tw alarm add 07:00 "要做什么" [--to 成员名] [--daily|--weekdays]`，时间按你这台机器的钟；用户让你到某个时间再做、每天做，或要等限速、限额过去时就用它，不要自己等着或反复查看';
 const EVERY =
-  '- 闹钟和定时巡查现在是同一种「定时任务」，都用 tw alarm，用户在「定时看板」里看。每隔一段时间重复：`~/.local/bin/tw alarm add --every 30m "要做什么"`；定时巡查进度：加 `--patrol`（`tw alarm add --every 30m --patrol`），会附上成员状态和未完成的任务，没有未完成的就不发。每次都花额度，间隔别太短，不需要了就删掉';
+  '- 闹钟和定时巡查现在是同一种「定时任务」，都用 tw alarm，用户在「定时看板」里看。每隔一段时间重复：`~/.local/bin/tw alarm add --every 30m "要做什么"`；定时巡查进度：加 `--patrol`（`tw alarm add --every 30m --patrol`），有任务在进行（进行中或待验收）才发，附上成员状态和这些任务；只剩待办或阻塞的不发，受阻另用条件触发 blocked。每次都花额度，间隔别太短，不需要了就删掉';
 const ON_COND =
   '- 还可以定「条件触发」，某件事发生时才发，不用自己反复查看：成员遇到 API 错误时，每隔一段时间给它自己发一句，直到恢复：`~/.local/bin/tw alarm add --on-error any --every 30m "继续"`（any 是任何成员，也可以写成员名；--to 改为发给别人）；额度用到一定程度时 `tw alarm add --quota claude --below 20 "要做什么"`，恢复时把 --below 换成 --above，agent 可写 claude、codex、agy，可加 --window 5h 或 week；团队和机器的状况用 `tw alarm add --when disk --value 50 "要做什么"`，可选 idle 空闲太久、dead 会话退出、blocked 任务受阻、alldone 全部完成、disk 硬盘剩余 GB、mem 内存 %、cpu 占用 %、gpuidle 显卡空闲分钟、gpufree 空闲显存 GB、cputemp、gputemp、disktemp、ddrtemp 温度。循环的都可以加 --times 次数，发够就停。适合用来先存好进度，或额度恢复后继续';
 
@@ -3215,26 +3215,24 @@ export function agentInfo(senderRow: SessionRow, action: string, payload: Record
 
 // ---------- patrols ----------
 
-/** What goes with a reminder to look after the team (see project-alarms.ts); null while no task is open. */
-export function patrolNote(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]): string | null {
+/**
+ * What goes with a reminder to look after the team (see project-alarms.ts); null while nothing is being
+ * worked on, as there is nothing to look after then. `any`: any open task will do (something happened).
+ */
+export function patrolNote(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[], any = false): string | null {
   const open = q.projectTasks.all(proj.id).filter((t) => t.status !== 'done');
-  if (!open.length) return null;
+  const active = open.filter((t) => t.status === 'doing' || t.status === 'review');
+  if (!(any ? open : active).length) return null;
   const titles = new Map(members.map((x) => [x.id, x.role_title]));
   const lead = leadOf(members);
+  const count = (s: ProjectTaskStatus) => open.filter((t) => t.status === s).length;
+  const rest = [count('todo') && `待办 ${count('todo')} 项`, count('blocked') && `阻塞 ${count('blocked')} 项`].filter(Boolean).join('，');
   return [
-    `还有 ${open.length} 项任务没完成，请检查团队进度。`,
-    '',
-    '成员状态：',
-    ...members.map((x) => {
-      const st = memberStatus(x.session_id);
-      return `- ${x.role_title}：${STATUS_ZH[st] ?? st}`;
-    }),
-    '',
-    '未完成任务：',
-    ...open.slice(0, 20).map((t) => `- #${t.id} [${TASK_STATUS_ZH[t.status]}/${TASK_PRIORITY_ZH[t.priority]}] ${t.title}（${(t.assignee_member_id && titles.get(t.assignee_member_id)) || '未指派'}）`),
-    ...(open.length > 20 ? [`- 另有 ${open.length - 20} 项，用 tw task 查看`] : []),
-    '',
-    ...(m.can_staff ? [`成员自己加的 ${members.filter((x) => x.by_pm).length}/${devLimitOf(proj)} 人：忙不过来或缺哪种人就 tw hire，你增加的人做完了就 tw dismiss。${formerOf(proj).length ? `已离队 ${formerOf(proj).length} 人，确定不再需要的用 tw dismiss "名字" --delete 清掉。` : ''}`] : []),
-    `请跟进阻塞或停滞的任务；${lead?.id === m.id ? '看板与实际不符就更新（tw task、tw board set），看看大家做的事有没有偏离总体方向；如达成阶段性成果或需要用户拍板，请通过 `tw report` 向用户汇报' : `有结果或问题告诉主联系人「${lead?.role_title}」`}。若一切正常推进中，简短确认即可。`,
+    `成员：${members.map((x) => `${x.role_title} ${STATUS_ZH[memberStatus(x.session_id)] ?? memberStatus(x.session_id)}`).join('，')}`,
+    ...(active.length ? ['进行中和待验收的任务：'] : []),
+    ...active.slice(0, 20).map((t) => `- #${t.id} [${TASK_STATUS_ZH[t.status]}] ${t.title}（${(t.assignee_member_id && titles.get(t.assignee_member_id)) || '未指派'}）`),
+    ...(active.length > 20 ? [`- 另有 ${active.length - 20} 项，用 tw task 查看`] : []),
+    ...(rest ? [`${active.length ? '另有' : '现有'}${rest}。`] : []),
+    `请跟进停滞的任务，${lead?.id === m.id ? '看板与实际不符就更新，需要用户知道或拍板的用 `tw report`' : `有结果或问题告诉主联系人「${lead?.role_title}」`}。一切正常就简短确认。`,
   ].join('\n');
 }

@@ -301,7 +301,7 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
       {watch && nowOf[watch.what] && <p class="dim small alarm-mine">{nowOf[watch.what].now}</p>}
       {form.repeat !== 'error' && <label class="proj-check">
         <input type="checkbox" checked={form.patrol} onChange={(e) => setForm({ ...form, patrol: (e.target as HTMLInputElement).checked })} />
-        <span>巡查进度：附上成员状态和没完成的任务；都完成了就不发</span>
+        <span>巡查进度：{timed || form.repeat === 'every' ? '有任务在进行才发，附上成员状态和这些任务' : '附上成员状态和进行中的任务；任务都完成了就不发'}</span>
       </label>}
       <label>
         {form.repeat === 'error' ? '发什么' : form.patrol ? '另外交代什么，可不填' : timed || form.repeat === 'every' ? '到时间做什么' : '发生时做什么'}
@@ -371,7 +371,7 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
                   <span class="alarm-meta">
                     {state(a)}，发给{a.to || '（没有人）'}
                     {a.on && !a.every && !a.cond && away && `（你这边 ${clock(a.nextAt, here)}）`}
-                    {a.on && a.lastErr && <span class={a.lastErr.startsWith('没有未完成') ? '' : 'alarm-bad'}>，上次{a.lastErr}</span>}
+                    {a.on && a.lastErr && <span class={/^没有(任务在进行|未完成)/.test(a.lastErr) ? '' : 'alarm-bad'}>，上次{a.lastErr}</span>}
                   </span>
                 </button>
                 <button type="button" role="switch" aria-checked={a.on} class="alarm-switch" disabled={busy} aria-label={`启用 ${a.cond ? a.waits : a.every ? everyText(a.every) : a.time} 的定时任务`} title={a.on ? '停用' : '启用'} onClick={() => void send('PATCH', `/${a.id}`, { on: !a.on })}>
