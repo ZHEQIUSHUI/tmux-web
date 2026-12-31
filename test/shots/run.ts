@@ -65,6 +65,24 @@ const keysShown = (t: Tab, yes: boolean) => t.until(yes ? '快捷键' : '快捷�
 const PAGES: Shot[] = [
   { name: '登录', out: true, go: (t) => t.see('.login-form') },
   { name: '会话列表', dark: true, go: async (t, phone) => (phone ? t.click('会话') : t.see('.s-main')) },
+  {
+    // members of a project are not listed here, so not counted either; a search finds them
+    name: '会话按类型筛选',
+    go: async (t) => {
+      await t.click('会话');
+      await t.until('不算项目成员的数目', `(() => { const n = [...document.querySelectorAll('.agent-pill .ap-n')].map((e) => +e.textContent); return n.length > 2 && n[0] === n.slice(1).reduce((a, b) => a + b) && n[0] === 8; })()`);
+      await t.click('Codex', '.agent-pills');
+      await t.until('只有列着的会话', `(() => { const s = document.body.innerText; return s.includes('接口文档') && !s.includes('商城·测试'); })()`);
+    },
+  },
+  {
+    name: '在会话页搜到项目成员',
+    go: async (t) => {
+      await t.click('会话');
+      await t.type('.pager > :last-child input[type=search]', '商城');
+      await t.until('两边的都有', `(() => { const s = document.body.innerText; return s.includes('商城·测试') && s.includes('商城重构') && s.includes('商城改版'); })()`);
+    },
+  },
   { name: '对话', hash: '#/s/1', dark: true, go: (t) => t.see('.msg table') },
   { name: '没删掉的会话', hash: '#/s/5', dark: true, go: (t) => t.see('.del-pending') },
   { name: '会话设置', hash: '#/s/1', go: async (t) => (await t.see('.msg table'), await t.click('设置', '.pane-head'), await t.see('.overlay form')) },

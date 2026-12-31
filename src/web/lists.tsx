@@ -539,19 +539,21 @@ export function Sidebar(props: {
   const [query, setQuery] = useState('');
   const [agentFilter, setAgentFilter] = useState<SessionInfo['agent'] | 'all'>('all');
   const [side, setSide] = useSide();
-  const agentTypes = (['claude', 'codex', 'agy', 'bash'] as SessionInfo['agent'][]).filter((a) => sessions.some((s) => s.agent === a));
-  const agentCount = (a: SessionInfo['agent']) => sessions.filter((s) => s.agent === a).length;
+  const inTeams = teamSessions(sessions, props.projects);
+  // what the page of sessions lists: its numbers and its filter are about these; a search finds the members of projects too
+  const listed = sessions.filter((s) => !inTeams.has(s.id));
+  const agentTypes = (['claude', 'codex', 'agy', 'bash'] as SessionInfo['agent'][]).filter((a) => listed.some((s) => s.agent === a));
+  const agentCount = (a: SessionInfo['agent']) => listed.filter((s) => s.agent === a).length;
   const activeAgentFilter = agentFilter !== 'all' && agentTypes.includes(agentFilter) ? agentFilter : 'all';
   const q = query.trim().toLowerCase();
   const filtering = !!q || activeAgentFilter !== 'all';
   const visibleProjects = (props.projects || []).filter((p) => !q || `${p.name} ${p.goal}`.toLowerCase().includes(q));
-  const visibleSessions = sessions.filter(
+  const visibleSessions = (q ? sessions : listed).filter(
     (s) =>
       (activeAgentFilter === 'all' || s.agent === activeAgentFilter) &&
       (!q || `${s.name} ${s.note} ${s.title} ${s.cwd} ${s.host} ${AGENT_LABEL[s.agent]}`.toLowerCase().includes(q)),
   );
-  const inTeams = teamSessions(sessions, props.projects);
-  const groups = filtering ? groupByFolder(sortSessions(visibleSessions), []) : withoutTeams(groupByFolder(sortSessions(visibleSessions).filter((s) => !inTeams.has(s.id)), props.folders), props.projects);
+  const groups = filtering ? groupByFolder(sortSessions(visibleSessions), []) : withoutTeams(groupByFolder(sortSessions(visibleSessions), props.folders), props.projects);
   const [recentMin, setRecentMin] = useRecentMinutes();
   const [recentDlg, setRecentDlg] = useState(false);
   const lately = filtering ? [] : recentSessions(sessions, recentMin);
@@ -742,7 +744,7 @@ export function Sidebar(props: {
         side={side}
         onPick={(k) => (setSide(k), setQuery(''), setAgentFilter('all'))}
         projects={(props.projects || []).length}
-        sessions={sessions.filter((s) => !inTeams.has(s.id)).length}
+        sessions={listed.length}
         waiting={{ proj: sessions.some((s) => s.status === 'waiting' && inTeams.has(s.id)), sess: sessions.some((s) => s.status === 'waiting' && !inTeams.has(s.id)) }}
       />
       {recentDlg && <RecentModal minutes={recentMin} onPick={setRecentMin} onClose={() => setRecentDlg(false)} />}
@@ -773,7 +775,7 @@ export function Sidebar(props: {
                 {agentTypes.length > 1 && (
             <div class="agent-pills" key="agent-pills" role="tablist" aria-label="按类型筛选">
               <button key="all" type="button" class={`agent-pill ${activeAgentFilter === 'all' ? 'on' : ''}`} onClick={() => setAgentFilter('all')}>
-                全部 <span class="ap-n">{sessions.length}</span>
+                全部 <span class="ap-n">{listed.length}</span>
               </button>
               {agentTypes.map((a) => (
                 <button key={a} type="button" class={`agent-pill ${a} ${activeAgentFilter === a ? 'on' : ''}`} onClick={() => setAgentFilter(activeAgentFilter === a ? 'all' : a)}>
@@ -835,20 +837,22 @@ export function MobileHome(props: {
   const [query, setQuery] = useState('');
   const [agentFilter, setAgentFilter] = useState<SessionInfo['agent'] | 'all'>('all');
   const [side, setSide] = useSide();
-  const agentTypes = (['claude', 'codex', 'agy', 'bash'] as SessionInfo['agent'][]).filter((a) => (sessions || []).some((s) => s.agent === a));
-  const agentCount = (a: SessionInfo['agent']) => (sessions || []).filter((s) => s.agent === a).length;
+  const inTeams = teamSessions(sessions || [], props.projects);
+  // what the page of sessions lists: its numbers and its filter are about these; a search finds the members of projects too
+  const listed = (sessions || []).filter((s) => !inTeams.has(s.id));
+  const agentTypes = (['claude', 'codex', 'agy', 'bash'] as SessionInfo['agent'][]).filter((a) => listed.some((s) => s.agent === a));
+  const agentCount = (a: SessionInfo['agent']) => listed.filter((s) => s.agent === a).length;
   const activeAgentFilter = agentFilter !== 'all' && agentTypes.includes(agentFilter) ? agentFilter : 'all';
   const q = query.trim().toLowerCase();
   const filtering = !!q || activeAgentFilter !== 'all';
   const visibleProjects = (props.projects || []).filter((p) => !q || `${p.name} ${p.goal}`.toLowerCase().includes(q));
-  const shown = (sessions || []).filter(
+  const shown = (q ? sessions || [] : listed).filter(
     (s) =>
       (activeAgentFilter === 'all' || s.agent === activeAgentFilter) &&
       (!q || `${s.name} ${s.note} ${s.title} ${s.cwd} ${s.host} ${AGENT_LABEL[s.agent]}`.toLowerCase().includes(q)),
   );
   const sorted = sortSessions(shown);
-  const inTeams = teamSessions(sessions || [], props.projects);
-  const groups = filtering ? groupByFolder(sorted, []) : withoutTeams(groupByFolder(sorted.filter((s) => !inTeams.has(s.id)), props.folders), props.projects);
+  const groups = filtering ? groupByFolder(sorted, []) : withoutTeams(groupByFolder(sorted, props.folders), props.projects);
   const [recentMin, setRecentMin] = useRecentMinutes();
   const [recentDlg, setRecentDlg] = useState(false);
   const recent = filtering ? [] : recentSessions(sessions || [], recentMin).filter((s) => !inTeams.has(s.id));
@@ -881,9 +885,8 @@ export function MobileHome(props: {
     </button>
   );
   const count = (st: Status) => (sessions || []).filter((s) => s.status === st).length;
-  const summary = sessions
-    ? [`${sessions.length} 个会话`, count('busy') && `${count('busy')} 个运行中`, count('waiting') && `${count('waiting')} 个等待确认`].filter(Boolean).join(' · ')
-    : '';
+  // of both pages; how many there are is said on each
+  const summary = [count('busy') && `${count('busy')} 个运行中`, count('waiting') && `${count('waiting')} 个等待确认`].filter(Boolean).join(' · ');
   // warm up every session's latest messages (unread first), so opening one is instant;
   // reruns when activity changes, and only sessions that did something get fetched again
   const activityKey = (sessions || []).map((x) => x.activityAt).join();
@@ -983,7 +986,7 @@ export function MobileHome(props: {
       <header class="m-head">
         <div class="m-title">
           <h1>首页</h1>
-          {summary && <span class="m-summary">{summary}</span>}
+          <span class="m-summary">{summary}</span>
         </div>
         <button class="icon-btn badge-btn" onClick={props.onFeed} aria-label="全局动态">
           <Icon.bell />
@@ -1007,7 +1010,7 @@ export function MobileHome(props: {
           side={side}
           onPick={(k) => (setSide(k), setQuery(''), setAgentFilter('all'))}
           projects={(props.projects || []).length}
-          sessions={(sessions || []).filter((s) => !inTeams.has(s.id)).length}
+          sessions={listed.length}
           waiting={{ proj: (sessions || []).some((s) => s.status === 'waiting' && inTeams.has(s.id)), sess: (sessions || []).some((s) => s.status === 'waiting' && !inTeams.has(s.id)) }}
         />
         {props.hostBanner && (
@@ -1039,7 +1042,7 @@ export function MobileHome(props: {
             {agentTypes.length > 1 && (
           <div class="agent-pills m-agent-pills" key="m-agent-pills" role="tablist" aria-label="按类型筛选">
             <button key="all" type="button" class={`agent-pill ${activeAgentFilter === 'all' ? 'on' : ''}`} onClick={() => setAgentFilter('all')}>
-              全部 <span class="ap-n">{(sessions || []).length}</span>
+              全部 <span class="ap-n">{listed.length}</span>
             </button>
             {agentTypes.map((a) => (
               <button key={a} type="button" class={`agent-pill ${a} ${activeAgentFilter === a ? 'on' : ''}`} onClick={() => setAgentFilter(activeAgentFilter === a ? 'all' : a)}>
