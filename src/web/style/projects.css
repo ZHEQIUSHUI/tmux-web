@@ -652,10 +652,6 @@
   .proj-roster-from {
     flex: 1;
   }
-  /* no room: it is among the member's options */
-  .proj-spawn {
-    display: none;
-  }
   .proj-icon-act {
     width: 34px;
     height: 34px;

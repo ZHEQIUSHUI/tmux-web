@@ -1036,15 +1036,6 @@ export function NewProjectModal({
                       <Svg.branch />
                       <span>分支</span>
                     </button>}
-                    <button
-                      type="button"
-                      class={`proj-mini-toggle proj-spawn${m.subagents ? ' on' : ''}`}
-                      onClick={() => updateMember(m.uid, { subagents: !m.subagents })}
-                      title={`${m.subagents ? '允许' : '不允许'}开子 Agent（点击切换）。${subagentNote(m.agent)}`}
-                      aria-pressed={m.subagents}
-                    >
-                      <span>子 Agent</span>
-                    </button>
                     </>
                   )}
                   <button
