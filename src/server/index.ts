@@ -76,7 +76,6 @@ import {
   setProjectStatus,
   successor,
   teammate,
-  syncToPm,
   updateProject,
   updateProjectMember,
   updateTask,
@@ -1122,10 +1121,6 @@ route('POST', '/_tw/api/projects/:id/say', async (req, res, [id]) => {
 route('POST', '/_tw/api/projects/:id/status', async (req, res, [id]) => {
   const { status } = await readJson(req);
   sendJson(req, res, 200, await setProjectStatus(requireUser(req), Number(id), status));
-});
-
-route('POST', '/_tw/api/projects/:id/sync-pm', async (req, res, [id]) => {
-  sendJson(req, res, 200, await syncToPm(requireUser(req), Number(id), await readJson(req)));
 });
 
 route('PUT', '/_tw/api/projects/:id/board', async (req, res, [id]) => {

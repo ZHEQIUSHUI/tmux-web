@@ -1241,121 +1241,15 @@ export interface ProjectChatCtx {
   projectName: string;
   roleTitle: string;
   roleKey: ProjectRoleKey;
-  /** the lead of the team, unless this is it */
-  lead: string;
 }
 
-function ProjectChatBar({
-  sessionId,
-  canControl,
-  ctx,
-  onOpenProject,
-}: {
-  sessionId: number;
-  canControl: boolean;
-  ctx: ProjectChatCtx;
-  onOpenProject?: (projectId: number) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState('');
-  const [status, setStatus] = useState<'idle' | 'sending' | 'done'>('idle');
-  const [err, setErr] = useState('');
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    setOpen(false);
-    setText('');
-    setStatus('idle');
-    setErr('');
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
-  }, [sessionId, ctx.projectId]);
-
-  const canSync = !!ctx.lead && canControl;
-
-  const submit = async (e: Event) => {
-    e.preventDefault();
-    const msg = text.trim();
-    if (!msg || status === 'sending') return;
-    setStatus('sending');
-    setErr('');
-    try {
-      await api('POST', `/_tw/api/projects/${ctx.projectId}/sync-pm`, { fromSessionId: sessionId, text: msg });
-      setText('');
-      setOpen(false);
-      setStatus('done');
-      if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => setStatus('idle'), 3000);
-    } catch (e: any) {
-      setErr(e.message || '同步失败');
-      setStatus('idle');
-    }
-  };
-
+function ProjectChatBar({ ctx, onOpenProject }: { ctx: ProjectChatCtx; onOpenProject?: (projectId: number) => void }) {
   return (
     <div class="proj-chat-bar">
-      <div class="proj-chat-left">
-        <button
-          type="button"
-          class="proj-chat-back"
-          onClick={() => onOpenProject?.(ctx.projectId)}
-          title={`返回项目「${ctx.projectName}」`}
-        >
-          ← 项目：{ctx.projectName}
-        </button>
-        <span class={`proj-chat-role tag role-${ctx.roleKey}`}>{ctx.roleTitle}</span>
-      </div>
-      {canSync && (
-        <div class="proj-chat-right">
-          {open ? (
-            <form class="proj-sync-form" onSubmit={submit}>
-              <input
-                class="proj-sync-input"
-                value={text}
-                onInput={(e) => setText((e.target as HTMLInputElement).value)}
-                placeholder={`输入一句话结论，同步给「${ctx.lead}」…`}
-                disabled={status === 'sending'}
-                autoFocus={!coarsePointer}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    e.preventDefault();
-                    setOpen(false);
-                    setErr('');
-                  }
-                }}
-              />
-              <button type="submit" class="primary small-btn" disabled={!text.trim() || status === 'sending'}>
-                {status === 'sending' ? '同步中…' : '发送'}
-              </button>
-              <button
-                type="button"
-                class="small-btn"
-                disabled={status === 'sending'}
-                onClick={() => {
-                  setOpen(false);
-                  setErr('');
-                }}
-              >
-                取消
-              </button>
-            </form>
-          ) : (
-            <button
-              type="button"
-              class={`proj-sync-btn small-btn${status === 'done' ? ' done' : ''}`}
-              onClick={() => {
-                setErr('');
-                setOpen(true);
-              }}
-              title={`把当前进展或结论发给主联系人「${ctx.lead}」`}
-            >
-              {status === 'done' ? '✓ 已同步' : `同步结论给${ctx.lead}`}
-            </button>
-          )}
-          {err && <span class="error small">{err}</span>}
-        </div>
-      )}
+      <button type="button" class="proj-chat-back" onClick={() => onOpenProject?.(ctx.projectId)} title={`返回项目「${ctx.projectName}」`}>
+        ← 项目：{ctx.projectName}
+      </button>
+      <span class={`proj-chat-role tag role-${ctx.roleKey}`}>{ctx.roleTitle}</span>
     </div>
   );
 }
@@ -2120,12 +2014,7 @@ export function ChatView({
         />
       )}
       {projectCtx && (
-        <ProjectChatBar
-          sessionId={id}
-          canControl={session.access === 'control'}
-          ctx={projectCtx}
-          onOpenProject={onOpenProject}
-        />
+        <ProjectChatBar ctx={projectCtx} onOpenProject={onOpenProject} />
       )}
       {hasSubs && (
         <SubagentsBar

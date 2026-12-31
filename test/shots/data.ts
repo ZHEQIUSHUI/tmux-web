@@ -82,6 +82,7 @@ const project: ProjectDetail = {
   timeline: [
     { key: 'e1', source: 'event', kind: 'report', title: '汇报', from: '负责人', text: '结算页两步已经能走通，等支付方开通测试账号。', at: ago(30) },
     { key: 'e2', source: 'event', kind: 'broadcast', title: '通知', from: '用户', targets: ['负责人', '前端'], text: '周五前先上线结算页，其余往后放。', at: ago(90) },
+    { key: 'e3', source: 'event', kind: 'decision', title: '1v1 决策同步给主联系人', from: '用户（来自 前端(商城·前端)）', targets: ['商城·负责人'], text: '付款页先不做优惠券。', at: ago(45) },
     { key: 'm1', source: 'mail', kind: 'mail', title: '', from: '商城·负责人', fromId: 11, to: '商城·前端', toId: 12, text: '付款失败时要说明原因，不要只写「出错了」。', status: 'sent', at: ago(60) },
   ],
   board: { aim: '两周内上线新的结算流程', show: ['概况', '任务', '甘特图', '测速结果'], blocks: [{ name: '测速结果', text: '| 页面 | 改前 | 改后 |\n| --- | ---: | ---: |\n| 地址 | 1.8 s | 0.9 s |' }], stage: '开发和联调', now: '两步结算已能走通', next: '接入支付测试账号', risk: '支付方还没开通账号', by: '负责人', at: ago(20) },

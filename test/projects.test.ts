@@ -43,7 +43,6 @@ import {
   setProjectStatus,
   successor,
   teammate,
-  syncToPm,
   updateProject,
   updateProjectMember,
   updateTask,
@@ -243,7 +242,7 @@ test('project lifecycle: create, list, detail, access control, update, member bi
   }
 });
 
-test('tasks CRUD, BOARD.md/PROJECT.md rendering, broadcast/meeting, syncToPm, and status pause/resume', async () => {
+test('tasks CRUD, BOARD.md/PROJECT.md rendering, broadcast/meeting, and status pause/resume', async () => {
   installMockSessions();
   const user = makeUser();
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-proj-ops-'));
@@ -301,14 +300,9 @@ test('tasks CRUD, BOARD.md/PROJECT.md rendering, broadcast/meeting, syncToPm, an
     assert.equal(meeting.event.kind, 'meeting');
     assert.equal(meeting.event.title, '支付风控评审');
 
-    // Sync 1v1 decision to PM
-    const synced = await syncToPm(user, detail.id, {
-      fromSessionId: dev.sessionId,
-      text: '确认回调超时改为 10 秒并增加指数退避',
-    });
-    assert.equal(synced.ok, true);
-    assert.equal(synced.pmSessionId, pm.sessionId);
-    assert.ok(synced.detail.timeline.some((e) => e.source === 'event' && e.kind === 'decision'));
+    // decisions passed on to the lead: no longer made, but those there are stay in the messages
+    q.insertProjectEvent.run({ project_id: detail.id, kind: 'decision', title: '1v1 决策同步给主联系人', content: '回调超时改为 10 秒', from_name: '用户', targets: '[]', created_at: Date.now() });
+    assert.ok(getProjectDetail(user, detail.id).timeline.some((e) => e.kind === 'decision' && e.text === '回调超时改为 10 秒'));
 
     // Pause cancels queued inter-agent mail & sets status paused
     const devRow = q.sessionById.get(dev.sessionId!)!;
@@ -1083,7 +1077,6 @@ test('duties, permissions and the lead are set per member; teammates are written
     updateProjectMember(user, d.id, wang.id, { lead: true, roleKeys: ['dev'], canBroadcast: true });
     assert.deepEqual(leads(), ['小王']);
     assert.deepEqual(getProjectDetail(user, d.id).members[0].roleKeys, ['dev']);
-    assert.equal((await syncToPm(user, d.id, { text: '定了' })).pmSessionId, wang.sessionId);
     assert.equal(agentBroadcast(sess(wang.id), '通知').sent, 2);
     await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [li.id] });
     assert.match(last(li.id), /主联系人（PM）是「小王」/);

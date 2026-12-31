@@ -1308,7 +1308,7 @@ export function startFolders() {
   folderTimer ??= setInterval(() => void settleFolders().then(tellFolders), 60_000).unref();
 }
 
-// ---------- broadcast / meeting / status / sync-pm ----------
+// ---------- broadcast / meeting / status ----------
 
 /** Each gets its own copy, on its machine and in its working directory. All or nothing: a member without the picture can't follow. */
 async function giveFiles(files: HeldFile[], to: { member: ProjectMemberRow; sess: SessionRow }[]): Promise<Map<number, { name: string; path: string }[]>> {
@@ -1553,68 +1553,6 @@ export async function setProjectStatus(user: UserRow, projectId: number, status:
   void syncProjectDocs(proj.id);
   hub.emit('list');
   return getProjectDetail(user, proj.id);
-}
-
-export async function syncToPm(
-  user: UserRow,
-  projectId: number,
-  input: { fromSessionId?: number | null; text: string },
-): Promise<{ ok: true; pmSessionId: number; pmSessionName: string; detail: ProjectDetail }> {
-  const proj = projectFor(user, projectId);
-  const text = String(input.text || '').trim().slice(0, 10_000);
-  if (!text) throw new HttpError(400, '同步内容不能为空');
-
-  const members = q.projectMembers.all(proj.id);
-  const withSess = members
-    .filter((m) => m.session_id !== null)
-    .map((m) => ({ member: m, sess: q.sessionById.get(m.session_id!) }))
-    .filter((x): x is { member: ProjectMemberRow; sess: SessionRow } => !!x.sess);
-
-  const lead = leadOf(withSess.map((x) => x.member));
-  const pm = withSess.find((x) => x.member === lead);
-  if (!pm) throw new HttpError(400, '项目中没有可用的成员会话');
-
-  let fromLabel = '';
-  if (input.fromSessionId) {
-    const fm = withSess.find((x) => x.sess.id === Number(input.fromSessionId));
-    if (fm) fromLabel = `${fm.member.role_title}(${fm.sess.name})`;
-    else {
-      const s = q.sessionById.get(Number(input.fromSessionId));
-      if (s) fromLabel = s.name;
-    }
-  }
-
-  const msg = [
-    '【用户 1v1 决策同步】',
-    ...(fromLabel ? [`来源：用户与「${fromLabel}」的 1v1 沟通`] : ['来源：用户直接同步']),
-    `决议内容：\n${text}`,
-    '',
-    '（请同步更新项目计划与任务看板，必要时通过 tw send / tw broadcast 通知相关成员）',
-  ].join('\n');
-
-  const now = Date.now();
-  q.setHuman.run(now, pm.sess.id);
-  const mail = sendMail({ ownerId: proj.owner_id, row: null, label: `项目决策「${proj.name}」` }, pm.sess.name, msg);
-  void dispatch(mail);
-
-  q.insertProjectEvent.run({
-    project_id: proj.id,
-    kind: 'decision',
-    title: '1v1 决策同步给主联系人',
-    content: text,
-    from_name: fromLabel ? `用户（来自 ${fromLabel}）` : '用户',
-    targets: JSON.stringify([pm.sess.name]),
-    created_at: now,
-  });
-  q.touchProject.run(now, proj.id);
-  hub.emit('list');
-
-  return {
-    ok: true,
-    pmSessionId: pm.sess.id,
-    pmSessionName: pm.sess.name,
-    detail: getProjectDetail(user, proj.id),
-  };
 }
 
 // ---------- task CRUD ----------

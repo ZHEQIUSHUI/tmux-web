@@ -53,7 +53,7 @@ export function SessionPane({
   onClose?: () => void;
   jump?: JumpTarget | null;
   onJumpHandled?: () => void;
-  projectCtx?: { projectId: number; projectName: string; roleTitle: string; roleKey: ProjectRoleKey; lead: string } | null;
+  projectCtx?: { projectId: number; projectName: string; roleTitle: string; roleKey: ProjectRoleKey } | null;
   onOpenProject?: (projectId: number) => void;
   onOpenAlarms?: (projectId: number, add?: boolean) => void;
 }) {
@@ -291,7 +291,6 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           projectName: p.name,
           roleTitle: m.roleTitle,
           roleKey: m.roleKey,
-          lead: p.members.find((x) => x.lead && !!x.sessionId && x.id !== m.id)?.roleTitle ?? '',
         };
       }
     }
