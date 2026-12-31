@@ -90,7 +90,7 @@ namespace TmuxWeb
       try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
       Application.EnableVisualStyles();
       var title = Environment.GetEnvironmentVariable("TW_ASKPASS_TITLE");
-      using (var f = new AskForm(prompt, secret, string.IsNullOrEmpty(title) ? "tmux-web · SSH 验证" : "tmux-web · " + title))
+      using (var f = new AskForm(prompt, secret, string.IsNullOrEmpty(title) ? "Banyan · SSH 验证" : "Banyan · " + title))
       {
         if (f.ShowDialog() != DialogResult.OK) return 1;
         Answer(f.Value);

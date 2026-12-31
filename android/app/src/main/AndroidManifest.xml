@@ -8,7 +8,7 @@
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
   <application
-    android:label="tmux-web"
+    android:label="Banyan"
     android:icon="@mipmap/ic_launcher"
     android:roundIcon="@mipmap/ic_launcher"
     android:theme="@style/AppTheme"
@@ -48,7 +48,7 @@
       android:foregroundServiceType="specialUse">
       <property
         android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-        android:value="Keeps the bundled EasyTier connection or SSH port forward to the user's own tmux-web server open while the app is in the background, and shows its alerts." />
+        android:value="Keeps the bundled EasyTier connection or SSH port forward to the user's own Banyan server open while the app is in the background, and shows its alerts." />
     </service>
 
     <provider

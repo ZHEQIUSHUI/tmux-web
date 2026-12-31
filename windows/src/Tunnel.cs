@@ -188,7 +188,7 @@ namespace TmuxWeb
       EasyTierFiles.Remove(easyConfig);
       easyConfig = null;
       if (everReady) Again("EasyTier 连接超时", EasyTier);
-      else State = TunnelState.Of(TunnelKind.Failed, why.Length == 0 ? "EasyTier 在 60 秒内没有连上 tmux-web。检查网络名称、密钥、公共节点和服务器虚拟 IP。" : why);
+      else State = TunnelState.Of(TunnelKind.Failed, why.Length == 0 ? "EasyTier 在 60 秒内没有连上 Banyan。检查网络名称、密钥、公共节点和服务器虚拟 IP。" : why);
     }
 
     // ---------- SSH

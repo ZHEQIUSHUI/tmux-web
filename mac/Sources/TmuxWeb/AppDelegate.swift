@@ -398,13 +398,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     let bar = NSMenu()
     let appItem = NSMenuItem()
     let appMenu = NSMenu()
-    appMenu.addItem(withTitle: "关于 tmux-web", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+    appMenu.addItem(withTitle: "关于 Banyan", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
     appMenu.addItem(withTitle: "检查更新…", action: #selector(checkUpdates), keyEquivalent: "")
     appMenu.addItem(.separator())
     appMenu.addItem(withTitle: "全部服务器", action: #selector(homeAction), keyEquivalent: ",")
     appMenu.addItem(.separator())
-    appMenu.addItem(withTitle: "隐藏 tmux-web", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-    appMenu.addItem(withTitle: "退出 tmux-web", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    appMenu.addItem(withTitle: "隐藏 Banyan", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+    appMenu.addItem(withTitle: "退出 Banyan", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     appItem.submenu = appMenu
     bar.addItem(appItem)
 

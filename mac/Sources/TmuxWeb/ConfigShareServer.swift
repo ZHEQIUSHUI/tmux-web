@@ -239,10 +239,10 @@ final class ConfigShareServer {
     """
     <!doctype html>
     <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>tmux-web 共享配置</title>
+    <title>Banyan 共享配置</title>
     <style>body{font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;max-width:640px;margin:48px auto;padding:0 20px;color:#202124}code{background:#f1f3f4;padding:2px 5px;border-radius:4px}input,button{font:inherit;padding:10px}input{width:100%;box-sizing:border-box;margin:8px 0 14px;border:1px solid #bbb;border-radius:8px}button{border:0;border-radius:8px;background:#2f6fde;color:#fff;padding:11px 20px}.note{color:#5f6368;font-size:14px}</style></head>
-    <body><h2>tmux-web 共享配置</h2>
-    <p>这台设备正在共享 <b>\(profileCount)</b> 个服务器配置。请在另一台设备打开 tmux-web App，进入「共享配置 → 接收」，填入本页地址、端口和密码。</p>
+    <body><h2>Banyan 共享配置</h2>
+    <p>这台设备正在共享 <b>\(profileCount)</b> 个服务器配置。请在另一台设备打开 Banyan App，进入「共享配置 → 接收」，填入本页地址、端口和密码。</p>
     <p class="note">也可以在下面输入密码下载加密的共享文件。文件里的私钥和密码只有密码正确时才能解开。</p>
     <form method="post" action="/download"><label for="password">访问密码</label><input id="password" name="password" type="password" required><button type="submit">下载加密配置</button></form>
     <p class="note">只在你信任的局域网里使用。关闭共享后这个页面就不能访问了。</p></body></html>

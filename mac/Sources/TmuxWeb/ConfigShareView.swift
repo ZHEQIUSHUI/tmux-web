@@ -71,7 +71,7 @@ struct ConfigShareView: View {
               }
               VStack(alignment: .leading, spacing: 10) {
                 Text("用手机扫码").font(.headline)
-                Text("在手机上打开 tmux-web App → 共享配置 → 从其他设备获取 → 扫码导入，对准左边的二维码。")
+                Text("在手机上打开 Banyan App → 共享配置 → 从其他设备获取 → 扫码导入，对准左边的二维码。")
                   .font(.callout).fixedSize(horizontal: false, vertical: true)
                 Text("另一台 Mac：复制共享链接，粘贴到它的「对方 IP」一栏。")
                   .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

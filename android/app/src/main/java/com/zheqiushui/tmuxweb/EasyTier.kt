@@ -13,7 +13,7 @@ object EasyTierConfig {
   fun problem(network: String, serverIP: String, peers: String, remotePort: Int, localPort: Int): String? {
     if (network.trim().isEmpty()) return "填写 EasyTier 网络名称"
     if (!validIPv4(serverIP)) return "服务器虚拟 IP 要是 IPv4 地址，比如 10.144.144.30"
-    if (remotePort !in 1..65535) return "tmux-web 端口在 1–65535 之间"
+    if (remotePort !in 1..65535) return "Banyan 端口在 1–65535 之间"
     if (localPort !in 1..65535) return "本地端口在 1–65535 之间"
     val list = peers(peers)
     if (list.isEmpty()) return "至少填一个 EasyTier 公共节点"

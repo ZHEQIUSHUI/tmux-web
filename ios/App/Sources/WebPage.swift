@@ -62,7 +62,7 @@ final class WebPage: NSObject, ObservableObject {
   fileprivate func notify(_ n: [String: Any]) {
     guard UIApplication.shared.applicationState != .active else { return }
     let content = UNMutableNotificationContent()
-    content.title = (n["title"] as? String) ?? "tmux-web"
+    content.title = (n["title"] as? String) ?? "Banyan"
     content.body = (n["text"] as? String) ?? ""
     content.subtitle = (n["session"] as? String) ?? ""
     if let id = n["sessionId"] as? Int { content.userInfo = ["sessionId": id] }

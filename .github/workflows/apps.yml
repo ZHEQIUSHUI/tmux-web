@@ -132,17 +132,17 @@ jobs:
           ### 下载
 
           - **Mac**：[tmux-web-mac.zip](https://github.com/${{ github.repository }}/releases/latest/download/tmux-web-mac.zip)（Apple 芯片和 Intel，macOS 13 起）
-            1. 解压，把 \`tmux-web.app\` 拖进「应用程序」
+            1. 解压，把 Banyan（文件名 \`tmux-web.app\`）拖进「应用程序」
             2. **在终端执行一次**（App 没有苹果开发者签名，不执行的话系统会拦着不让打开）：
                \`\`\`
                xattr -c /Applications/tmux-web.app
                \`\`\`
-          - **Windows**：[tmux-web-windows.zip](https://github.com/${{ github.repository }}/releases/latest/download/tmux-web-windows.zip)（Windows 10/11，64 位）。解压到自己的文件夹（比如「文档」里），打开里面的 \`tmux-web.exe\`。第一次打开时 SmartScreen 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」。
+          - **Windows**：[tmux-web-windows.zip](https://github.com/${{ github.repository }}/releases/latest/download/tmux-web-windows.zip)（Windows 10/11，64 位）。解压到自己的文件夹（比如「文档」里），打开里面的 \`tmux-web.exe\`（就是 Banyan）。第一次打开时 SmartScreen 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」。
           - **安卓**：[tmux-web-android.apk](https://github.com/${{ github.repository }}/releases/latest/download/tmux-web-android.apk)（Android 8 起）。下载后点开安装，系统可能会要求允许「安装未知应用」。
 
           ### 更新
 
-          这个发布每次都会被新版本替换，下载链接不变。已经装好的 App 会自己检查新版本（通过你的 tmux-web 服务器，连不上时直接访问 GitHub），提示后一键更新。
+          这个发布每次都会被新版本替换，下载链接不变。已经装好的 App 会自己检查新版本（通过你的 Banyan 服务器，连不上时直接访问 GitHub），提示后一键更新。
 
           本项目按现状提供，不承担任何责任。安卓签名密钥是公开的，请只从这里下载安装包。
           MD
@@ -154,7 +154,7 @@ jobs:
             case "$t" in latest|app-v*) gh release delete "$t" --yes --cleanup-tag || true ;; esac
           done
           gh release create latest out/tmux-web-mac.zip out/tmux-web-android.apk out/tmux-web-windows.zip out/version.json \
-            --target "$GITHUB_SHA" --title "tmux-web App（最新版）" --notes-file out/body.md --latest
+            --target "$GITHUB_SHA" --title "Banyan App（最新版）" --notes-file out/body.md --latest
       # the same release as an OCI artifact in GHCR: Nanjing University mirrors GHCR
       # (ghcr.nju.edu.cn), which mainland China reaches far better than GitHub's downloads.
       # version.json goes into the manifest; each file is a blob named by its SHA-256.
@@ -169,7 +169,7 @@ jobs:
           print(json.dumps({"$manifest": {
             "tw.version": json.dumps(v, ensure_ascii=False, separators=(",", ":")),
             "org.opencontainers.image.source": "https://github.com/${{ github.repository }}",
-            "org.opencontainers.image.description": "tmux-web App " + v["version"],
+            "org.opencontainers.image.description": "Banyan App " + v["version"],
           }}, ensure_ascii=False))
           PY
           cd out

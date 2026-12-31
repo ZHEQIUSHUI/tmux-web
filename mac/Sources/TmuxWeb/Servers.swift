@@ -80,7 +80,7 @@ struct HomeView: View {
 
   private var footer: some View {
     HStack(spacing: 8) {
-      Text("tmux-web \(Updater.current)")
+      Text("Banyan \(Updater.current)")
       Text("·")
       Button("检查更新") { model.actions.checkUpdates() }.buttonStyle(.link)
       Spacer()
@@ -99,13 +99,13 @@ private struct Welcome: View {
       Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 88, height: 88)
       VStack(spacing: 8) {
         Text("添加第一台服务器").font(.system(size: 24, weight: .bold))
-        Text("tmux-web 运行在你的服务器上，这个 App 打开它的网页。选择怎么连过去：")
+        Text("Banyan 运行在你的服务器上，这个 App 打开它的网页。选择怎么连过去：")
           .foregroundStyle(.secondary).multilineTextAlignment(.center)
       }
       HStack(spacing: 16) {
         ModeChoice(icon: "network", color: .teal, title: "直接访问", text: "已经能直接打开服务器的地址：局域网、公网、已连上的 EasyTier") { model.actions.edit(nil, "direct") }
         ModeChoice(icon: "link.circle.fill", color: .blue, title: "内置 EasyTier", text: "App 自己启动 EasyTier，连进虚拟网络后打开网页") { model.actions.edit(nil, "easytier") }
-        ModeChoice(icon: "lock.shield", color: .indigo, title: "SSH 转发", text: "通过 SSH 端口转发访问，服务器不用对外开放 tmux-web 的端口") { model.actions.edit(nil, "ssh") }
+        ModeChoice(icon: "lock.shield", color: .indigo, title: "SSH 转发", text: "通过 SSH 端口转发访问，服务器不用对外开放 Banyan 的端口") { model.actions.edit(nil, "ssh") }
       }
       .frame(maxWidth: 760)
     }

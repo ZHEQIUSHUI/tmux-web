@@ -37,7 +37,7 @@ struct HomeView: View {
           Section {
             VStack(alignment: .leading, spacing: 8) {
               Text("还没有服务器").font(.headline)
-              Text("点右上角 ＋ 添加；或者点左上角扫码，从电脑或另一台手机的 tmux-web App 导入。")
+              Text("点右上角 ＋ 添加；或者点左上角扫码，从电脑或另一台手机的 Banyan App 导入。")
                 .font(.subheadline).foregroundStyle(.secondary)
             }
             .padding(.vertical, 6)
@@ -198,9 +198,9 @@ struct EditorView: View {
           Section {
             field("SSH 目标", "用户名@地址", $profile.target, problem: problems["target"], keyboard: .URL)
             number("SSH 端口", $profile.sshPort, problem: problems["sshPort"])
-            number("tmux-web 端口", $profile.remotePort, problem: problems["remotePort"])
+            number("Banyan 端口", $profile.remotePort, problem: problems["remotePort"])
           } footer: {
-            Text("相当于 ssh -L：登录服务器后，把它上面的 tmux-web 转到手机本地打开。")
+            Text("相当于 ssh -L：登录服务器后，把它上面的 Banyan 转到手机本地打开。")
           }
 
           Section {
@@ -260,7 +260,7 @@ struct EditorView: View {
               }
             }
           } footer: {
-            Text("远端地址：tmux-web 在服务器看来的地址，一般不用改。本地端口每台服务器固定一个，网页的登录状态才能保留。")
+            Text("远端地址：Banyan 在服务器看来的地址，一般不用改。本地端口每台服务器固定一个，网页的登录状态才能保留。")
           }
         }
       }

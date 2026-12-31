@@ -22,7 +22,7 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: tmux-web
+        CFBundleDisplayName: Banyan
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDevelopmentRegion: zh-Hans
@@ -41,7 +41,7 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: 直接访问局域网里的 tmux-web 服务器，以及在局域网里和其他设备共享配置时需要
+        NSLocalNetworkUsageDescription: 直接访问局域网里的 Banyan 服务器，以及在局域网里和其他设备共享配置时需要
         NSPhotoLibraryAddUsageDescription: 把下载的图片、视频存到相册
         NSCameraUsageDescription: 扫描共享配置的二维码，以及拍照后上传到对话里
         # tmuxweb://share?… scanned with the camera app opens the share screen

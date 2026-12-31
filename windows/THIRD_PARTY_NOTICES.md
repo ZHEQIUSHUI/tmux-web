@@ -12,7 +12,7 @@ EasyTier v2.6.4 Windows release (`easytier-windows-x86_64-v2.6.4.zip`):
 The full license text is included in the app at `EasyTier\LICENSE.txt`, and in this repository at
 `mac/ThirdParty/EasyTier-LICENSE`.
 
-EasyTier is run as a separate process; it is not linked into the tmux-web app. `Packet.dll` and
+EasyTier is run as a separate process; it is not linked into the Banyan app. `Packet.dll` and
 `wintun.dll` come with that release under their own licenses (Npcap / WireGuard LLC); the app runs
 EasyTier without a TUN device and does not install drivers.
 

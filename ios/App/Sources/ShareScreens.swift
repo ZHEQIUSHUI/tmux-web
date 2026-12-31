@@ -92,7 +92,7 @@ struct ShareView: View {
         Label("粘贴共享链接", systemImage: "doc.on.clipboard")
       }
     } footer: {
-      Text("在电脑或另一台手机的 tmux-web App 里打开「共享配置 → 共享给其他设备」，扫它显示的二维码。电脑上显示的「等对方发过来」二维码也可以扫，会把这里选中的服务器发过去。")
+      Text("在电脑或另一台手机的 Banyan App 里打开「共享配置 → 共享给其他设备」，扫它显示的二维码。电脑上显示的「等对方发过来」二维码也可以扫，会把这里选中的服务器发过去。")
     }
     Section {
       TextField("对方 IP，比如 192.168.1.23", text: $host)
@@ -118,7 +118,7 @@ struct ShareView: View {
   /// a scanned or pasted code: take from a sharing device, or send to a waiting one
   private func handle(_ text: String) {
     guard let link = ShareLink(text) else {
-      failure = "这不是 tmux-web 的共享二维码"
+      failure = "这不是 Banyan 的共享二维码"
       return
     }
     if link.receive {
@@ -186,7 +186,7 @@ struct ShareView: View {
       } header: {
         Text("正在共享 \(running.profileCount) 个服务器")
       } footer: {
-        Text("在另一台设备的 tmux-web App 里选「从其他设备获取 → 扫码导入」扫这个二维码，两台设备要在同一个局域网。离开这个页面或 App 切到后台，共享就停了。")
+        Text("在另一台设备的 Banyan App 里选「从其他设备获取 → 扫码导入」扫这个二维码，两台设备要在同一个局域网。离开这个页面或 App 切到后台，共享就停了。")
       }
     } else {
       serverPicker
@@ -262,7 +262,7 @@ struct ScannerScreen: View {
       if denied {
         VStack(spacing: 14) {
           Text("没有相机权限").font(.headline)
-          Text("在「设置 → tmux-web」里打开相机，或者回去用「粘贴共享链接」。").multilineTextAlignment(.center)
+          Text("在「设置 → Banyan」里打开相机，或者回去用「粘贴共享链接」。").multilineTextAlignment(.center)
           Button("打开设置") {
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
           }
@@ -275,7 +275,7 @@ struct ScannerScreen: View {
           .frame(width: 250, height: 250).frame(maxHeight: .infinity)
       }
       HStack {
-        Text("对准 tmux-web 的共享二维码").foregroundStyle(.white)
+        Text("对准 Banyan 的共享二维码").foregroundStyle(.white)
         Spacer()
         Button { dismiss() } label: {
           Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white.opacity(0.9))

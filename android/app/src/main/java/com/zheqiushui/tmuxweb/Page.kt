@@ -143,7 +143,7 @@ fun PageScreen(m: AppModel, a: Actions, visible: Boolean) {
           Dot(stateColor(m.tunnel, m.page))
           Spacer(Modifier.size(8.dp))
           Text(
-            p?.title ?: "tmux-web", Modifier.weight(1f, fill = false),
+            p?.title ?: "Banyan", Modifier.weight(1f, fill = false),
             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
           )
           // more than one open: how many, a tap away in the switcher
@@ -277,16 +277,16 @@ fun openLabel(t: TunnelState, page: PageLoad) = when {
 @Composable
 fun ConnectingScreen(m: AppModel, a: Actions, p: Profile) {
   val steps = when {
-    p.isDirect -> listOf("连接服务器" to (p.directBase ?: p.directUrl), "打开网页" to "加载 tmux-web")
+    p.isDirect -> listOf("连接服务器" to (p.directBase ?: p.directUrl), "打开网页" to "加载 Banyan")
     p.isEasyTier -> listOf(
       "加入 EasyTier 网络" to "${p.easyTierNetwork} · ${p.easyTierServerIP}",
       "端口转发" to "手机 ${p.localPort} → 服务器 ${p.easyTierServerIP}:${p.remotePort}",
-      "打开网页" to "加载 tmux-web",
+      "打开网页" to "加载 Banyan",
     )
     else -> listOf(
       "SSH 登录" to "${p.host}:${p.sshPort}",
       "端口转发" to "手机 ${p.localPort} → 服务器 ${p.remoteHost}:${p.remotePort}",
-      "打开网页" to "加载 tmux-web",
+      "打开网页" to "加载 Banyan",
     )
   }
   val t = m.tunnel
@@ -413,16 +413,16 @@ private fun FailureCard(error: String, failedPage: Boolean, a: Actions, p: Profi
 /** the usual reasons, said plainly, with what helps */
 fun explain(msg: String, failedPage: Boolean, p: Profile): Pair<String, String> = when {
   failedPage -> "网页打不开" to
-    if (p.isDirect) "服务器有响应，但页面没加载出来。刷新试试，或者确认网址就是 tmux-web 的地址。"
-    else if (p.isEasyTier) "EasyTier 已经连上，但服务器上的 ${p.easyTierServerIP}:${p.remotePort} 没有响应。确认 tmux-web 在运行、端口填对，并且服务器虚拟 IP 正确。"
-    else "SSH 已经连上，但服务器上的 ${p.remoteHost}:${p.remotePort} 没有响应。确认 tmux-web 在运行，端口填对（默认 8080）。"
+    if (p.isDirect) "服务器有响应，但页面没加载出来。刷新试试，或者确认网址就是 Banyan 的地址。"
+    else if (p.isEasyTier) "EasyTier 已经连上，但服务器上的 ${p.easyTierServerIP}:${p.remotePort} 没有响应。确认 Banyan 在运行、端口填对，并且服务器虚拟 IP 正确。"
+    else "SSH 已经连上，但服务器上的 ${p.remoteHost}:${p.remotePort} 没有响应。确认 Banyan 在运行，端口填对（默认 8080）。"
   msg.contains("地址不对") -> "网址不对" to "填完整的网址，比如 http://10.126.126.2:8080。"
   msg.contains("找不到主机") -> "找不到服务器" to "检查地址有没有拼错，以及手机是否连上了能访问它的网络（EasyTier、VPN、局域网）。"
   msg.contains("超时") || msg.contains("timed out", true) -> "连接超时" to "服务器没有响应：确认地址和端口对、服务器开着，手机的网络能到达它。"
   msg.contains("拒绝") || msg.contains("refused", true) -> "连接被拒绝" to
     when {
-      p.isDirect -> "这个地址的端口上没有服务。确认 tmux-web 在运行、端口没填错。"
-      p.isEasyTier -> "EasyTier 网络里这个地址的端口没有服务。确认服务器虚拟 IP、tmux-web 端口和服务器状态。"
+      p.isDirect -> "这个地址的端口上没有服务。确认 Banyan 在运行、端口没填错。"
+      p.isEasyTier -> "EasyTier 网络里这个地址的端口没有服务。确认服务器虚拟 IP、Banyan 端口和服务器状态。"
       else -> "SSH 端口上没有服务，确认 SSH 端口（一般是 22）。"
     }
   msg.contains("EasyTier") || msg.contains("原生库") -> "EasyTier 连不上" to

@@ -314,7 +314,7 @@ object Notices {
   fun service(c: Context, text: String): Notification =
     Notification.Builder(c, CH_SERVICE)
       .setSmallIcon(android.R.drawable.stat_sys_upload_done)
-      .setContentTitle("tmux-web")
+      .setContentTitle("Banyan")
       .setContentText(text)
       .setOngoing(true)
       .setContentIntent(open(c))
@@ -326,7 +326,7 @@ object Notices {
     val session = n.optString("session")
     val b = Notification.Builder(c, CH_ALERTS)
       .setSmallIcon(android.R.drawable.ic_dialog_info)
-      .setContentTitle(n.optString("title", "tmux-web"))
+      .setContentTitle(n.optString("title", "Banyan"))
       .setContentText(n.optString("text"))
       .setStyle(Notification.BigTextStyle().bigText(n.optString("text")))
       .setSubText(if (server.isNullOrEmpty()) session else if (session.isEmpty()) server else "$server · $session")

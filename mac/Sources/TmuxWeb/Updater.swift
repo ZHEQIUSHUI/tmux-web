@@ -181,7 +181,7 @@ enum Updater {
     let app = Bundle.main.bundlePath
     // started from Downloads without moving it: macOS runs a read-only copy we can't replace
     if app.contains("/AppTranslocation/") || !FileManager.default.isWritableFile(atPath: (app as NSString).deletingLastPathComponent) {
-      model.state = .failed("请先把 App 移到「应用程序」", "现在运行的是系统临时复制的一份，没法原地更新。把 tmux-web.app 拖进「应用程序」，在终端执行 xattr -c /Applications/tmux-web.app，再从那里打开。", retry: false)
+      model.state = .failed("请先把 App 移到「应用程序」", "现在运行的是系统临时复制的一份，没法原地更新。把 Banyan（文件名 tmux-web.app）拖进「应用程序」，在终端执行 xattr -c /Applications/tmux-web.app，再从那里打开。", retry: false)
       return
     }
     model.state = .downloading(from: "", done: 0, total: -1, speed: 0)

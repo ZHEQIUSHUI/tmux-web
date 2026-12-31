@@ -12,4 +12,4 @@ The full license text is included in the app at
 `Contents/Resources/EasyTier/EasyTier-LICENSE`, and in this repository at
 `ThirdParty/EasyTier-LICENSE`.
 
-EasyTier is run as a separate process; it is not linked into the tmux-web app.
+EasyTier is run as a separate process; it is not linked into the Banyan app.

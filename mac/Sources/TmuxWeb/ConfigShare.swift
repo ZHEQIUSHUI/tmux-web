@@ -102,7 +102,7 @@ struct SharedPayload: Codable {
     let c = try d.container(keyedBy: CodingKeys.self)
     guard try c.decodeIfPresent(String.self, forKey: .format) == ShareProtocol.format,
           try c.decodeIfPresent(Int.self, forKey: .version) == ShareProtocol.version else {
-      throw ShareError("这不是受支持的 tmux-web 共享配置")
+      throw ShareError("这不是受支持的 Banyan 共享配置")
     }
     exportedAt = try c.decodeIfPresent(Int64.self, forKey: .exportedAt) ?? 0
     sender = try c.decodeIfPresent(String.self, forKey: .sender) ?? ""
@@ -204,7 +204,7 @@ enum ShareProtocol {
     let env: Envelope
     do { env = try JSONDecoder().decode(Envelope.self, from: Data(envelopeJson.utf8)) }
     catch { throw ShareError("共享配置格式不对") }
-    guard env.format == format, env.version == version else { throw ShareError("这不是受支持的 tmux-web 共享配置") }
+    guard env.format == format, env.version == version else { throw ShareError("这不是受支持的 Banyan 共享配置") }
     guard env.kdf.algorithm == "PBKDF2-HMAC-SHA256" else { throw ShareError("不支持的密钥算法") }
     guard (10_000...600_000).contains(env.kdf.iterations) else { throw ShareError("共享配置的密钥参数不对") }
     guard env.cipher.algorithm == "AES-256-GCM" else { throw ShareError("不支持的加密算法") }

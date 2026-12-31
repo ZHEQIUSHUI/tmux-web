@@ -104,7 +104,7 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
   init(model: AppModel) {
     self.model = model
     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-    window.title = "tmux-web"
+    window.title = "Banyan"
     window.setFrameAutosaveName("main")
     window.isReleasedWhenClosed = false
     window.minSize = NSSize(width: 560, height: 420)
@@ -198,7 +198,7 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
     overlay.isHidden = live
     if model.showHome { for v in pages.subviews { v.isHidden = true } }
     let p = model.activeID.flatMap { id in ProfileStore.shared.profiles.first { $0.id == id } }
-    window.title = model.showHome || p == nil ? "tmux-web" : "tmux-web · \(p!.title)"
+    window.title = model.showHome || p == nil ? "Banyan" : "Banyan · \(p!.title)"
     reloadItem?.isEnabled = live
   }
 
@@ -397,7 +397,7 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
     // only when you aren't looking at that page (it shows its own alert then)
     if NSApp.isActive && window.isKeyWindow && !window.isMiniaturized && front === web { return }
     let content = UNMutableNotificationContent()
-    content.title = (n["title"] as? String) ?? "tmux-web"
+    content.title = (n["title"] as? String) ?? "Banyan"
     content.body = (n["text"] as? String) ?? ""
     let session = (n["session"] as? String) ?? ""
     // with several servers, which one it's from
@@ -460,7 +460,7 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
     let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     win.isReleasedWhenClosed = false
     win.contentView = v
-    win.title = a.request.url?.lastPathComponent ?? "tmux-web"
+    win.title = a.request.url?.lastPathComponent ?? "Banyan"
     win.center()
     win.makeKeyAndOrderFront(nil)
     popups.append(win)

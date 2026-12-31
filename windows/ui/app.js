@@ -53,7 +53,7 @@ const I = {
 const MODES = {
   direct: { icon: I.network, bg: 'var(--teal)', title: '直接访问', text: '局域网、公网，或已经连上的 EasyTier 地址', welcome: '已经能直接打开服务器的地址：局域网、公网、已连上的 EasyTier' },
   easytier: { icon: I.link, bg: 'var(--blue)', title: '内置 EasyTier', text: 'App 自己加入网络，不用另开 EasyTier', welcome: 'App 自己启动 EasyTier，连进虚拟网络后打开网页' },
-  ssh: { icon: I.shield, bg: 'var(--indigo)', title: 'SSH 转发', text: '通过 SSH 端口转发，不用开放端口', welcome: '通过 SSH 端口转发访问，服务器不用对外开放 tmux-web 的端口' },
+  ssh: { icon: I.shield, bg: 'var(--indigo)', title: 'SSH 转发', text: '通过 SSH 端口转发，不用开放端口', welcome: '通过 SSH 端口转发访问，服务器不用对外开放 Banyan 的端口' },
 };
 const modeName = (p) => (p.mode === 'direct' ? '直接访问' : p.mode === 'easytier' ? '内置 EasyTier' : 'SSH 转发');
 
@@ -96,23 +96,23 @@ const portOk = (n) => Number.isInteger(n) && n >= 1 && n <= 65535;
 /** What a failure means and what to do about it, from ssh's or the network's words. */
 function explain(raw, direct, easyTier) {
   const t = (raw || '').toLowerCase();
-  if (easyTier && (t.includes('网络密钥') || t.includes('network secret'))) return ['EasyTier 连接失败', '检查网络名称、网络密钥和公共节点是否与服务器一致，并确认服务器虚拟 IP 填的是 tmux-web 机器在 EasyTier 里的地址。'];
-  if (easyTier && (t.includes('timeout') || t.includes('超时'))) return ['EasyTier 连接超时', '确认公共节点可达、服务器也在同一个 EasyTier 网络里，并且 tmux-web 正在监听填写的端口。'];
-  if (easyTier && (t.includes('connection refused') || t.includes('拒绝连接'))) return ['tmux-web 拒绝连接', 'EasyTier 的本地转发已经启动，但连不到服务器的 tmux-web：确认服务正在运行、端口填对了，且监听地址允许虚拟网络访问。'];
+  if (easyTier && (t.includes('网络密钥') || t.includes('network secret'))) return ['EasyTier 连接失败', '检查网络名称、网络密钥和公共节点是否与服务器一致，并确认服务器虚拟 IP 填的是 Banyan 机器在 EasyTier 里的地址。'];
+  if (easyTier && (t.includes('timeout') || t.includes('超时'))) return ['EasyTier 连接超时', '确认公共节点可达、服务器也在同一个 EasyTier 网络里，并且 Banyan 正在监听填写的端口。'];
+  if (easyTier && (t.includes('connection refused') || t.includes('拒绝连接'))) return ['Banyan 拒绝连接', 'EasyTier 的本地转发已经启动，但连不到服务器的 Banyan：确认服务正在运行、端口填对了，且监听地址允许虚拟网络访问。'];
   if (easyTier && (t.includes('没有找到内置') || t.includes('无法启动 easytier'))) return ['EasyTier Core 不可用', '这个 App 没有可运行的 EasyTier Core：重新下载 App 后再试。'];
   if (t.includes('easytier')) return ['EasyTier 没有连上', '检查网络名称、网络密钥、公共节点和服务器虚拟 IP；下面的「详细信息」里有 Core 的输出。'];
   if (t.includes('invalid format') || t.includes('load key')) return ['私钥读不出来', 'ssh 认不出这个私钥文件的格式。确认它是完整的 OpenSSH 私钥（-----BEGIN … PRIVATE KEY----- 开头、-----END … PRIVATE KEY----- 结尾），PuTTY 的 .ppk 要先用 PuTTYgen 导出为 OpenSSH 格式。'];
   if (t.includes('permission denied') || t.includes('authentication')) return ['SSH 登录被拒绝', '检查用户名、密码或私钥。用私钥的话，确认服务器的 authorized_keys 里有对应的公钥。'];
   if (t.includes('could not resolve') || t.includes('找不到主机') || t.includes('no such host')) return ['找不到这台主机', '检查地址有没有拼错；用 EasyTier 等组网的话，确认它已经连上。'];
   if (t.includes('timed out') || t.includes('超时')) return ['连接超时', '服务器没有响应：检查网络、地址和端口，或者防火墙是不是挡住了。'];
-  if (t.includes('connection refused') || t.includes('拒绝连接')) return [direct ? '服务器拒绝连接' : 'SSH 端口拒绝连接', direct ? '确认 tmux-web 正在运行，端口填对了。' : '确认 SSH 端口填对了，sshd 正在运行。'];
+  if (t.includes('connection refused') || t.includes('拒绝连接')) return [direct ? '服务器拒绝连接' : 'SSH 端口拒绝连接', direct ? '确认 Banyan 正在运行，端口填对了。' : '确认 SSH 端口填对了，sshd 正在运行。'];
   if (t.includes('host key') || t.includes('identification has changed')) return ['服务器的主机密钥变了', '服务器重装过的话，在「编辑服务器 → 高级」里点「忘记主机密钥」后重试；否则可能有人冒充这台服务器。'];
   if (t.includes('已被占用')) return ['本地端口被占用', '换一个本地端口（编辑服务器 → 高级），或者关掉占用它的程序。'];
-  if (t.includes('forwarding') || t.includes('open failed') || t.includes('administratively prohibited')) return ['端口转发失败', 'SSH 登录成功了，但转发不到 tmux-web：检查「服务器上 tmux-web 的端口」，以及服务器是否允许端口转发（AllowTcpForwarding）。'];
-  if (t.includes('网页加载失败')) return ['网页没有打开', '连接已经建立，但页面加载失败：确认 tmux-web 正在运行，然后重试。'];
+  if (t.includes('forwarding') || t.includes('open failed') || t.includes('administratively prohibited')) return ['端口转发失败', 'SSH 登录成功了，但转发不到 Banyan：检查「服务器上 Banyan 的端口」，以及服务器是否允许端口转发（AllowTcpForwarding）。'];
+  if (t.includes('网页加载失败')) return ['网页没有打开', '连接已经建立，但页面加载失败：确认 Banyan 正在运行，然后重试。'];
   if (t.includes('ssh.exe') || t.includes('openssh')) return ['没有 SSH 客户端', '在「设置 → 应用 → 可选功能」里添加「OpenSSH 客户端」，然后重试。'];
   if (t.includes('私钥') || t.includes('密钥')) return ['私钥有问题', '按下面的说明换一个私钥文件。'];
-  return [direct ? '打不开这个地址' : easyTier ? 'EasyTier 没有连上' : '连不上服务器', direct ? '检查网址和端口，确认 tmux-web 正在运行。' : easyTier ? '检查 EasyTier 网络设置和服务器虚拟 IP；详细信息里有 Core 的输出。' : '看看下面的详细信息；需要的话编辑服务器设置后重试。'];
+  return [direct ? '打不开这个地址' : easyTier ? 'EasyTier 没有连上' : '连不上服务器', direct ? '检查网址和端口，确认 Banyan 正在运行。' : easyTier ? '检查 EasyTier 网络设置和服务器虚拟 IP；详细信息里有 Core 的输出。' : '看看下面的详细信息；需要的话编辑服务器设置后重试。'];
 }
 
 function relTime(ms) {
@@ -213,7 +213,7 @@ function renderHome(m) {
   if (!S.profiles.length) {
     put(m, `<div class="welcome">
       <img src="icon.png" alt="">
-      <div><h1>添加第一台服务器</h1><p>tmux-web 运行在你的服务器上，这个 App 打开它的网页。选择怎么连过去：</p></div>
+      <div><h1>添加第一台服务器</h1><p>Banyan 运行在你的服务器上，这个 App 打开它的网页。选择怎么连过去：</p></div>
       <div class="modes">${Object.entries(MODES)
         .map(([k, v]) => `<button class="mode" data-new="${k}"><div class="ic" style="background:${v.bg}">${v.icon}</div><b>${v.title}</b><span>${v.welcome}</span></button>`)
         .join('')}</div></div>`);
@@ -233,7 +233,7 @@ function renderHome(m) {
     </div>
     <div class="scroll" style="flex:1"><div class="grid">${shown.map(card).join('')}</div>${shown.length ? '' : `<div class="empty-search">没有找到「${esc(query)}」</div>`}</div>
     <div class="scene-space"></div>
-    <div class="foot">tmux-web ${esc(S.version)} · <button class="link" data-act="checkUpdates">检查更新</button><span class="hint">关掉窗口后连接和通知照常，点右下角托盘图标回来</span></div>
+    <div class="foot">Banyan ${esc(S.version)} · <button class="link" data-act="checkUpdates">检查更新</button><span class="hint">关掉窗口后连接和通知照常，点右下角托盘图标回来</span></div>
   </div>`);
   if (keepFocus && changed) {
     const i = $('#q');
@@ -380,7 +380,7 @@ function renderConnecting(m, p, c) {
     const step = (state, title, detail) =>
       `<div class="step ${state}"><div class="st">${state === 'done' ? I.check : state === 'running' ? '<span class="spin"></span>' : '<span class="ring"></span>'}</div><div><b>${esc(title)}</b>${detail ? `<small>${esc(detail)}</small>` : ''}</div></div>`;
     const first = p.mode === 'direct' ? ['连接服务器', p.Address] : p.mode === 'easytier' ? ['启动 EasyTier 并连接', '不需要 TUN，也不用管理员权限'] : ['建立 SSH 连接和端口转发', '需要密码或验证码时会弹出对话框'];
-    body = `<div class="steps">${step(up ? 'done' : 'running', first[0], first[1])}${step(up ? 'running' : 'waiting', '打开网页', up ? '正在加载 tmux-web…' : '')}</div>
+    body = `<div class="steps">${step(up ? 'done' : 'running', first[0], first[1])}${step(up ? 'running' : 'waiting', '打开网页', up ? '正在加载 Banyan…' : '')}</div>
       <div class="elapsed" id="elapsed"></div>
       <button class="btn" data-act="cancel">取消</button>`;
   }
@@ -552,12 +552,12 @@ function renderEditor(focusKey) {
   let server = row('名称', text('name', d.name, '比如「工作站」'), d.name ? null : '不填就用地址');
   if (d.mode === 'direct') server += row('网址', text('directURL', d.directURL, 'http://10.126.126.2:8080'), null, e.url);
   else if (d.mode === 'easytier') {
-    server += row('服务器虚拟 IP', text('easyTierServerIP', d.easyTierServerIP, '10.144.144.30'), 'tmux-web 这台机器在 EasyTier 网络里的 IPv4 地址', e.ip);
-    server += row('tmux-web 端口', num('remotePort', d.remotePort), '服务器上 tmux-web 监听的端口', e.remotePort);
+    server += row('服务器虚拟 IP', text('easyTierServerIP', d.easyTierServerIP, '10.144.144.30'), 'Banyan 这台机器在 EasyTier 网络里的 IPv4 地址', e.ip);
+    server += row('Banyan 端口', num('remotePort', d.remotePort), '服务器上 Banyan 监听的端口', e.remotePort);
   } else {
     server += row('SSH 目标', text('target', d.target, 'user@host'), 'user@host，或 %USERPROFILE%\\.ssh\\config 里的别名', e.target);
     server += row('SSH 端口', num('sshPort', d.sshPort), null, e.sshPort);
-    server += row('tmux-web 端口', num('remotePort', d.remotePort), '服务器上 tmux-web 监听的端口', e.remotePort);
+    server += row('Banyan 端口', num('remotePort', d.remotePort), '服务器上 Banyan 监听的端口', e.remotePort);
   }
   let more = '';
   const adv = (rows) =>
@@ -588,7 +588,7 @@ function renderEditor(focusKey) {
     </div></div>`;
     more += adv(
       row('本地端口', num('localPort', d.localPort), '每台服务器一个固定端口，网页的登录状态才能保留', e.taken || e.localPort) +
-        row('远端地址', text('remoteHost', d.remoteHost, '127.0.0.1'), 'tmux-web 在服务器看来的地址，一般不用改') +
+        row('远端地址', text('remoteHost', d.remoteHost, '127.0.0.1'), 'Banyan 在服务器看来的地址，一般不用改') +
         row('其他 ssh 参数', text('extraArgs', d.extraArgs, '可选'), '比如 -J 跳板机') +
         row('主机密钥', `<div class="inline"><button class="btn small" data-forget ${(d.target || '').trim() ? '' : 'disabled'}>忘记主机密钥</button></div>`, m.forgetMsg || '服务器重装过、连接时提示主机密钥变了，点这里后重新连接'),
     );
@@ -599,7 +599,7 @@ function renderEditor(focusKey) {
     : t.kind === 'checking'
       ? '<span class="probe"><span class="spin small"></span>测试中…</span>'
       : t.kind === 'online'
-        ? `<span class="ok">✓ ${d.mode === 'direct' ? `tmux-web 有响应 · ${t.ms} ms` : `SSH 端口能连上 · ${t.ms} ms（登录在连接时验证）`}</span>`
+        ? `<span class="ok">✓ ${d.mode === 'direct' ? `Banyan 有响应 · ${t.ms} ms` : `SSH 端口能连上 · ${t.ms} ms（登录在连接时验证）`}</span>`
         : t.kind === 'offline'
           ? `<span class="bad-t">✕ 连不上：${esc(t.text)}</span>`
           : `<span class="small-dim">${esc(t.text)}，没法提前测试，连接时就知道了</span>`;
@@ -938,7 +938,7 @@ function renderShare(focus) {
     body = `<div class="share-ok"><span>${I.check}</span><b>共享已开始</b><span class="small-dim" style="margin-left:auto">${sh.profileCount} 个服务器 · ${sh.keyCount} 把私钥</span></div>
       ${sh.link ? `<div class="qr-row"><div class="qr">${QR.svg(sh.link, 190)}</div><div class="qr-text">
         <b>用手机扫码</b>
-        <div>在手机上打开 tmux-web App → 共享配置 → 从其他设备获取 → 扫码导入，对准左边的二维码。</div>
+        <div>在手机上打开 Banyan App → 共享配置 → 从其他设备获取 → 扫码导入，对准左边的二维码。</div>
         <div class="small-dim">另一台电脑：复制共享链接，粘贴到它的「对方 IP」一栏。</div>
         <div><button class="btn small" data-copy="${esc(sh.link)}">复制共享链接（含密码）</button></div></div></div>` : ''}
       <div>也可以在对方那里手动填地址、端口和刚才设置的密码。</div>
@@ -947,7 +947,7 @@ function renderShare(focus) {
           ? addrs.map((ip) => `<div class="addr"><span class="mono" style="font-size:14px;color:var(--text)">${esc(ip)}:${sh.port}</span><button class="btn small" data-copy="${esc(ip)}:${sh.port}">复制</button></div>`).join('')
           : '<div style="color:var(--red)">没有找到局域网 IPv4 地址，确认这台电脑已连接网络。</div>'
       }</div>
-      <div class="small-dim">Windows 防火墙如果询问是否允许 tmux-web 访问网络，选「允许」（专用网络），否则其他设备连不上。离开这个窗口后共享仍会继续，直到点「停止共享」或退出 App。只在你信任的局域网里使用。</div>
+      <div class="small-dim">Windows 防火墙如果询问是否允许 Banyan 访问网络，选「允许」（专用网络），否则其他设备连不上。离开这个窗口后共享仍会继续，直到点「停止共享」或退出 App。只在你信任的局域网里使用。</div>
       <div><button class="btn danger" data-sstop>停止共享</button></div>`;
   } else if (m.tab === 0) {
     const portOk2 = /^\d+$/.test(m.port) && +m.port >= 1024 && +m.port <= 65535;
@@ -987,11 +987,11 @@ function renderShare(focus) {
     body = `<div class="share-ok"><span class="spin"></span><b>正在等对方发过来</b></div>
       ${rc.link ? `<div class="qr-row"><div class="qr">${QR.svg(rc.link, 190)}</div><div class="qr-text">
         <b>让对方扫这个二维码</b>
-        <div>在手机上打开 tmux-web App → 共享配置 → 共享给其他设备 → 扫码发送，对准左边的二维码，选好要发的服务器后点「发送」。</div>
+        <div>在手机上打开 Banyan App → 共享配置 → 共享给其他设备 → 扫码发送，对准左边的二维码，选好要发的服务器后点「发送」。</div>
         <div class="small-dim">另一台电脑：复制接收链接，粘贴到它「共享给其他设备」里的「接收链接」。</div>
         <div><button class="btn small" data-copy="${esc(rc.link)}">复制接收链接（含密码）</button></div></div></div>` : '<div style="color:var(--red)">没有找到局域网 IPv4 地址，确认这台电脑已连接网络。</div>'}
       <div class="addrs"><div class="small-dim" style="font-weight:600">本机地址</div>${addrs.map((ip) => `<div class="addr"><span class="mono" style="font-size:14px;color:var(--text)">${esc(ip)}:${rc.port}</span></div>`).join('')}</div>
-      <div class="small-dim">收到一份后自动停止。二维码里带着一次性的随机密码，只有扫到它的设备能发过来。Windows 防火墙如果询问是否允许 tmux-web 访问网络，选「允许」（专用网络）。</div>
+      <div class="small-dim">收到一份后自动停止。二维码里带着一次性的随机密码，只有扫到它的设备能发过来。Windows 防火墙如果询问是否允许 Banyan 访问网络，选「允许」（专用网络）。</div>
       <div><button class="btn" data-rstop>取消</button></div>`;
   } else if ((S.receive || {}).result && !m.done) {
     body = `<div class="group"><div class="box pad"><div class="share-ok"><span>${I.check}</span><b>已收到并导入</b></div><div>${esc(S.receive.result)}</div><div style="margin-top:10px"><button class="btn" data-sagain>再接收一份</button></div></div></div>`;
@@ -1216,7 +1216,7 @@ function openUpdate(u) {
     const chans = [{ id: 'auto', label: '自动（测速，用最快的）' }, ...(u.channels || [])];
     const cur = chans.some((c) => c.id === upChannel) ? upChannel : chans.some((c) => c.id === u.channel) ? u.channel : 'auto';
     upChannel = cur;
-    body = `<div>tmux-web ${esc(u.version)} 可以更新了（现在是 ${esc(u.current || S.version)}）。更新时 App 会退出并自动重新打开，已连接的服务器需要重新连接。</div>${lastNotes ? `<div class="notes">${esc(lastNotes)}</div>` : ''}
+    body = `<div>Banyan ${esc(u.version)} 可以更新了（现在是 ${esc(u.current || S.version)}）。更新时 App 会退出并自动重新打开，已连接的服务器需要重新连接。</div>${lastNotes ? `<div class="notes">${esc(lastNotes)}</div>` : ''}
       <label class="row-f"><span>下载渠道</span><select class="field" data-uchan>${chans.map((c) => `<option value="${esc(c.id)}" ${c.id === cur ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>
       <div class="small-dim">选中的渠道下载失败时，会自动换其他渠道；会记住这次的选择。</div>`;
     foot = '<button class="btn quiet" data-uskip>跳过这个版本</button><div class="msg"></div><button class="btn" data-ucancel>以后再说</button><button class="btn primary" data-ugo>更新</button>';

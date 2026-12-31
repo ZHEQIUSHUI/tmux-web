@@ -56,14 +56,24 @@ if [ -f "$ICON" ]; then
   iconutil -c icns "$SET" -o "$APP/Contents/Resources/AppIcon.icns" && rm -rf "$SET"
 fi
 
+# The app is called Banyan, but the bundle stays tmux-web.app: installed versions update by that name.
+# Finder, Launchpad and the Dock show the localized name instead of the file's, as long as
+# CFBundleDisplayName below is the file's name.
+for l in en zh-Hans zh-Hant; do
+  mkdir -p "$APP/Contents/Resources/$l.lproj"
+  printf '"CFBundleName" = "Banyan";\n"CFBundleDisplayName" = "Banyan";\n' > "$APP/Contents/Resources/$l.lproj/InfoPlist.strings"
+done
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>com.zheqiushui.tmuxweb</string>
-  <key>CFBundleName</key><string>tmux-web</string>
+  <key>CFBundleName</key><string>Banyan</string>
   <key>CFBundleDisplayName</key><string>tmux-web</string>
+  <key>LSHasLocalizedDisplayName</key><true/>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleExecutable</key><string>TmuxWeb</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>

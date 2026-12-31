@@ -40,7 +40,7 @@ struct ConnectingView: View {
         detail: profile.isDirect ? profile.address : profile.isEasyTier ? "不需要 TUN，也不用管理员权限" : "需要密码或验证码时会弹出对话框"
       )
       Divider().padding(.leading, 44)
-      Step(state: up ? .running : .waiting, title: "打开网页", detail: up ? "正在加载 tmux-web…" : nil)
+      Step(state: up ? .running : .waiting, title: "打开网页", detail: up ? "正在加载 Banyan…" : nil)
     }
     .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .controlBackgroundColor)))
     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)))

@@ -100,17 +100,17 @@ $w.Close()
 $num = ($Version -split '\.' | ForEach-Object { [int]$_ % 65535 }) -join '.'
 @"
 using System.Reflection;
-[assembly: AssemblyTitle("tmux-web")]
-[assembly: AssemblyProduct("tmux-web")]
-[assembly: AssemblyDescription("tmux-web")]
-[assembly: AssemblyCompany("tmux-web")]
+[assembly: AssemblyTitle("Banyan")]
+[assembly: AssemblyProduct("Banyan")]
+[assembly: AssemblyDescription("Banyan")]
+[assembly: AssemblyCompany("Banyan")]
 [assembly: AssemblyCopyright("MIT License")]
 [assembly: AssemblyVersion("$num")]
 [assembly: AssemblyFileVersion("$num")]
 [assembly: AssemblyInformationalVersion("$Version")]
 "@ | Set-Content -Encoding UTF8 (Join-Path $cache 'Version.cs')
 
-# ---- compile
+# ---- compile (the exe, the folder and the zip keep their old names: installed apps update by them)
 if (Test-Path $app) { Remove-Item -Recurse -Force $app }
 New-Item -ItemType Directory -Force $app | Out-Null
 $refs = 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll', 'System.Management.dll',

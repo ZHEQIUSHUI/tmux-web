@@ -122,7 +122,7 @@ private fun ShareSender(m: AppModel, pushTarget: ShareLink?, setPushTarget: (Sha
     val link = ShareLink.parse(text)
     pushed = null
     pushError = when {
-      link == null -> "这不是 tmux-web 的二维码"
+      link == null -> "这不是 Banyan 的二维码"
       !link.receive -> "这是对方的共享二维码：到「从其他设备获取」里扫它，是从对方取配置"
       else -> null
     }
@@ -161,7 +161,7 @@ private fun ShareSender(m: AppModel, pushTarget: ShareLink?, setPushTarget: (Sha
           }
           Spacer(Modifier.size(16.dp))
           running.link?.let { link ->
-            Text("在另一台手机打开 tmux-web App → 共享配置 → 从其他设备获取 → 扫码导入，扫下面的二维码就行。", style = MaterialTheme.typography.bodyMedium)
+            Text("在另一台手机打开 Banyan App → 共享配置 → 从其他设备获取 → 扫码导入，扫下面的二维码就行。", style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.size(14.dp))
             val qr = remember(link) { qrBitmap(link.toString()) }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -203,7 +203,7 @@ private fun ShareSender(m: AppModel, pushTarget: ShareLink?, setPushTarget: (Sha
       ShareCard {
         if (pushTarget == null) {
           Text("对方是没有摄像头的电脑？", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-          Text("让对方在 tmux-web 的「共享配置 → 从其他设备获取」里点「等对方发过来」，扫它显示的二维码，再选好下面的服务器发送过去。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Text("让对方在 Banyan 的「共享配置 → 从其他设备获取」里点「等对方发过来」，扫它显示的二维码，再选好下面的服务器发送过去。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
           Spacer(Modifier.size(12.dp))
           OutlinedButton(
             onClick = {
@@ -396,7 +396,7 @@ private fun ShareReceiver(m: AppModel, a: Actions, sendTo: (ShareLink) -> Unit) 
     val text = r.contents ?: return@rememberLauncherForActivityResult
     val link = ShareLink.parse(text)
     if (link == null) {
-      error = "这不是 tmux-web 的共享二维码"
+      error = "这不是 Banyan 的共享二维码"
       return@rememberLauncherForActivityResult
     }
     // the other side is waiting to be sent to: choose what to send
@@ -438,7 +438,7 @@ private fun ShareReceiver(m: AppModel, a: Actions, sendTo: (ShareLink) -> Unit) 
     item {
       ShareCard {
         Text("从另一台设备获取", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text("让对方打开 tmux-web App 的「共享配置」并开始共享，扫它显示的二维码就能导入。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("让对方打开 Banyan App 的「共享配置」并开始共享，扫它显示的二维码就能导入。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.size(14.dp))
         Button(
           onClick = {

@@ -70,4 +70,4 @@ jobs:
           MD
           gh release delete ios --yes --cleanup-tag || true
           gh release create ios ios/build/tmux-web-ios.ipa --target "$GITHUB_SHA" \
-            --title "tmux-web iOS（测试版）" --notes-file notes.md --prerelease
+            --title "Banyan iOS（测试版）" --notes-file notes.md --prerelease

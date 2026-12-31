@@ -12,7 +12,7 @@ enum EasyTierConfig {
     if !validIPv4(p.easyTierServerIP) {
       return "服务器虚拟 IP 要是 IPv4 地址，比如 10.144.144.30"
     }
-    if !(1...65535).contains(p.remotePort) { return "tmux-web 端口在 1–65535 之间" }
+    if !(1...65535).contains(p.remotePort) { return "Banyan 端口在 1–65535 之间" }
     if !(1...65535).contains(p.localPort) { return "本地端口在 1–65535 之间" }
     let peers = peers(from: p.easyTierPeers)
     if peers.isEmpty { return "至少填一个 EasyTier 公共节点" }

@@ -176,7 +176,7 @@ class Tunnel(private val context: Context, private val asker: Asker, private val
       if (!sleep(500)) return
     }
     if (!wanted || gen != generation) return
-    if (!ready) throw IllegalStateException("EasyTier 在 60 秒内没有连上 tmux-web。检查网络名称、密钥、公共节点和服务器虚拟 IP。")
+    if (!ready) throw IllegalStateException("EasyTier 在 60 秒内没有连上 Banyan。检查网络名称、密钥、公共节点和服务器虚拟 IP。")
 
     report(gen, TunnelState.Ready(base))
     onReady()

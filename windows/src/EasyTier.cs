@@ -39,7 +39,7 @@ namespace TmuxWeb
     {
       if (string.IsNullOrWhiteSpace(p.easyTierNetwork)) return "填写 EasyTier 网络名称";
       if (!ValidIPv4(p.easyTierServerIP)) return "服务器虚拟 IP 要是 IPv4 地址，比如 10.144.144.30";
-      if (p.remotePort < 1 || p.remotePort > 65535) return "tmux-web 端口在 1–65535 之间";
+      if (p.remotePort < 1 || p.remotePort > 65535) return "Banyan 端口在 1–65535 之间";
       if (p.localPort < 1 || p.localPort > 65535) return "本地端口在 1–65535 之间";
       var peers = Peers(p.easyTierPeers);
       if (peers.Count == 0) return "至少填一个 EasyTier 公共节点";

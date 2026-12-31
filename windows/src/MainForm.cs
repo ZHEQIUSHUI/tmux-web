@@ -65,7 +65,7 @@ namespace TmuxWeb
 
     public MainForm()
     {
-      Text = "tmux-web";
+      Text = "Banyan";
       Icon = Program.AppIcon;
       StartPosition = FormStartPosition.Manual;
       BackColor = Dark() ? Color.FromArgb(30, 30, 30) : Color.FromArgb(246, 246, 246);
@@ -84,7 +84,7 @@ namespace TmuxWeb
       HandleCreated += (s, e) => ApplyTheme();
 
       tray.Icon = Icon;
-      tray.Text = "tmux-web";
+      tray.Text = "Banyan";
       tray.Visible = true;
       tray.DoubleClick += (s, e) => BringBack();
       tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) BringBack(); };
@@ -118,7 +118,7 @@ namespace TmuxWeb
       catch (Exception e)
       {
         Log.Write("webview2: " + e);
-        var r = MessageBox.Show(this, "这台电脑没有可用的 WebView2 运行时（Windows 10/11 一般自带）。\n\n点「确定」打开微软的下载页面，安装后再启动 tmux-web。\n\n" + e.Message, "tmux-web", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning);
+        var r = MessageBox.Show(this, "这台电脑没有可用的 WebView2 运行时（Windows 10/11 一般自带）。\n\n点「确定」打开微软的下载页面，安装后再启动 Banyan。\n\n" + e.Message, "Banyan", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning);
         if (r == DialogResult.OK) Browser("https://developer.microsoft.com/microsoft-edge/webview2/");
         quitting = true;
         Close();
@@ -230,7 +230,7 @@ namespace TmuxWeb
           hintedTray = true;
           Store.SetSetting("trayHint", "1");
           balloonTarget = (null, null);
-          tray.ShowBalloonTip(5000, "tmux-web 还在运行", "连接和通知照常；点右下角托盘里的图标回来，右键可以退出。", ToolTipIcon.Info);
+          tray.ShowBalloonTip(5000, "Banyan 还在运行", "连接和通知照常；点右下角托盘里的图标回来，右键可以退出。", ToolTipIcon.Info);
         }
         return;
       }
@@ -574,7 +574,7 @@ namespace TmuxWeb
       var sub = string.Join(" · ", new[] { several ? c.profile.Title : null, session }.Where(s => !string.IsNullOrEmpty(s)));
       balloonTarget = (c.profile.id, sid);
       var body = string.Join("\n", new[] { sub, text }.Where(s => !string.IsNullOrEmpty(s)));
-      tray.ShowBalloonTip(8000, string.IsNullOrEmpty(title) ? "tmux-web" : title, string.IsNullOrEmpty(body) ? " " : body, ToolTipIcon.None);
+      tray.ShowBalloonTip(8000, string.IsNullOrEmpty(title) ? "Banyan" : title, string.IsNullOrEmpty(body) ? " " : body, ToolTipIcon.None);
       if (kind == "waiting") SystemSounds.Asterisk.Play();
       FlashTaskbar();
     }
@@ -639,7 +639,7 @@ namespace TmuxWeb
     void UpdateTitle()
     {
       var c = Active;
-      Text = showHome || c == null ? "tmux-web" : "tmux-web · " + c.profile.Title;
+      Text = showHome || c == null ? "Banyan" : "Banyan · " + c.profile.Title;
     }
 
     public void Send(object o)
@@ -905,7 +905,7 @@ namespace TmuxWeb
       m.Items.Add(Item("检查更新…", () => Updater.Check(this, c?.loadedBase, true)));
       m.Items.Add(Item("查看日志", () => { if (File.Exists(Log.FilePath)) Process.Start("notepad.exe", "\"" + Log.FilePath + "\""); }));
       m.Items.Add(new ToolStripSeparator());
-      m.Items.Add(Item("退出 tmux-web", Quit));
+      m.Items.Add(Item("退出 Banyan", Quit));
       m.Show(at);
     }
 
@@ -923,7 +923,7 @@ namespace TmuxWeb
     {
       m.Items.Clear();
       m.Font = new Font("Microsoft YaHei UI", 9f);
-      m.Items.Add(Item("显示 tmux-web", BringBack));
+      m.Items.Add(Item("显示 Banyan", BringBack));
       m.Items.Add(Item("全部服务器", () => { BringBack(); GoHome(); }));
       m.Items.Add(Item(ShareService.Server != null ? "共享配置（正在共享）…" : "共享配置…", () => { BringBack(); Send(new { type = "share" }); }));
       var used = Store.Sorted.Where(p => conns.ContainsKey(p.id)).ToList();

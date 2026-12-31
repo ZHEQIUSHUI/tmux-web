@@ -350,7 +350,7 @@ private fun EmptyHome(a: Actions, modifier: Modifier) {
       Text("还没有服务器", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
       Spacer(Modifier.size(8.dp))
       Text(
-        "添加一台运行 tmux-web 的服务器。先选怎么连过去：",
+        "添加一台运行 Banyan 的服务器。先选怎么连过去：",
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
       )
       Spacer(Modifier.size(24.dp))
@@ -358,7 +358,7 @@ private fun EmptyHome(a: Actions, modifier: Modifier) {
       Spacer(Modifier.size(12.dp))
       ChoiceCard(LinkIcon, Color(0xFF2F6FDE), "内置 EasyTier", "App 自己加入 EasyTier 网络，不用另开 App，也不占用系统 VPN") { a.edit(Screen.Editor(mode = "easytier")) }
       Spacer(Modifier.size(12.dp))
-      ChoiceCard(TerminalIcon, Color(0xFF5B5BD6), "SSH 转发", "通过 SSH 登录服务器，把 tmux-web 转发到手机上，不用开放端口") { a.edit(Screen.Editor(mode = "ssh")) }
+      ChoiceCard(TerminalIcon, Color(0xFF5B5BD6), "SSH 转发", "通过 SSH 登录服务器，把 Banyan 转发到手机上，不用开放端口") { a.edit(Screen.Editor(mode = "ssh")) }
       Spacer(Modifier.size(24.dp))
       Footer(a)
     }
@@ -387,7 +387,7 @@ private fun ChoiceCard(icon: ImageVector, color: Color, title: String, text: Str
 @Composable
 private fun Footer(a: Actions) {
   Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-    Text("tmux-web ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("Banyan ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     TextButton(onClick = { a.checkUpdates() }) { Text("检查更新") }
   }
 }
@@ -397,11 +397,11 @@ private fun AboutDialog(a: Actions, close: () -> Unit) {
   AlertDialog(
     onDismissRequest = close,
     icon = { Icon(TerminalIcon, null) },
-    title = { Text("tmux-web") },
+    title = { Text("Banyan") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("版本 ${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.SemiBold)
-        Text("在手机上使用服务器上的 Claude Code / Codex 会话：直接打开 tmux-web 的网页，或者通过内置 EasyTier、SSH 转发过去。")
+        Text("在手机上使用服务器上的 Claude Code / Codex 会话：直接打开 Banyan 的网页，或者通过内置 EasyTier、SSH 转发过去。")
         Text("开源项目（MIT），按现状提供。安装包只从项目的 GitHub Release 下载。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     },

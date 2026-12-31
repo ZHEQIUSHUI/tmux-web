@@ -177,18 +177,18 @@ fun EditorScreen(m: AppModel, a: Actions, e: Screen.Editor) {
         if (mode == "direct") {
           OutlinedTextField(
             url, { url = it }, Modifier.fillMaxWidth(), label = { Text("网址") }, placeholder = { Text("http://10.126.126.2:8080") },
-            isError = urlError != null, supportingText = { Text(urlError ?: "tmux-web 的地址，不写 http:// 也行") }, singleLine = true,
+            isError = urlError != null, supportingText = { Text(urlError ?: "Banyan 的地址，不写 http:// 也行") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
           )
         } else if (mode == "easytier") {
           OutlinedTextField(
             easyServerIP, { easyServerIP = it }, Modifier.fillMaxWidth(), label = { Text("服务器虚拟 IP") },
             placeholder = { Text("10.144.144.30") }, isError = easyServerIPError != null, singleLine = true,
-            supportingText = { Text(easyServerIPError ?: "tmux-web 这台机器在 EasyTier 网络里的 IPv4 地址") },
+            supportingText = { Text(easyServerIPError ?: "Banyan 这台机器在 EasyTier 网络里的 IPv4 地址") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
           )
           OutlinedTextField(
-            remotePort, { remotePort = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(), label = { Text("tmux-web 端口") },
+            remotePort, { remotePort = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(), label = { Text("Banyan 端口") },
             isError = portError(remotePort) != null, supportingText = { Text(portError(remotePort) ?: "服务器上监听的端口，默认 8080") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           )
@@ -214,7 +214,7 @@ fun EditorScreen(m: AppModel, a: Actions, e: Screen.Editor) {
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             )
             OutlinedTextField(
-              remotePort, { remotePort = it.filter(Char::isDigit) }, Modifier.weight(1f), label = { Text("tmux-web 端口") },
+              remotePort, { remotePort = it.filter(Char::isDigit) }, Modifier.weight(1f), label = { Text("Banyan 端口") },
               isError = portError(remotePort) != null, supportingText = { Text(portError(remotePort) ?: "服务器上的，默认 8080") }, singleLine = true,
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             )
@@ -245,7 +245,7 @@ fun EditorScreen(m: AppModel, a: Actions, e: Screen.Editor) {
             )
             if (mode == "ssh") {
               OutlinedTextField(
-                remoteHost, { remoteHost = it }, Modifier.fillMaxWidth(), label = { Text("tmux-web 在服务器上的地址") },
+                remoteHost, { remoteHost = it }, Modifier.fillMaxWidth(), label = { Text("Banyan 在服务器上的地址") },
                 supportingText = { Text("一般不用改") }, singleLine = true,
               )
               if (draft.host.isNotBlank()) {
@@ -414,13 +414,13 @@ private fun TestResult(r: Probe.Result, mode: String) {
       Column {
         when (r) {
           is Probe.Result.Up -> {
-            Text(if (mode == "direct") "tmux-web 有响应 · ${r.ms} ms" else "SSH 端口能连上 · ${r.ms} ms", fontWeight = FontWeight.SemiBold)
+            Text(if (mode == "direct") "Banyan 有响应 · ${r.ms} ms" else "SSH 端口能连上 · ${r.ms} ms", fontWeight = FontWeight.SemiBold)
             if (mode == "ssh") Text("登录在连接时验证", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
           }
           is Probe.Result.Down -> {
             Text("连不上：${r.why}", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onErrorContainer)
             Text(
-              if (mode == "direct") "确认网址、tmux-web 在运行，以及手机能访问到它" else "确认地址、SSH 端口，以及手机能访问到服务器",
+              if (mode == "direct") "确认网址、Banyan 在运行，以及手机能访问到它" else "确认地址、SSH 端口，以及手机能访问到服务器",
               style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer,
             )
           }

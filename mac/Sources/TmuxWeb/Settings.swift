@@ -52,11 +52,11 @@ struct SettingsView: View {
               }
             } else if draft.isEasyTier {
               Divider()
-              Row("服务器虚拟 IP", note: "tmux-web 这台机器在 EasyTier 网络里的 IPv4 地址", error: serverIPError) {
+              Row("服务器虚拟 IP", note: "Banyan 这台机器在 EasyTier 网络里的 IPv4 地址", error: serverIPError) {
                 TextField("", text: $draft.easyTierServerIP, prompt: Text("10.144.144.30"))
               }
               Divider()
-              Row("tmux-web 端口", note: "服务器上 tmux-web 监听的端口", error: portError(draft.remotePort)) { number($draft.remotePort) }
+              Row("Banyan 端口", note: "服务器上 Banyan 监听的端口", error: portError(draft.remotePort)) { number($draft.remotePort) }
             } else {
               Divider()
               Row("SSH 目标", note: "user@host，或 ~/.ssh/config 里的别名", error: targetError) {
@@ -65,7 +65,7 @@ struct SettingsView: View {
               Divider()
               Row("SSH 端口", error: portError(draft.sshPort)) { number($draft.sshPort) }
               Divider()
-              Row("tmux-web 端口", note: "服务器上 tmux-web 监听的端口", error: portError(draft.remotePort)) { number($draft.remotePort) }
+              Row("Banyan 端口", note: "服务器上 Banyan 监听的端口", error: portError(draft.remotePort)) { number($draft.remotePort) }
             }
           }
           if draft.isEasyTier {
@@ -138,7 +138,7 @@ struct SettingsView: View {
                 Card(nil) {
                   Row("本地端口", note: "每台服务器一个固定端口，网页的登录状态才能保留", error: portTaken ?? portError(draft.localPort)) { number($draft.localPort) }
                   Divider()
-                  Row("远端地址", note: "tmux-web 在服务器看来的地址，一般不用改") {
+                  Row("远端地址", note: "Banyan 在服务器看来的地址，一般不用改") {
                     TextField("", text: $draft.remoteHost, prompt: Text("127.0.0.1"))
                   }
                   Divider()
@@ -374,7 +374,7 @@ private struct TestResult: View {
       }
       .foregroundStyle(.secondary)
     case .online(let ms):
-      Label(direct ? "tmux-web 有响应 · \(ms) ms" : "SSH 端口能连上 · \(ms) ms（登录在连接时验证）", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+      Label(direct ? "Banyan 有响应 · \(ms) ms" : "SSH 端口能连上 · \(ms) ms（登录在连接时验证）", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
     case .offline(let why):
       Label("连不上：\(why)", systemImage: "xmark.circle.fill").foregroundStyle(.red)
     case .unknown(let why):

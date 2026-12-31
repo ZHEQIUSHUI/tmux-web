@@ -221,7 +221,7 @@ final class Tunnel {
         self.easyTier(p)
       }
     } else {
-      state = .failed(why.isEmpty ? "EasyTier 在 60 秒内没有连上 tmux-web。检查网络名称、密钥、公共节点和服务器虚拟 IP。" : why)
+      state = .failed(why.isEmpty ? "EasyTier 在 60 秒内没有连上 Banyan。检查网络名称、密钥、公共节点和服务器虚拟 IP。" : why)
     }
   }
 
@@ -425,7 +425,7 @@ enum Askpass {
       on run argv
         set p to item 1 of argv
         activate
-        set r to display dialog p with title "tmux-web · SSH 验证" default answer "" with hidden answer buttons {"取消", "确定"} default button "确定" cancel button "取消" with icon note
+        set r to display dialog p with title "Banyan · SSH 验证" default answer "" with hidden answer buttons {"取消", "确定"} default button "确定" cancel button "取消" with icon note
         return text returned of r
       end run
       APPLESCRIPT
