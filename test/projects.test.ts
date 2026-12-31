@@ -25,8 +25,8 @@ import {
   formerMate,
   recalledBy,
   recallMember,
-  agentHire, agentRole,
-  argsWithSubagents,
+  agentHire,
+  agentRole,
   agentInfo,
   agentReport,
   agentTasks,
@@ -62,6 +62,7 @@ import {
   updateTask,
   upsertProjectKv,
 } from '../src/server/projects.js';
+import { argsWithSubagents } from '../src/server/project-roles.js';
 import { removeRole } from '../src/server/roles.js';
 import { Screen } from '../src/server/screen.js';
 
