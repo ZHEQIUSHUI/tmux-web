@@ -87,6 +87,8 @@ import {
 import {
   recalledBy,
   agentRecall,
+  agentRestart,
+  agentHeld,
   agentBroadcast,
   agentInfo,
   agentReport,
@@ -100,12 +102,13 @@ import {
 import { addProjectAlarm, agentAlarm, alarmReadings, listProjectAlarms, removeProjectAlarm, startAlarms, updateProjectAlarm } from './project-alarms.js';
 import { addProjectDoc, agentDoc, checkUpload, listProjectDocs, projectDocScope, removeProjectDoc, uploadProjectDoc } from './project-docs.js';
 import { removeRole } from './roles.js';
+import { watchExits } from './exits.js';
 import { parsePreviewPath, previewCookie, proxyHttp, proxyUpgrade, readPreviewCookie, type ProxyTarget } from './proxy.js';
 
 // ---------- helpers ----------
 
 const USERNAME = /^[a-z][a-z0-9_-]{1,30}$/;
-const ALLOWED_KEYS = new Set(['Enter', 'Escape', 'Tab', 'BTab', 'Up', 'Down', 'Left', 'Right', 'Space', 'BSpace', 'C-c', 'C-d', 'C-l', 'M-m', 'y', 'n', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+const ALLOWED_KEYS = new Set(['Enter', 'Escape', 'Tab', 'BTab', 'Up', 'Down', 'Left', 'Right', 'Space', 'BSpace', 'C-c', 'C-d', 'C-l', 'M-m', 'y', 'n', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
 
 function folderView(f: FolderRow) {
   return { id: f.id, name: f.name, note: f.note, position: f.position };
@@ -847,6 +850,7 @@ route('POST', '/_tw/api/sessions/:id/input', async (req, res, [id]) => {
   live.onUserInput();
   const { dedup } = await live.serializeInput(clientMsgId, async (_, typing) => {
     if (!live.alive) throw new HttpError(409, 'session 已停止');
+    await live.mustRun();
     if (text) await live.clearPromptInput();
     if (text && submit) {
       await live.submitText(text, now, typing);
@@ -890,7 +894,7 @@ async function mailRoute(req: IncomingMessage, res: ServerResponse, fn: () => Pr
   }
 }
 
-const MAIL_STATUS: Record<string, string> = { idle: '空闲', busy: '运行中', waiting: '等用户确认', offline: '离线', dead: '已结束', starting: '连接中' };
+const MAIL_STATUS: Record<string, string> = { idle: '空闲', busy: '运行中', waiting: '等用户确认', offline: '离线', dead: '已退出', starting: '连接中' };
 
 route('GET', '/_tw/api/agent/whoami', (req, res) =>
   mailRoute(req, res, async () => {
@@ -1243,6 +1247,25 @@ route('POST', '/_tw/api/agent/dismiss', (req, res) =>
   }),
 );
 
+route('POST', '/_tw/api/agent/restart', (req, res) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw restart');
+    const out = await agentRestart(me.row, String((await readFormOrJson(req)).member ?? ''));
+    mailAnswer(req, res, 200, out.text, out);
+  }),
+);
+
+route('POST', '/_tw/api/agent/held', (req, res) =>
+  mailRoute(req, res, async () => {
+    const me = await mailSender(req);
+    if (!me.row) throw new HttpError(400, '请在项目成员会话中运行 tw held');
+    const b = await readFormOrJson(req);
+    const out = agentHeld(me.row, String(b.member ?? ''), String(b.action ?? ''));
+    mailAnswer(req, res, 200, out.text, out);
+  }),
+);
+
 route('POST', '/_tw/api/agent/recall', (req, res) =>
   mailRoute(req, res, async () => {
     const me = await mailSender(req);
@@ -1397,6 +1420,7 @@ route('POST', '/_tw/api/sessions/:id/keys', async (req, res, [id]) => {
   const { live } = sessionFor(requireUser(req), id, 'control');
   const { keys } = await readJson(req);
   if (!Array.isArray(keys) || !keys.length || keys.length > 20 || !keys.every((k) => ALLOWED_KEYS.has(k))) throw new HttpError(400, 'invalid keys');
+  await live.mustRun();
   if (keys.includes('Enter')) await live.refuseHint();
   live.onUserInput();
   await backend.keys(live.target, keys);
@@ -1991,6 +2015,7 @@ for (const h of q.hosts.all()) {
     else console.warn(`host ${host.label}: ${st.error}${h.kind === 'ssh' ? `\n  add this key to ~/.ssh/authorized_keys of ${h.ssh_user} on ${h.address}:\n  ${pub}` : ''}`);
   });
 }
+watchExits();
 await restoreAll();
 startAlarms();
 startFolders();

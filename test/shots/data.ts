@@ -189,6 +189,10 @@ const unknownMenu = `  Teach auto mode about your environment?
 
   ↑/↓ to navigate · space to toggle · esc to cancel`;
 
+/** what has just changed, with the lists still as they were: one that has ended, one with AGY's survey up */
+const now: Record<number, Status> = { 13: 'dead', 11: 'waiting' };
+menus[11] = { question: 'AGY 弹出了使用体验问卷，挡住了输入框，跳过后才收得到消息', options: [{ n: 0, label: '跳过', selected: false }] };
+
 /** What a live stream says when it opens. */
 export function live(path: string, query: URLSearchParams): [string, unknown][] {
   if (path === 'events') return [['folders', folders], ['sessions', sessions]];
@@ -196,6 +200,6 @@ export function live(path: string, query: URLSearchParams): [string, unknown][] 
     const sid = Number(s.split(':')[0]);
     const row = sessions.find((x) => x.id === sid);
     const stopped = sid === 12 && { autoContinue: { enabled: false, intervalMin: 30, prompt: '继续', maxRetries: 16, apiError: 'API Error: 529 Overloaded', nextAt: null, attempts: 0, lastSentAt: null, paused: false, inProject: true, alarmSet: false } satisfies AutoContinueState };
-    return row ? [['state', { sid, data: { status: row.status, preview: sid === 3 ? unknownMenu : '', error: '', ...stopped, ...(menus[sid] && { choices: menus[sid] }) } }]] : [];
+    return row ? [['state', { sid, data: { status: now[sid] ?? row.status, preview: sid === 3 ? unknownMenu : '', error: '', ...stopped, ...(menus[sid] && { choices: menus[sid] }) } }]] : [];
   });
 }

@@ -279,6 +279,17 @@ const PAGES: Shot[] = [
     },
   },
   { name: '打不进去的消息', hash: '#/s/4', go: (t) => t.see('.pending-tag.stuck') },
+  { name: '已经退出的会话', hash: '#/s/13', go: (t) => t.until('退出的提示', `[...document.querySelectorAll('.banner.error button')].some((b) => b.textContent === '重启')`) },
+  {
+    name: '挡住输入框的问卷',
+    hash: '#/s/11',
+    go: async (t) => {
+      await t.see('.choices');
+      await watchKeys(t);
+      await t.press('.choices button');
+      await sent(t, '0');
+    },
+  },
   { name: '项目成员出错时的对话', hash: '#/s/12', go: (t) => t.see('.ac-banner') },
   { name: '项目成员的会话设置', hash: '#/s/12', go: async (t) => (await t.see('.ac-banner'), await t.click('设置', '.pane-head'), await t.see('.ac-proj'), await t.show('.ac-proj')) },
   { name: '关掉了互发消息的成员', go: async (t) => (await openProject(t), await t.see('.crew-deaf'), await t.show('.crew-deaf')) },

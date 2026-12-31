@@ -288,3 +288,19 @@ test('a menu that only shows its keys at the bottom waits for the person; an age
   // the words in a reply, with the input box there, ask for nothing
   assert.equal((await screen(['● 菜单底部写着：', '  ↑/↓ to navigate · space to toggle · esc to cancel', SEP, '❯ ', SEP, '  ⏵⏵ auto mode on (shift+tab to cycle)'])).analyze().status, 'idle');
 });
+
+test("AGY's survey in place of its input box: a button to skip it, and not in the middle of a turn", async () => {
+  const survey = ["\x1b[1m How's the CLI experience so far? Help us improve:\x1b[0m", ' [1] Good  [2] Fine  [3] Bad  [0] Skip'];
+  const foot = (s: string) => `${s}${' '.repeat(40)}auto · Gemini Neon · high`;
+  const idle = await screen(['> 跑一下测试', '', '  都过了。', '', ...survey, foot('? for shortcuts')]);
+  const a = idle.analyze();
+  assert.deepEqual([a.status, a.choices?.options, idle.survey()], ['waiting', [{ n: 0, label: '跳过', selected: false }], true]);
+  const working = await screen(['> 跑一下测试', '', '  在跑。', '⣟ Loading...', ...survey, `${foot('esc to cancel')} · 1 task(s) · /tasks`]);
+  assert.deepEqual([working.analyze().status, working.analyze().choices, working.survey()], ['busy', null, true]);
+  assert.match(working.analyze().preview, /在跑/);
+  // once it is gone, and where a reply only quotes it
+  for (const l of [[], survey]) {
+    const s = await screen(['> 跑一下测试', '', '  都过了。', ...l, SEP, '> ', SEP, foot('? for shortcuts')]);
+    assert.deepEqual([s.analyze().status, s.survey()], ['idle', false]);
+  }
+});

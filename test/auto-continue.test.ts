@@ -23,6 +23,11 @@ test('auto-continue: detectApiError catches real AGY/Claude/Codex API failures a
     ]),
     /request failed \(code 403\)/,
   );
+  // AGY names the error by its code: that is what the person reads, not the id under it
+  const e404 = ['● Ran 2 commands', '⚠ NOT_FOUND (code 404): Requested entity was not found.', 'Error ID: 0f1e2d3c-0000-4000-8000-00000000abcd-', '123'];
+  assert.match(detectApiError(e404), /NOT_FOUND \(code 404\): Requested entity/);
+  assert.equal(detectApiError([...e404, '  已经恢复，继续做完了。']), '');
+  assert.equal(detectApiError(['  接口返回 NOT_FOUND (code 404) 时要提示用户。']), '');
   // AGY 403 recovered below with normal Chinese reply -> MUST NOT trigger
   assert.equal(
     detectApiError([

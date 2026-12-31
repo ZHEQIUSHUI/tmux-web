@@ -21,6 +21,8 @@ tw：和 Banyan 里的其他 agent 会话互相发消息与团队协作
   tw dismiss <名称>                                     裁掉自己增加的成员，会话和代码保留，以后可以召回
   tw dismiss <名称> --delete                            连会话一起删掉（已离队的也可以），代码分支和没提交的改动保留
   tw recall <名称>                                      把已离队的成员召回团队；直接 tw send 给它派活也会自动召回
+  tw restart <名称>                                     成员的程序已退出时重启它，对话接着来（要能增减人员）
+  tw held <名称> [--send|--drop]                        重启前压下的旧消息：查看、全部送出或全部撤回（要能增减人员）
   tw board                                              查看项目看板：概况、每个成员在做什么、任务数
   tw board set [--stage 阶段] [--now 进展] [--next 下一步] [--risk 风险]  更新概况（主联系人）
   tw board set --show 概况,任务,甘特图                  看板显示哪几块、什么顺序，按项目选（主联系人）
@@ -136,6 +138,14 @@ case "$cmd" in
   recall)
     [ $# -ge 1 ] || { usage >&2; exit 2; }
     call recall --data-urlencode "member=$*" ;;
+  restart)
+    [ $# -ge 1 ] || { usage >&2; exit 2; }
+    call restart --data-urlencode "member=$*" ;;
+  held)
+    act=; name=
+    for a in "$@"; do case "$a" in --send) act=send ;; --drop) act=drop ;; -*) usage >&2; exit 2 ;; *) name="\${name:+$name }$a" ;; esac; done
+    [ -n "$name" ] || { usage >&2; exit 2; }
+    call held --data-urlencode "member=$name" --data-urlencode "action=$act" ;;
   report)
     title=
     while [ $# -gt 0 ]; do

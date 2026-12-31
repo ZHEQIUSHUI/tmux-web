@@ -78,9 +78,47 @@ export function agentCommand(row: SessionRow, resume: boolean, fork = false): st
     cmd = resume && row.agent_session_id ? `agy --conversation ${row.agent_session_id}${extra}` : `agy${extra}`;
   }
   const pathFix = row.agent === 'agy' ? `case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH";; esac; ${AGY_STABILITY_ENV}${AGY_PROXY_INIT}` : '';
-  if (cmd) cmd = `${pathFix}if command -v ${row.agent} >/dev/null; then ${cmd}; else printf '%s\\n' ${INSTALL_HINT[row.agent].map(shq).join(' ')}; fi; `;
+  if (cmd) cmd = `${pathFix}if command -v ${row.agent} >/dev/null; then ${cmd}; else printf '%s\\n' ${INSTALL_HINT[row.agent].map(shq).join(' ')}; fi; tmux set-option -t "$TMUX_PANE" @tw_exit $? 2>/dev/null; `;
   return `exec bash -lc ${shq(`export LANG="\${LANG:-C.UTF-8}"; ${cmd}exec bash -l`)}`;
 }
+
+/**
+ * One look at a host: of every pane there, whether only the shell an agent leaves behind is in it, with nothing
+ * running ("left"), or something else ("run"). The processes tell, not the screen: what the agent drew last can
+ * stay, spinner and all. A shell that is still to start the agent has a -c. Then what memory is left, and "ok" only
+ * if all of it was read: on a machine that is out of memory or too slow a part may be missing, which says nothing.
+ */
+const LOOK = `{ for s; do tmux -u -L "$s" list-panes -a -F "P #{pane_pid} #{window_active}#{pane_active} $s x#{@tw_exit} x#{@tw_told} #{session_name}" 2>/dev/null; done; awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { f = $2 } END { print "M", t, f }' /proc/meminfo 2>/dev/null; ps -Ao pid=,ppid=,args= && echo END; } | awk '
+  $1 == "P" { if ($3 == "11") { n = $0; sub(/^P [0-9]+ 11 [^ ]+ x[^ ]* x[^ ]* /, "", n); at[$2] = $4 "\\t" substr($5, 2) "\\t" substr($6, 2) "\\t" n }; next }
+  $1 == "M" { mem = $2 " " $3; next }
+  $1 == "END" { all = 1; next }
+  { kids[$2] = 1; if ($1 in at) { a = $0; sub(/^ *[0-9]+ +[0-9]+ +/, "", a); there[$1] = 1; if (a ~ /^-?([^ ]*\\/)?(ba|z|da|k|fi)?sh( |$)/ && a !~ / -[a-z]*c( |$)/) sh[$1] = 1 } }
+  END { if (!all) exit 0; for (p in there) print ((p in sh) && !(p in kids) ? "left" : "run") "\\t" at[p]; print "mem\\t" mem; print "ok" }'`;
+export interface Look {
+  left: boolean;
+  /** the agent's exit code, '' if it isn't known */
+  exit: string;
+  /** someone has been told that it ended */
+  told: boolean;
+}
+/** how much memory each host had left lately, in KB */
+const memory = new Map<number, { at: number; total: number; free: number }[]>();
+/** At its worst in the last minutes: what was killed for it has given its share back since. */
+export const lowestMemory = (hostId: number) => (memory.get(hostId) ?? []).filter((m) => Date.now() - m.at < 3 * 60_000).sort((a, b) => a.free - b.free)[0];
+
+export async function lookAt(host: Host, sockets: string[]): Promise<Map<string, Look> | null> {
+  const lines = (await host.shText(LOOK, sockets).catch(() => '')).split('\n').filter(Boolean);
+  if (lines.pop() !== 'ok') return null;
+  const [total, free] = (lines.pop() ?? '').split('\t')[1]?.split(' ').map(Number) ?? [];
+  if (total && free) memory.set(host.row.id, [...(memory.get(host.row.id) ?? []).slice(-9), { at: Date.now(), total, free }]);
+  return new Map(
+    lines.map((l) => {
+      const [state, socket, exit, told, ...name] = l.split('\t');
+      return [`${socket}\t${name.join('\t')}`, { left: state === 'left', exit, told: !!told }];
+    }),
+  );
+}
+const paneKey = (t: PaneTarget) => `${t.socket}\t${t.name}`;
 
 function paneOf(row: SessionRow, host: Host): PaneTarget {
   return { name: row.tmux_name ?? tmuxName(row.id), socket: row.tmux_socket ?? config.tmuxSocket, host };
@@ -166,6 +204,12 @@ export function parseAutoContinue(raw?: string | null): AutoContinueConfig {
 /** Does the typing of a message, and notes how it went. */
 export type Typing = (op: () => Promise<void>) => Promise<void>;
 /** the page may come back with a message days later */
+/** What has waited longer than this when an agent is started again may be out of date: someone decides on it (mail.ts). */
+const OLD_MAIL_MS = 10 * 60_000;
+/** Between two looks at what runs: a moment without the agent is nothing yet. */
+const BETWEEN_LOOKS_MS = 2000;
+const LOOK_EVERY_MS = 30_000;
+export const AGENT_NAME = { claude: 'Claude', codex: 'Codex', agy: 'AGY', bash: 'Shell' } as const;
 const SENT_KEEP_MS = 7 * 24 * 3600_000;
 const unsure = () => new HttpError(409, '发送中途断了，不确定有没有发出，请先看看对话', 'unsure');
 const typingNow = new Set<Promise<void>>();
@@ -208,6 +252,11 @@ export class LiveSession extends EventEmitter {
   private stopped = false;
   /** Per-session FIFO chain so concurrent /input calls never interleave paste-buffer and Enter. */
   private inputTail: Promise<void> = Promise.resolve();
+  /** The agent has ended; the shell it left would run what is typed. */
+  agentGone = false;
+  /** whether that has been looked at since attaching */
+  private looked = false;
+  private restarting = false;
   /** Detected API error line at the bottom of an idle turn ('' when healthy). */
   apiError = '';
   private acTimer: NodeJS.Timeout | null = null;
@@ -267,6 +316,7 @@ export class LiveSession extends EventEmitter {
       const there = await backend.has(t);
       if (this.stopped) return;
       if (!there) {
+        q.parkMail.run(this.row.id, Date.now() - OLD_MAIL_MS);
         await backend.create(t, {
           cwd: this.row.cwd,
           command: agentCommand(this.row, resume, fork),
@@ -308,6 +358,7 @@ export class LiveSession extends EventEmitter {
     const screen = new Screen(config.defaultCols, config.defaultRows);
     const early: Buffer[] = [];
     let seeded = false;
+    this.looked = false;
     stream.on('data', (buf: Buffer) => {
       if (!seeded) return void early.push(buf);
       screen.write(buf);
@@ -337,6 +388,8 @@ export class LiveSession extends EventEmitter {
     });
     this.stream = stream;
     this.screen = screen;
+    // (started again after it had ended)
+    if (this.status === 'dead') this.setStatus('starting', '');
     backend
       .capture(t, SCROLLBACK)
       .then((cap) => {
@@ -344,8 +397,19 @@ export class LiveSession extends EventEmitter {
         for (const b of early) screen.write(b);
       })
       .catch(() => {})
-      .finally(() => {
+      .finally(async () => {
         seeded = true;
+        // first, so that one that ended long ago isn't said to work, and then to have ended just now
+        await Promise.race([
+          this.isGone().then(async () => {
+            if (!this.maybeGone()) return;
+            await new Promise((r) => setTimeout(r, BETWEEN_LOOKS_MS + 100));
+            await this.isGone();
+          }),
+          new Promise((r) => setTimeout(r, 8000).unref()),
+        ]);
+        if (this.screen !== screen) return;
+        this.looked = true;
         this.scheduleAnalyze();
         hub.emit('attached', this.row.id);
       });
@@ -359,7 +423,9 @@ export class LiveSession extends EventEmitter {
         this.setStatus('starting', '');
         this.scheduleRetry();
       } else {
+        this.ended = { at: Date.now(), seen: true };
         this.setStatus('dead', '');
+        hub.emit('agentGone', this.row.id);
       }
     } catch (e: any) {
       this.error = e.message;
@@ -368,13 +434,74 @@ export class LiveSession extends EventEmitter {
     }
   }
 
+  /** Looks whether the agent still runs. Where that can't be told, what was known stays. */
+  async isGone(): Promise<boolean> {
+    if (this.row.agent === 'bash' || !this.host || !this.stream) return false;
+    const { stream, target } = this;
+    const look = (await lookAt(this.host, [target.socket]))?.get(paneKey(target));
+    if (!look || this.stream !== stream) return this.agentGone;
+    this.noteLook(look);
+    return look.left;
+  }
+
+  /** when it was first seen to have ended, 0 while it runs */
+  private leftAt = 0;
+  private seenRunning = false;
+  /** Of one that has ended: when that was found, and whether it was seen running before. */
+  ended: { at: number; seen: boolean } | null = null;
+  /** Seen once to have ended: the next look tells. */
+  maybeGone = () => this.leftAt > 0 && !this.agentGone;
+
+  /** It has ended once two looks in a row say so. */
+  noteLook(look: Look) {
+    if (this.restarting) return;
+    if (!look.left) {
+      this.leftAt = 0;
+      this.seenRunning = true;
+      if (!this.agentGone) return;
+      // someone started it again in that shell
+      this.agentGone = false;
+      this.ended = null;
+      this.forgetEnd();
+      q.parkMail.run(this.row.id, Date.now() - OLD_MAIL_MS);
+      this.scheduleAnalyze();
+      return void hub.emit('list');
+    }
+    if (this.agentGone) return;
+    if (!this.leftAt) return void (this.leftAt = Date.now());
+    if (Date.now() - this.leftAt < BETWEEN_LOOKS_MS) return;
+    this.agentGone = true;
+    this.ended = { at: this.leftAt, seen: this.seenRunning };
+    this.choices = null;
+    this.suggestion = '';
+    this.background = '';
+    this.setStatus('dead', '');
+    // 0, or Ctrl+C: it was ended in the usual way, by the person
+    if (!look.told && look.exit !== '0' && look.exit !== '130') hub.emit('agentGone', this.row.id);
+    hub.emit('list');
+  }
+
+  /** Kept in tmux with the pane it is about, so that it is said once, also after a restart of this service. */
+  toldOfEnd() {
+    if (this.agentGone) void this.host?.shText('tmux -L "$1" set-option -t "=$2:" @tw_told 1', [this.target.socket, this.target.name]).catch(() => {});
+  }
+  private forgetEnd() {
+    return this.host?.shText('tmux -L "$1" set-option -u -t "=$2:" @tw_told \\; set-option -u -t "=$2:" @tw_exit', [this.target.socket, this.target.name]).catch(() => {});
+  }
+
+  /** Before anything is typed for the agent: in the shell it leaves behind it would run as a command. */
+  async mustRun(): Promise<void> {
+    if (await this.isGone()) throw new HttpError(409, `${AGENT_NAME[this.row.agent]} 已退出，窗口里只剩命令行，没有发出去。先重启它`, 'gone');
+  }
+
   private scheduleAnalyze() {
-    if (this.analyzeTimer) return;
+    if (this.analyzeTimer || !this.looked) return;
     this.analyzeTimer = setTimeout(async () => {
       this.analyzeTimer = null;
       if (!this.screen) return;
       await this.screen.flush();
       if (!this.screen) return;
+      if (this.agentGone) return this.setStatus('dead', '');
       const { status, preview, mode, update, background, choices, suggestion: suggested, explicitIdle, apiError, talk } = this.screen.analyze();
       if (talk !== this.talk) {
         this.talk = talk;
@@ -585,6 +712,7 @@ export class LiveSession extends EventEmitter {
         if (!this.alive) return;
         // it became a project's member while this waited for its turn
         if ((joined = inProject(this.row.id))) return;
+        await this.mustRun();
         await this.clearPromptInput();
         await backend.submit(this.target, cfg.prompt, ['Enter']);
         await this.confirmSubmitted(['Enter']);
@@ -704,6 +832,18 @@ export class LiveSession extends EventEmitter {
    * keeping the tmux session and the conversation: stop it, then resume in the shell behind it.
    */
   async restartAgent(force = false, newArgs?: string): Promise<void> {
+    // for a moment there is only the shell, which is as it should be
+    this.restarting = true;
+    try {
+      await this.restartInPane(force, newArgs);
+    } finally {
+      await this.forgetEnd();
+      this.leftAt = 0;
+      this.restarting = false;
+    }
+  }
+
+  private async restartInPane(force: boolean, newArgs?: string): Promise<void> {
     if (this.row.agent !== 'claude' && this.row.agent !== 'agy') throw new Error('只有 Claude 和 AGY 会话支持');
     // restarting ends Claude's background shells and monitors: only when asked to explicitly
     if (this.background && !force) throw Object.assign(new Error(`会话有后台任务在运行（${this.background}），重启会结束它们`), { code: 'BACKGROUND' });
@@ -896,6 +1036,7 @@ export class LiveSession extends EventEmitter {
     if ((this.row.agent !== 'claude' && this.row.agent !== 'agy') || !this.screen || this.status === 'busy' || this.status === 'waiting') return;
     await this.screen.flush();
     if (!this.screen?.hasPromptInput()) return;
+    await this.mustRun();
     const t = this.target;
     await backend.keys(t, ['Escape']);
     await new Promise((r) => setTimeout(r, 120));
@@ -919,6 +1060,7 @@ export class LiveSession extends EventEmitter {
     // Claude Code's Ctrl+X Ctrl+S: into the conversation right away, not queued behind the current turn.
     // AGY: Enter queues the prompt, then Alt+M ("alt+m to send immediately") dispatches it immediately.
     const keys = now && this.row.agent === 'claude' ? ['C-x', 'C-s'] : ['Enter'];
+    await this.mustRun();
     await typing(() => backend.submit(this.target, text, keys));
     await this.confirmSubmitted(keys);
     if (now && this.row.agent === 'agy') {
@@ -937,7 +1079,7 @@ export class LiveSession extends EventEmitter {
     for (const wait of [400, 700, 1200]) {
       await new Promise((r) => setTimeout(r, wait));
       await this.screen?.flush();
-      if (!this.screen || this.status === 'waiting' || !this.screen.hasPromptInput()) return;
+      if (!this.screen || this.status === 'waiting' || !this.screen.hasPromptInput() || (await this.isGone())) return;
       console.warn(`session ${this.row.id}: message still in ${this.row.agent}'s input box, pressing ${keys.join(' ')} again`);
       await backend.keys(this.target, keys);
     }
@@ -1098,6 +1240,10 @@ export class LiveSession extends EventEmitter {
 
   stop() {
     this.stopped = true;
+    this.agentGone = false;
+    this.leftAt = 0;
+    this.seenRunning = false;
+    this.ended = null;
     this.clearAcTimers();
     this.acNextAt = null;
     if (this.retryTimer) clearTimeout(this.retryTimer);
@@ -1329,6 +1475,27 @@ async function pollActivity() {
     pollingActivity = false;
   }
 }
+/** Which agents have ended: every so often one command per host, for all its sessions. */
+let looking: Promise<void> | null = null;
+export function pollAgents(): Promise<void> {
+  return (looking ??= (async () => {
+    const byHost = new Map<number, LiveSession[]>();
+    for (const s of live.values()) if (s.row.agent !== 'bash' && s.alive && s.host?.status.ok) byHost.set(s.row.host_id, [...(byHost.get(s.row.host_id) ?? []), s]);
+    await Promise.all(
+      [...byHost].map(async ([hostId, list]) => {
+        const at = new Map(list.map((s) => [s, paneKey(s.target)]));
+        const seen = await lookAt(getHost(hostId)!, [...new Set(list.map((s) => s.target.socket))]);
+        for (const [s, key] of at) {
+          const look = seen?.get(key);
+          // (it may have been taken over or restarted while the answer was on its way)
+          if (look && s.alive && paneKey(s.target) === key) s.noteLook(look);
+        }
+      }),
+    );
+    hub.emit('agentsLooked');
+  })().finally(() => (looking = null)));
+}
+setInterval(() => void pollAgents().catch((e) => console.error(`agents: ${e.message}`)), LOOK_EVERY_MS).unref();
 setInterval(() => pollActivity().catch(() => {}), ACTIVITY_EVERY_MS).unref();
 setTimeout(() => pollActivity().catch(() => {}), 2000).unref();
 

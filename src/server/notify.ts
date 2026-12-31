@@ -105,14 +105,21 @@ hub.on('status', (id: number, status: AgentStatus) => {
       id,
       setTimeout(async () => {
         doneTimers.delete(id);
-        if (getLive(id)?.status !== 'idle') return;
+        const live = getLive(id);
+        if (live?.status !== 'idle') return;
+        // stopped by an error, not done; a project's own alarm for that has told already
+        if (live.apiError) {
+          if (!live.autoContinueState().alarmSet) push({ sessionId: id, kind: 'waiting', title: '出错停下了', text: live.apiError });
+          return;
+        }
         push({ sessionId: id, kind: 'done', title: '任务完成', text: await lastReply(id) });
       }, DONE_AFTER_MS),
     );
   } else if (status === 'offline' && prev !== 'offline') {
     push({ sessionId: id, kind: 'offline', title: '主机离线', text: getLive(id)?.error ?? '' });
   } else if (status === 'dead' && prev !== 'dead' && prev !== 'offline') {
-    push({ sessionId: id, kind: 'ended', title: '会话已结束', text: '' });
+    // (agents: exits.ts)
+    if (getLive(id)?.row.agent === 'bash') push({ sessionId: id, kind: 'ended', title: '会话已结束', text: '' });
   }
 });
 

@@ -1713,6 +1713,14 @@ export function ChatView({
       });
     });
   const sendKeys = (keys: string[]) => api('POST', `/_tw/api/sessions/${id}/keys`, { keys }).catch((e) => setError(e.message));
+  // its program has ended: all of the session is started again, on with the conversation
+  const [reviving, setReviving] = useState(false);
+  const revive = async () => {
+    if (session.adopted && !confirm(`重启会关闭原 tmux 会话「${session.tmux}」并重新创建，对话会接着来。确定重启？`)) return;
+    setReviving(true);
+    await api('POST', `/_tw/api/sessions/${id}/restart`, {}).catch((e) => setError(e.message));
+    setReviving(false);
+  };
   // restart feedback: "重启中…" at once, "✓ 已重启" when Claude is back (or after a while), "重启失败"
   const [restart, setRestart] = useState<Restart>('');
   // the server answers once Claude is back up (its input box is on screen), usually a few seconds
@@ -2072,7 +2080,7 @@ export function ChatView({
                     <button onClick={() => forget(p)}>取消</button>
                   </span>
                 ) : (
-                  <span class="pending-tag">{p.sent ? '已发送' : '发送中…'}</span>
+                  <span class="pending-tag">{!p.sent ? '发送中…' : state.status === 'busy' ? '已发送，忙完手头这一步就会读' : '已发送'}</span>
                 )}
               </div>
             </div>
@@ -2095,12 +2103,12 @@ export function ChatView({
                     <button onClick={() => api('POST', `/_tw/api/sessions/${id}/mail/continue`).catch((e) => setError(e.message))}>继续</button>
                   )}
                   {m.stuck && <button onClick={onOpenTerminal}>打开终端</button>}
-                  {canPush(m) && !m.paused && !m.stuck && (
+                  {canPush(m) && state.status !== 'dead' && !m.paused && !m.stuck && (
                     <button onClick={() => mailNow(m.uid)} title="现在就插入对话">
                       直接发送
                     </button>
                   )}
-                  {canPush(m) && !m.stuck && mail.filter(canPush).length > 1 && i === mail.length - 1 && <button onClick={() => mailNow()}>全部直接发送</button>}
+                  {canPush(m) && state.status !== 'dead' && !m.stuck && mail.filter(canPush).length > 1 && i === mail.length - 1 && <button onClick={() => mailNow()}>全部直接发送</button>}
                   {canPush(m) && (
                     <button
                       onClick={() =>
@@ -2259,6 +2267,19 @@ export function ChatView({
         </div>
       )}
       {!online && <div class="banner">连接中断，正在重连…</div>}
+      {online && state.status === 'dead' && !session.deleting && (
+        <div class="banner error">
+          {AGENT_LABEL[session.agent]} 已退出，消息送不进去。重启后会接着原来的对话
+          {session.access === 'control' && (
+            <>
+              {' '}
+              <button type="button" class="small-btn" disabled={reviving} onClick={() => void revive()}>
+                {reviving ? '重启中…' : '重启'}
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {online && state.status === 'offline' && !session.deleting && <div class="banner error">主机离线{state.error ? `：${state.error}` : ''}，恢复后会自动重连</div>}
       {state.autoContinue && (state.autoContinue.nextAt || state.autoContinue.paused) && (
         <div class="banner ac-banner">
@@ -2295,6 +2316,14 @@ export function ChatView({
               )}
             </div>
           )}
+        </div>
+      )}
+      {state.autoContinue && !state.autoContinue.inProject && state.autoContinue.apiError && !state.autoContinue.nextAt && !state.autoContinue.paused && (
+        <div class="banner ac-banner">
+          <div class="ac-banner-text">
+            <b>出错停下了</b> · 可以直接再发一条让它继续
+            <span class="ac-banner-err">{state.autoContinue.apiError}</span>
+          </div>
         </div>
       )}
       {state.autoContinue?.inProject && state.autoContinue.apiError && (

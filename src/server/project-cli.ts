@@ -14,7 +14,7 @@ import { ownRoles } from './roles.js';
 import { getHost } from './host.js';
 import { config } from './config.js';
 import { HttpError } from './http.js';
-import { dispatch, send as sendMail, waitingFor } from './mail.js';
+import { dispatch, parked, pump, send as sendMail, waitingFor } from './mail.js';
 import { push } from './notify.js';
 import { hub } from './sessions.js';
 import {
@@ -292,6 +292,50 @@ export async function agentDismiss(senderRow: SessionRow, ref: string, gone = fa
   return { ok: true, text: `已把「${m.role_title}」移出团队${name ? `，会话「${name}」` : ''}${m.worktree_branch ? `和分支 ${m.worktree_branch} ` : ''}还保留着；以后派活会自动归队，确定不再需要就加 --delete 删掉` };
 }
 
+// ---------- members whose program has ended ----------
+
+const mayRestart = (me: ProjectMemberRow) => !!me.can_staff;
+
+function memberToRevive(senderRow: SessionRow, ref: string): { proj: ProjectRow; me: ProjectMemberRow; m: ProjectMemberRow; sess: SessionRow } {
+  const { proj, me } = requireSenderProject(senderRow);
+  if (!mayRestart(me)) throw new HttpError(403, '用户没有允许你增减人员，不能重启成员；确实需要的话，用 tw report 请用户来');
+  const m = resolveMemberRef(q.projectMembers.all(proj.id), ref);
+  const sess = m?.session_id ? q.sessionById.get(m.session_id) : undefined;
+  if (!m || !sess) throw new HttpError(404, `团队里没有「${ref}」，用 tw team 看有谁`);
+  return { proj, me, m, sess };
+}
+
+const heldList = (sessionId: number) => q.mailQueued.all(sessionId).filter(parked);
+const heldText = (name: string, list: ReturnType<typeof heldList>) =>
+  [`「${name}」有 ${list.length} 条重启前压下的旧消息，没有自动送：`, ...list.map((m) => `- ${m.from_name}，${Math.floor((Date.now() - m.created_at) / 60_000)} 分钟前：${m.text.replace(/\s+/g, ' ').slice(0, 80)}`), `还有用就 tw held "${name}" --send 全部送出，过时了就 tw held "${name}" --drop 全部撤回`].join('\n');
+
+/** The program of a member has ended: start it again, on with its conversation. */
+export async function agentRestart(senderRow: SessionRow, ref: string): Promise<{ ok: boolean; text: string }> {
+  const { proj, me, m, sess } = memberToRevive(senderRow, ref);
+  if (memberStatus(sess.id) !== 'dead') throw new HttpError(409, `「${m.role_title}」${STATUS_ZH[memberStatus(sess.id)] ?? ''}，没有退出，不用重启`);
+  if (sess.adopted) throw new HttpError(403, `「${sess.name}」是用户接管进来的 tmux 会话，请用户来重启`);
+  await sessionOps.restartSession(sess.id);
+  q.insertProjectEvent.run({ project_id: proj.id, kind: 'system', title: '重启成员', content: `${m.role_title}（${sess.name}）已退出，由「${me.role_title}」重启`, from_name: BY_MEMBER, targets: JSON.stringify([sess.name]), created_at: Date.now() });
+  q.touchProject.run(Date.now(), proj.id);
+  const list = heldList(sess.id);
+  return { ok: true, text: `已重启「${m.role_title}」，对话接着来${list.length ? `\n${heldText(m.role_title, list)}` : ''}` };
+}
+
+/** What waited for a member before it was started again: all of it goes, or none. */
+export function agentHeld(senderRow: SessionRow, ref: string, action: string): { ok: boolean; text: string } {
+  const { m, sess } = memberToRevive(senderRow, ref);
+  const list = heldList(sess.id);
+  if (!list.length) return { ok: true, text: `「${m.role_title}」没有等着决定的旧消息` };
+  if (!action) return { ok: true, text: heldText(m.role_title, list) };
+  if (action !== 'send' && action !== 'drop') throw new HttpError(400, '写 --send 或 --drop');
+  if (action === 'send') {
+    q.unparkMail.run(sess.id);
+    void pump(sess.id);
+  } else for (const x of list) q.cancelMail.run(x.uid, sess.id);
+  hub.emit('list');
+  return { ok: true, text: action === 'send' ? `${list.length} 条旧消息会送给「${m.role_title}」` : `已撤回 ${list.length} 条旧消息` };
+}
+
 // ---------- agent CLI handlers (`tw team/broadcast/report/task/info`) ----------
 
 /** Messages that wait this long for a member are worth a word to the others. */
@@ -342,6 +386,8 @@ export async function agentTeam(senderRow: SessionRow) {
     ),
   ];
 
+  const ended = items.filter((i) => i.sessionId && i.status === 'dead');
+  if (ended.length) lines.push('', `已退出的成员收不到消息：${ended.map((i) => i.roleTitle).join('、')}。${mayRestart(me) ? '用 tw restart "名字" 重启，对话会接着来；不再需要的用 tw dismiss "名字"' : '由负责增减人员的成员用 tw restart 重启'}`);
   const stuck = items.filter((i) => i.held);
   if (stuck.length) lines.push('', '压着的消息：', ...stuck.map((i) => `${i.roleTitle}：${i.held}`));
 

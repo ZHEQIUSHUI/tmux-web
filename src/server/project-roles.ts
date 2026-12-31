@@ -277,7 +277,7 @@ export const STATUS_ZH: Record<string, string> = {
   busy: '运行中',
   waiting: '等用户确认',
   offline: '离线',
-  dead: '已结束',
+  dead: '已退出',
   starting: '启动中',
 };
 

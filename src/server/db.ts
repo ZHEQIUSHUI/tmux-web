@@ -377,7 +377,10 @@ export const q = {
   deletePeer: db.prepare('delete from peers where id = ? and owner_id = ?'),
   mailSent: db.prepare("update agent_mail set status = 'sent', sent_at = ? where uid = ?"),
   /** the person wants it in now; uid '' = all that wait for the session */
-  mailUrgent: db.prepare<[{ id: number; uid: string }]>("update agent_mail set urgent = 1 where to_id = @id and status = 'queued' and (@uid = '' or uid = @uid)"),
+  mailUrgent: db.prepare<[{ id: number; uid: string }]>("update agent_mail set urgent = 1, error = '' where to_id = @id and status = 'queued' and (@uid = '' or uid = @uid)"),
+  // still 'queued', and `error` says why it isn't sent by itself
+  parkMail: db.prepare("update agent_mail set error = 'parked' where to_id = ? and status = 'queued' and created_at < ?"),
+  unparkMail: db.prepare("update agent_mail set error = '' where to_id = ? and status = 'queued' and error = 'parked'"),
   mailBatched: db.prepare('update agent_mail set batch = ? where uid = ?'),
   mailBatch: db.prepare<[string, number], MailRow>('select * from agent_mail where batch = ? and to_id = ? order by urgent desc, created_at, rowid'),
   mailFailed: db.prepare("update agent_mail set status = 'failed', error = ? where uid = ?"),

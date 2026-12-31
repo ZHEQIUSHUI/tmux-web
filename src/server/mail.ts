@@ -565,6 +565,9 @@ const BOXLESS_MS = 60_000;
 /** It won't pass by itself: the person has to look. */
 const lostBox = (id: number) => Date.now() - (boxless.get(id) ?? Infinity) >= BOXLESS_MS;
 
+/** From before the agent ended, and it has been started again since: may be out of date, so it doesn't go by itself. */
+export const parked = (m: MailRow) => m.status === 'queued' && m.error === 'parked';
+
 /** Why a message can't be typed in right now, or '' if it can. */
 export async function holdUp(live: Pick<LiveSession, 'row' | 'alive' | 'status' | 'typedAt' | 'screen'>, m: MailRow): Promise<string> {
   const id = live.row.id;
@@ -572,6 +575,8 @@ export async function holdUp(live: Pick<LiveSession, 'row' | 'alive' | 'status' 
   if (paused) return paused;
   const rounds = roundsUp(m);
   if (rounds) return `已经来回 ${rounds} 轮，等你同意后继续`;
+  if (live.status === 'dead') return '它已退出，消息先留着，重启后再送';
+  if (parked(m)) return '它退出过，这是重启前压下的旧消息，没有自动送，等你决定送还是撤回';
   if (!live.alive || !live.screen || !['idle', 'busy', 'waiting'].includes(live.status)) return '会话没有连上';
   // a menu is up: Enter would choose from it
   if (live.status === 'waiting') return '正在等你确认';
@@ -584,6 +589,7 @@ export async function holdUp(live: Pick<LiveSession, 'row' | 'alive' | 'status' 
   if (box !== 'none') boxless.delete(id);
   else if (!boxless.has(id)) boxless.set(id, Date.now());
   // no input box: the agent has quit and a shell is there (which would run the text), or something covers it
+  if (box === 'none' && live.screen?.survey()) return 'AGY 弹出了使用体验问卷，挡住了输入框。等它忙完这一轮，会请你跳过';
   if (box === 'none') return lostBox(id) ? '一直没看到输入框，消息打不进去。可能被菜单或别的界面盖住了，也可能 agent 已经退出。请到「终端」里看一下：关掉菜单，或重新启动 agent，输入框出来后会自动送达' : '没有看到输入框';
   if (box === 'draft') return '输入框里有没发完的字';
   return '';
@@ -610,7 +616,7 @@ const answering = (id: number) => q.openAsks.all(id).some((a) => Date.now() - (a
  * reply to the prompt is its answer.
  */
 export function nextBatch(id: number, busy: boolean): MailRow[] {
-  const free = q.mailQueued.all(id).filter((m) => !held.has(m.uid) && !roundsUp(m) && !projectPaused(m.from_id, m.to_id));
+  const free = q.mailQueued.all(id).filter((m) => !held.has(m.uid) && !parked(m) && !roundsUp(m) && !projectPaused(m.from_id, m.to_id));
   const urgent = free.filter((m) => m.urgent);
   const out: MailRow[] = [];
   let size = 0;
@@ -657,6 +663,8 @@ async function pumpOnce(id: number) {
     const busy = live.status === 'busy';
     const batch = nextBatch(id, busy);
     if (!batch.length) return;
+    // once more, right before it: a shell would run the text
+    if (await live.isGone()) return;
     const agent = live.row.agent;
     // Claude and Codex take in a queued message at their next step; AGY only when told to
     const now = busy && (agent === 'agy' || batch.some((m) => m.urgent));
@@ -714,7 +722,7 @@ export async function waitingFor(id: number) {
       text: m.text.slice(0, 4000),
       at: m.created_at,
       why: live ? await holdUp(live, m) : '会话没有连上',
-      stuck: !!live?.alive && lostBox(id),
+      stuck: !!live?.alive && live.status !== 'dead' && !parked(m) && lostBox(id),
       paused: roundsUp(m) > 0 || !!projectPaused(m.from_id, m.to_id),
       sent: false,
     })),

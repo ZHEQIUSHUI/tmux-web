@@ -34,6 +34,19 @@ function endsInMenuKeys(lines: string[]): boolean {
     return keys.every((k) => KEY_HINT.test(k)) && keys.some((k) => MENU_KEY.test(k));
   });
 }
+/** AGY's "How's the CLI experience so far?": one row of keys where its input box was, until one is pressed. */
+const SURVEY = /^\s*\[1\]\s+\S.*\s\[0\]\s+Skip\s*$/;
+/** The line its question is on, -1 if it isn't up. */
+function surveyAt(lines: string[]): number {
+  let seen = 0;
+  for (let i = lines.length - 1; i > 0 && seen < 3; i--) {
+    if (!lines[i].trim()) continue;
+    seen++;
+    if (SURVEY.test(lines[i]) && /[?:]\s*$/.test(lines[i - 1])) return i - 1;
+  }
+  return -1;
+}
+const SKIP_SURVEY: Choices = { question: 'AGY 弹出了使用体验问卷，挡住了输入框，跳过后才收得到消息', options: [{ n: 0, label: '跳过', selected: false }] };
 const MODES: [RegExp, string][] = [
   [/bypass permissions on/i, 'bypassPermissions'],
   [/accept edits on/i, 'acceptEdits'],
@@ -229,7 +242,7 @@ const NOISE = [/tmux detected · scroll with/];
 // turn aborts on a backend failure. Intentionally narrow so normal assistant replies discussing
 // errors never false-positive.
 const API_ERR_GLYPH =
-  /^\s*[✗✕✖✘■⚠!]\s*(?:(?:API|Model|Provider|Stream|Network|Connection|Request|Server|Gateway)\s+(?:error|failed|disconnected|timeout|timed out|unavailable|overloaded|reset|closed)|Error\s*[:(]|Rate\s*limit|Quota|Overloaded|Service\s+unavailable|HTTP\s*(?:429|5\d\d)\b|Failed\s+to\s+(?:fetch|connect|stream|send|call|generate)|Unable\s+to\s+reach)/i;
+  /^\s*[✗✕✖✘■⚠!]\s*(?:[A-Z][A-Z_]{3,}\s*\(code\s*\d+\)|(?:API|Model|Provider|Stream|Network|Connection|Request|Server|Gateway)\s+(?:error|failed|disconnected|timeout|timed out|unavailable|overloaded|reset|closed)|Error\s*[:(]|Rate\s*limit|Quota|Overloaded|Service\s+unavailable|HTTP\s*(?:429|5\d\d)\b|Failed\s+to\s+(?:fetch|connect|stream|send|call|generate)|Unable\s+to\s+reach)/i;
 const API_ERR_EXPLICIT =
   /^\s*(?:[✗✕✖✘■⚠!•·-]\s*)?(?:API\s+Error|APIError|APIConnectionError|APIStatusError|InternalServerError|RateLimitError|OverloadedError|FetchError)\s*[:(\s]/i;
 const API_ERR_PREFIX_NET =
@@ -484,6 +497,11 @@ export class Screen {
     return '';
   }
 
+  /** AGY's survey covers its input box. */
+  survey(): boolean {
+    return this.promptBox() === 'none' && surveyAt(this.lines()) >= 0;
+  }
+
   /** Classify the agent's state and pull out the text it is producing right now. */
   analyze(): { status: AgentStatus; preview: string; mode: string; update: boolean; background: string; choices: Choices | null; suggestion: string; explicitIdle?: boolean; apiError: string; talk: string } {
     const lines = this.lines().filter((l) => !NOISE.some((re) => re.test(l)));
@@ -494,13 +512,16 @@ export class Screen {
     // "✔ Update installed · Restart to update" (newer: "· /restart to apply") in the footer: a new
     // version is waiting (shown just above the input box, so look a bit higher than the footer)
     const update = /(Update installed|·)\s*·?\s*\/?Restart to (update|apply)/i.test(lines.slice(-8).join('\n'));
-    const choices = findChoices(lines);
+    const survey = this.promptBox() === 'none' ? surveyAt(lines) : -1;
+    // it can come up in the middle of a turn, which goes on behind it
+    const atWork = survey >= 0 && (FOOTER_BUSY.test(lines[lines.length - 1]) || SPINNER_BUSY.test(lines.slice(Math.max(0, survey - 3), survey).join('\n')));
+    const choices = survey >= 0 ? (atWork ? null : SKIP_SURVEY) : findChoices(lines);
     const bottom = lines.filter((l) => l.trim()).slice(-3).join('\n');
     // AGY has "esc to cancel" below its input box while it works: only without a box is it a menu's
     const waiting = choices !== null || PLAIN_CONFIRM.test(bottom) || (endsInMenuKeys(lines) && this.promptBox() === 'none');
 
-    let end = lines.length;
-    if (!waiting) {
+    let end = atWork ? survey : lines.length;
+    if (!waiting && !atWork) {
       // drop the input box at the bottom: find the prompt line, then cut at the frame above it
       for (let i = lines.length - 1; i >= Math.max(0, lines.length - 30); i--) {
         // further up (a long list of background agents below the box) only the framed box itself counts
