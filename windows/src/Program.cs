@@ -26,6 +26,11 @@ namespace TmuxWeb
       Application.EnableVisualStyles();
       Application.SetCompatibleTextRenderingDefault(false);
 
+      // .NET offers TLS 1.0 at most unless told; before anything asks a server (updates do so
+      // without one connected)
+      System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+      System.Net.ServicePointManager.DefaultConnectionLimit = 32;
+
       if (args.Length >= 1 && args[0] == "--updated") Updater.Cleanup();
 
       // one app: a second start brings the first one's window back

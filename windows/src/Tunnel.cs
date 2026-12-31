@@ -536,12 +536,6 @@ namespace TmuxWeb
 
   public static class Http
   {
-    static Http()
-    {
-      ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-      ServicePointManager.DefaultConnectionLimit = 32;
-    }
-
     public struct Answer { public bool ok; public int ms; public string error; }
 
     /// any HTTP answer at all (401 included)
