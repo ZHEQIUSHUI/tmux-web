@@ -2038,6 +2038,22 @@ export function ChatView({
     }
   }, [items, pending, mail, state.preview, state.status, hit]);
 
+  // ...also when it gets another size: a keyboard opens, a phone is turned. For a moment after that only the user's
+  // finger may move it: with the keyboard open, iOS scrolls it up a little once the phone has been turned.
+  const fitted = useRef({ size: '', until: 0 });
+  const sizeOf = (el: HTMLElement) => `${el.clientWidth}x${el.clientHeight}`;
+  const byHand = () => void (fitted.current.until = 0);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const o = new ResizeObserver(() => {
+      fitted.current = { size: sizeOf(el), until: Date.now() + 800 };
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    });
+    o.observe(el);
+    return () => o.disconnect();
+  }, []);
+
   // new at the bottom while reading further up (older ones prepended don't count)
   const lastId = items[items.length - 1]?.id;
   const seenLast = useRef(lastId);
@@ -2059,6 +2075,10 @@ export function ChatView({
   const onScroll = () => {
     const el = scroller.current!;
     const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (stick.current && (sizeOf(el) !== fitted.current.size || Date.now() < fitted.current.until)) {
+      if (gap > 1) el.scrollTop = el.scrollHeight;
+      return;
+    }
     stick.current = gap < 60;
     setAway(gap > 300);
     if (gap < 60) setUnseen(false);
@@ -2139,7 +2159,7 @@ export function ChatView({
       )}
       {search && <ChatSearch sid={id} onQuery={setQuery} onPick={jump} onClose={() => onSearchClose?.()} />}
       <PinchZoom of={id} />
-      <div class="scroller" ref={scroller} onScroll={onScroll}>
+      <div class="scroller" ref={scroller} onScroll={onScroll} onTouchStart={byHand} onWheel={byHand}>
         <div class="messages" ref={messages}>
           {page?.hasMore && (
             <button class="older" onClick={loadOlder} disabled={loadingOlder}>

@@ -1,7 +1,7 @@
 import { AgentMailModal } from './mail-view';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { api, type Folder, type HostInfo, type JumpTarget, type Notice, type Me, type ProjectRoleKey, type ProjectSummary, type SessionInfo } from './api';
-import { AGENT_LABEL, STATUS_LABEL, liveStream, quotePath, store, useHashFilePreview, useHashFiles, useHashSession, useNarrow } from './lib';
+import { AGENT_LABEL, STATUS_LABEL, coarsePointer, liveStream, quotePath, store, useHashFilePreview, useHashFiles, useHashSession, useNarrow } from './lib';
 import { Icon, Safe } from './ui';
 import { ChatView } from './chat';
 import { TerminalView } from './terminal-view';
@@ -169,7 +169,7 @@ export function SessionPane({
           onOpenProject={onOpenProject}
         />
       )}
-      {tab === 'term' && <TerminalView key={session.id} sessionId={session.id} canWrite={session.access === 'control'} />}
+      {tab === 'term' && <TerminalView key={`${session.id}${narrow ? 'm' : ''}`} sessionId={session.id} canWrite={session.access === 'control'} />}
       {tab === 'files' && (
         <FilesView
           key={session.id}
@@ -544,208 +544,171 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
 
   return (
     <div class={`app ${sideW < 310 ? 'side-tight' : ''} ${sideW < 250 ? 'side-tiny' : ''}`} style={narrow ? undefined : { '--side-w': `${sideW}px` }}>
+      {/* on a phone the list stays mounted under the session view: going back keeps its scroll and state */}
       {narrow ? (
-        <>
-          {/* the list stays mounted under the session view: going back keeps its scroll and state */}
-          <MobileHome
-            me={me}
-            sessions={sessions}
-            folders={folders}
-            projects={projects}
-            onPickProject={openProject}
-            onNewProject={() => setModal('new-project')}
-            hostBanner={hostBanner}
-            onPick={pick}
-            onNew={() => setModal('new')}
-            onFiles={openFiles}
-            onStats={() => setModal('stats')}
-            onFeed={() => setModal('feed')}
-            feedCount={feedBadge}
-            onMenu={() => setModal('menu')}
-            onAdmin={() => setModal('admin')}
-            onEditFolder={setEditFolder}
-            unread={unread}
-          />
-          {shownProject !== null && (
-            <SwipeBack key="project" inner={projectInner} onBack={closeProject}>
-              <Safe key={shownProject}>
-              <ProjectView
-                me={me}
-                projectId={shownProject}
-                innerBack={projectInner}
-                summary={projects.find((p) => p.id === shownProject)}
-                sessions={sessions || []}
-                narrow
-                onBack={closeProject}
-                onOpenSession={(sid: number) => pick(sid, undefined, currentProject)}
-                onDeleted={() => {
-                  closeProject();
-                  void loadProjects();
-                }}
-                onChanged={() => void loadProjects()}
-              />
-              </Safe>
-            </SwipeBack>
-          )}
-          {currentProject === null && session && (
-            <SwipeBack key="session" onBack={back}>
-              <SessionPane
-                me={me}
-                session={session}
-                folders={folders}
-                narrow
-                onBack={back}
-                onNewAt={newSessionAt}
-                jump={jumpTarget}
-                onJumpHandled={() => clearJump(session.id)}
-                projectCtx={projectCtxFor(session.id)}
-                onOpenProject={openProject}
-              />
-            </SwipeBack>
-          )}
-          {currentProject === null && !session && filesOpen && (
-            <SwipeBack onBack={back}>
-              <GlobalFiles narrow onBack={back} onNewAt={newSessionAt} />
-            </SwipeBack>
-          )}
-        </>
+        <MobileHome
+          me={me}
+          sessions={sessions}
+          folders={folders}
+          projects={projects}
+          onPickProject={openProject}
+          onNewProject={() => setModal('new-project')}
+          hostBanner={hostBanner}
+          onPick={pick}
+          onNew={() => setModal('new')}
+          onFiles={openFiles}
+          onStats={() => setModal('stats')}
+          onFeed={() => setModal('feed')}
+          feedCount={feedBadge}
+          onMenu={() => setModal('menu')}
+          onAdmin={() => setModal('admin')}
+          onEditFolder={setEditFolder}
+          unread={unread}
+        />
       ) : (
-        <>
-          <Sidebar
-            me={me}
-            hostBanner={hostBanner}
-            sessions={sessions || []}
-            folders={folders}
-            projects={projects}
-            currentProject={currentProject}
-            onPickProject={openProject}
-            onNewProject={() => setModal('new-project')}
-            onEditFolder={setEditFolder}
-            unread={unread}
-            onMenu={() => setModal('menu')}
-            current={current}
-            active={onScreen}
-            views={views.map((v) => ({ id: v.id, ids: idsOf(v.grid) }))}
-            viewId={view?.id ?? null}
-            onPickView={pickView}
-            onRemoveView={(id) => {
-              removeView(id);
-              if (id === viewId) setViewId(null);
-            }}
-            onPick={pick}
-            onNew={() => setModal('new')}
-            onFiles={openFiles}
-            onStats={() => setModal('stats')}
-            onFeed={() => setModal('feed')}
-            feedCount={feedBadge}
-            filesOpen={filesOpen}
-            onAdmin={() => setModal('admin')}
-            onPassword={() => setModal('password')}
-            onTokens={() => setModal('tokens')}
-            onLogout={logout}
-          />
-          <div class="side-resizer" onPointerDown={resizeSide} title="拖动调整宽度" />
-          {currentProject !== null ? (
-            <Safe key={currentProject}>
+        <Sidebar
+          me={me}
+          hostBanner={hostBanner}
+          sessions={sessions || []}
+          folders={folders}
+          projects={projects}
+          currentProject={currentProject}
+          onPickProject={openProject}
+          onNewProject={() => setModal('new-project')}
+          onEditFolder={setEditFolder}
+          unread={unread}
+          onMenu={() => setModal('menu')}
+          current={current}
+          active={onScreen}
+          views={views.map((v) => ({ id: v.id, ids: idsOf(v.grid) }))}
+          viewId={view?.id ?? null}
+          onPickView={pickView}
+          onRemoveView={(id) => {
+            removeView(id);
+            if (id === viewId) setViewId(null);
+          }}
+          onPick={pick}
+          onNew={() => setModal('new')}
+          onFiles={openFiles}
+          onStats={() => setModal('stats')}
+          onFeed={() => setModal('feed')}
+          feedCount={feedBadge}
+          filesOpen={filesOpen}
+          onAdmin={() => setModal('admin')}
+          onPassword={() => setModal('password')}
+          onTokens={() => setModal('tokens')}
+          onLogout={logout}
+        />
+      )}
+      {!narrow && <div class="side-resizer" onPointerDown={resizeSide} title="拖动调整宽度" />}
+      {/* One place for both layouts: a phone turned on its side goes from one to the other, and what is open or
+          being written must still be there (also in a project under a member's session: beside the list it is hidden). */}
+      {shownProject !== null && (narrow || coarsePointer || currentProject !== null) && (
+        <Beside key="project" pushed={narrow} hidden={!narrow && currentProject === null} inner={projectInner} onBack={closeProject}>
+          <Safe key={shownProject}>
             <ProjectView
               me={me}
-              projectId={currentProject}
-              summary={projects.find((p) => p.id === currentProject)}
+              projectId={shownProject}
+              innerBack={projectInner}
+              summary={projects.find((p) => p.id === shownProject)}
               sessions={sessions || []}
+              narrow={narrow}
               onBack={closeProject}
               onOpenSession={(sid: number) => pick(sid, undefined, currentProject)}
               onDeleted={() => {
-                setCurrentProject(null);
+                closeProject();
                 void loadProjects();
               }}
               onChanged={() => void loadProjects()}
             />
-            </Safe>
-          ) : view && sessions ? (
-            <MultiPane
+          </Safe>
+        </Beside>
+      )}
+      {currentProject !== null ? null : view && sessions ? (
+        <MultiPane
+          me={me}
+          view={view}
+          sessions={sessions}
+          folders={folders}
+          renderPane={({ session: s, onClose }) => (
+            <SessionPane
               me={me}
-              view={view}
-              sessions={sessions}
+              session={s}
               folders={folders}
-              renderPane={({ session: s, onClose }) => (
-                <SessionPane
-                  me={me}
-                  session={s}
-                  folders={folders}
-                  narrow={false}
-                  onBack={onClose!}
-                  onNewAt={newSessionAt}
-                  onClose={onClose}
-                  jump={jumpTarget}
-                  onJumpHandled={() => clearJump(s.id)}
-                  projectCtx={projectCtxFor(s.id)}
-                  onOpenProject={openProject}
-                />
-              )}
-              onSingle={(sid) => {
-                setCurrentProject(null);
-                removeView(view.id);
-                setCurrent(sid);
+              narrow={false}
+              onBack={onClose!}
+              onNewAt={newSessionAt}
+              onClose={onClose}
+              jump={jumpTarget}
+              onJumpHandled={() => clearJump(s.id)}
+              projectCtx={projectCtxFor(s.id)}
+              onOpenProject={openProject}
+            />
+          )}
+          onSingle={(sid) => {
+            setCurrentProject(null);
+            removeView(view.id);
+            setCurrent(sid);
+          }}
+        />
+      ) : session ? (
+        <Beside key="session" pushed={narrow} onBack={back}>
+          <SessionPane
+            me={me}
+            session={session}
+            folders={folders}
+            narrow={narrow}
+            onBack={back}
+            onNewAt={newSessionAt}
+            jump={jumpTarget}
+            onJumpHandled={() => clearJump(session.id)}
+            projectCtx={projectCtxFor(session.id)}
+            onOpenProject={openProject}
+          />
+          {/* drag another session in: the two side by side */}
+          {!narrow && dragging && (
+            <DropZones
+              can={() => true}
+              onDrop={(d, sid) => {
+                const grid = place([[session.id]], session.id, d, sid);
+                if (!grid) return;
+                const id = newViewId();
+                saveView({ id, grid });
+                setViewId(id);
               }}
             />
-          ) : session ? (
-            <div class="single-pane">
-              <SessionPane
-                me={me}
-                session={session}
-                folders={folders}
-                narrow={false}
-                onBack={() => setCurrent(null)}
-                onNewAt={newSessionAt}
-                jump={jumpTarget}
-                onJumpHandled={() => clearJump(session.id)}
-                projectCtx={projectCtxFor(session.id)}
-                onOpenProject={openProject}
-              />
-              {/* drag another session in: the two side by side */}
-              {dragging && (
-                <DropZones
-                  can={() => true}
-                  onDrop={(d, sid) => {
-                    const grid = place([[session.id]], session.id, d, sid);
-                    if (!grid) return;
-                    const id = newViewId();
-                    saveView({ id, grid });
-                    setViewId(id);
-                  }}
-                />
-              )}
-            </div>
-          ) : filesOpen ? (
-            <GlobalFiles narrow={false} onBack={() => setFilesOpen(false)} onNewAt={newSessionAt} />
-          ) : (
-            <section class="pane placeholder">
-              {sessions === null ? (
-                <p class="dim">加载中…</p>
-              ) : (
-                <div class="empty-card">
-                  <img class="empty-logo" src="/_tw/icon-192.png?v=df3da171" alt="" width="52" height="52" />
-                  <h2>Banyan</h2>
-                  <p class="dim">
-                    {sessions.length
-                      ? `共 ${sessions.length} 个会话${sessions.some((s) => s.status === 'busy') ? ` · ${sessions.filter((s) => s.status === 'busy').length} 个运行中` : ''}${sessions.some((s) => s.status === 'waiting') ? ` · ${sessions.filter((s) => s.status === 'waiting').length} 个等待确认` : ''}`
-                      : '管理 Claude Code、Codex、AGY 与 Shell 会话'}
-                  </p>
-                  <div class="empty-actions">
-                    <button class="primary" onClick={() => setModal('new')}>
-                      ＋ 新建会话
-                    </button>
-                    <button onClick={() => setModal('new-project')}>+ 团队项目</button>
-                    <button onClick={() => setModal('feed')}>全局动态{feedBadge ? ` (${feedBadge})` : ''}</button>
-                    <button onClick={openFiles}>文件浏览器</button>
-                    <button onClick={() => setModal('stats')}>服务器资源</button>
-                  </div>
-                  <p class="empty-tip dim small">提示：Ctrl+K 快速切会话 · Alt+A 全局动态 · Ctrl+F 搜对话 · Alt+1~4 切标签 · 拖入左侧会话分屏</p>
-                </div>
-              )}
-            </section>
           )}
-        </>
+        </Beside>
+      ) : filesOpen ? (
+        <Beside key="files" pushed={narrow} onBack={back}>
+          <GlobalFiles narrow={narrow} onBack={back} onNewAt={newSessionAt} />
+        </Beside>
+      ) : narrow ? null : (
+        <section class="pane placeholder">
+          {sessions === null ? (
+            <p class="dim">加载中…</p>
+          ) : (
+            <div class="empty-card">
+              <img class="empty-logo" src="/_tw/icon-192.png?v=df3da171" alt="" width="52" height="52" />
+              <h2>Banyan</h2>
+              <p class="dim">
+                {sessions.length
+                  ? `共 ${sessions.length} 个会话${sessions.some((s) => s.status === 'busy') ? ` · ${sessions.filter((s) => s.status === 'busy').length} 个运行中` : ''}${sessions.some((s) => s.status === 'waiting') ? ` · ${sessions.filter((s) => s.status === 'waiting').length} 个等待确认` : ''}`
+                  : '管理 Claude Code、Codex、AGY 与 Shell 会话'}
+              </p>
+              <div class="empty-actions">
+                <button class="primary" onClick={() => setModal('new')}>
+                  ＋ 新建会话
+                </button>
+                <button onClick={() => setModal('new-project')}>+ 团队项目</button>
+                <button onClick={() => setModal('feed')}>全局动态{feedBadge ? ` (${feedBadge})` : ''}</button>
+                <button onClick={openFiles}>文件浏览器</button>
+                <button onClick={() => setModal('stats')}>服务器资源</button>
+              </div>
+              <p class="empty-tip dim small">提示：Ctrl+K 快速切会话 · Alt+A 全局动态 · Ctrl+F 搜对话 · Alt+1~4 切标签 · 拖入左侧会话分屏</p>
+            </div>
+          )}
+        </section>
       )}
       <Toasts
         list={toasts}
@@ -921,8 +884,9 @@ function scrollsSidewaysRight(el: Element | null, stop: Element): boolean {
 }
 
 /**
- * The pushed session view, which can be swiped right to go back (like iOS): it follows the
- * finger with the list showing underneath; released far or fast enough, it slides away.
+ * What is open: beside the list, or on a phone over it (`pushed`). There it can be swiped right to go
+ * back (like iOS): it follows the finger with the list showing underneath; released far or fast
+ * enough, it slides away.
  * In the terminal (which uses touch itself) only a swipe from the left edge counts.
  */
 /** The global file browser: any host you may use, from its home directory. */
@@ -982,11 +946,12 @@ function prevIsThisPage(): boolean {
 }
 
 /** `inner`: when filled, a swipe takes one step back inside the page and the page stays. */
-function SwipeBack({ onBack, inner, children }: { onBack: () => void; inner?: { current: (() => void) | null }; children: any }) {
+function Beside({ pushed, hidden, onBack, inner, children }: { pushed: boolean; hidden?: boolean; onBack: () => void; inner?: { current: (() => void) | null }; children: any }) {
   const el = useRef<HTMLDivElement>(null);
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
   useEffect(() => {
+    if (!pushed) return;
     const node = el.current!;
     let start: { x: number; y: number; t: number } | null = null;
     let dragging = false;
@@ -1054,10 +1019,11 @@ function SwipeBack({ onBack, inner, children }: { onBack: () => void; inner?: { 
       node.removeEventListener('touchmove', onMove);
       node.removeEventListener('touchend', onEnd);
       node.removeEventListener('touchcancel', onEnd);
+      node.style.transition = node.style.transform = '';
     };
-  }, []);
+  }, [pushed]);
   return (
-    <div class="m-push" ref={el}>
+    <div class={pushed ? 'm-push' : 'single-pane'} style={{ display: hidden ? 'none' : '' }} ref={el}>
       {children}
     </div>
   );

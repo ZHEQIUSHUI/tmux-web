@@ -151,14 +151,25 @@ export class Tab {
     return r.result.value;
   }
 
+  /** Another size: a phone on its side, say. */
+  size = (v: View, width: number, height: number) => this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: v.scale, mobile: v.phone });
+
   goto = (url: string) => this.send('Page.navigate', { url });
 
-  private async until(what: string, expression: string) {
+  async until(what: string, expression: string) {
     for (const end = Date.now() + 8000; Date.now() < end; await sleep(40)) if (await this.eval(expression).catch(() => false)) return;
     throw new Error(`没有等到${what}`);
   }
 
   see = (selector: string) => this.until(` ${selector}`, `!!document.querySelector(${JSON.stringify(selector)})`);
+
+  async type(selector: string, text: string) {
+    await this.see(selector);
+    await this.eval(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.focus(); e.value = ${JSON.stringify(text)}; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  }
+
+  /** Waits for this in the field. */
+  holds = (selector: string, text: string) => this.until(`${selector} 里的「${text}」`, `!!document.querySelector(${JSON.stringify(selector)})?.value.includes(${JSON.stringify(text)})`);
 
   /** The first visible thing with this label, or exactly this text but for a count after it. */
   async click(text: string, within = '') {

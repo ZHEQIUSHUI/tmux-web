@@ -27,6 +27,8 @@ interface Shot {
   /** not signed in */
   out?: true;
   dark?: true;
+  /** only as on a phone */
+  phone?: true;
   go?: (t: Tab, phone: boolean) => Promise<void>;
 }
 const openProject = async (t: Tab) => {
@@ -34,6 +36,14 @@ const openProject = async (t: Tab) => {
   await t.click('商城改版');
   await t.see('.board');
 };
+/** On its side and back again: that goes to the computer's layout and back, and what was typed must live through it. */
+async function turn(t: Tab, typed: [selector: string, text: string][]) {
+  for (const [w, h] of [[PHONE.height, PHONE.width], [PHONE.width, PHONE.height]]) {
+    await t.size(PHONE, w, h);
+    await t.see(w > h ? '.sidebar' : '.m-home');
+    for (const [selector, text] of typed) await t.holds(selector, text);
+  }
+}
 const PAGES: Shot[] = [
   { name: '登录', out: true, go: (t) => t.see('.login-form') },
   { name: '会话列表', dark: true, go: async (t, phone) => (phone ? t.click('会话') : t.see('.s-main')) },
@@ -47,6 +57,78 @@ const PAGES: Shot[] = [
   { name: '项目设置', go: async (t) => (await openProject(t), await t.click('项目设置')) },
   { name: '服务器资源', go: async (t) => (await t.click('服务器资源'), await t.see('.st-bar')) },
   { name: '新建会话', go: async (t) => (await t.click('新建'), await t.click('会话', '.new-menu'), await t.see('.overlay form')) },
+  {
+    name: '转屏后的会话设置',
+    hash: '#/s/1',
+    phone: true,
+    go: async (t) => {
+      await t.click('设置', '.pane-head');
+      await t.type('.overlay [name=note]', '写到一半');
+      await turn(t, [['.overlay [name=note]', '写到一半']]);
+    },
+  },
+  {
+    // the upload is under way while it is turned, and ends in the message
+    name: '转屏后的消息和附件',
+    hash: '#/s/1',
+    phone: true,
+    go: async (t) => {
+      await t.type('.composer textarea', '写到一半');
+      await t.eval(`(() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'a.txt')); const e = document.querySelector('.composer input[type=file], .chat input[type=file]'); e.files = d.files; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+      await turn(t, [['.composer textarea', '写到一半']]);
+      await t.holds('.composer textarea', 'a.txt');
+    },
+  },
+  {
+    // a keyboard opens, and nothing but the height changes
+    name: '变矮后仍在最新一条',
+    hash: '#/s/1',
+    phone: true,
+    go: async (t) => {
+      const last = () => t.until('最新一条', `(() => { const e = document.querySelector('.scroller'); return e.childElementCount && e.scrollHeight > e.clientHeight && e.scrollHeight - e.clientHeight - e.scrollTop < 5; })()`);
+      await last();
+      await t.size(PHONE, PHONE.width, 450);
+      await t.until('变矮', 'innerHeight === 450');
+      await last();
+    },
+  },
+  {
+    name: '转屏后的任务和定时任务',
+    phone: true,
+    go: async (t) => {
+      await openProject(t);
+      await t.click('加任务');
+      await t.type('.board [placeholder="加一项任务"]', '写到一半');
+      await t.click('添加定时任务');
+      await t.type('.alarm-form textarea', '也写到一半');
+      await turn(t, [['.board [placeholder="加一项任务"]', '写到一半'], ['.alarm-form textarea', '也写到一半']]);
+    },
+  },
+  {
+    // the project is under the session, and beside the list on its side only the session shows
+    name: '转屏后会话底下的项目',
+    phone: true,
+    go: async (t) => {
+      await openProject(t);
+      await t.type('.say-box textarea', '写到一半');
+      await t.eval(`document.querySelector('.crew-list button').click()`);
+      await t.see('.composer textarea');
+      await turn(t, [['.say-box textarea', '写到一半']]);
+      await t.click('返回', '.pane-head');
+      await t.until('会话收起', `!document.querySelector('.composer')`);
+      await t.holds('.say-box textarea', '写到一半');
+    },
+  },
+  {
+    name: '转屏后的新建项目',
+    phone: true,
+    go: async (t) => {
+      await t.click('新建');
+      await t.click('项目', '.new-menu');
+      await t.type('.overlay [placeholder="例如：推理加速重构"]', '写到一半');
+      await turn(t, [['.overlay [placeholder="例如：推理加速重构"]', '写到一半']]);
+    },
+  },
 ];
 const DESK: View = { width: 1280, height: 800, scale: 1, phone: false, dark: false };
 const PHONE: View = { width: 390, height: 844, scale: 2, phone: true, dark: false };
@@ -96,6 +178,8 @@ function serve(web: Record<Side, string>, missing: Set<string>) {
       if (req.headers['x-shots-out']) return json(401, { error: '未登录' });
       const hit = req.method === 'GET' ? ANSWERS.find(([re]) => re.test(name)) : undefined;
       if (!hit && name.endsWith('/files/read')) return res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-file-size': Buffer.byteLength(FILE_TEXT) }).end(FILE_TEXT);
+      // takes its time, so that something can happen meanwhile
+      if (req.method === 'POST' && name.endsWith('/upload')) return void req.resume().on('end', () => setTimeout(() => json(200, { path: '/home/demo/a.txt', rel: 'a.txt', name: 'a.txt' }), 2500));
       if (!hit) missing.add(`${req.method} ${name}`);
       return hit ? json(200, hit[1]) : json(404, { error: '假数据里没有' });
     }
@@ -154,7 +238,7 @@ for (const d of ['new', 'changed']) {
   fs.mkdirSync(path.join(out, d), { recursive: true });
 }
 
-const jobs = PAGES.filter((p) => p.name.includes(only)).flatMap((p) => [DESK, PHONE].flatMap((v) => [{ p, v }, ...(p.dark ? [{ p, v: { ...v, dark: true } }] : [])]));
+const jobs = PAGES.filter((p) => p.name.includes(only)).flatMap((p) => (p.phone ? [PHONE] : [DESK, PHONE]).flatMap((v) => [{ p, v }, ...(p.dark ? [{ p, v: { ...v, dark: true } }] : [])]));
 const changed: string[] = [];
 const broken: string[] = [];
 async function take(p: Shot, v: View, side: Side): Promise<{ png?: Buffer; error: string }> {
