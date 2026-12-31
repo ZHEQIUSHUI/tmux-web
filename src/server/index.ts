@@ -2,6 +2,7 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { holdFile, plainName, putUpload, uploadName } from './attach.js';
 import { config } from './config.js';
 import { freeName, instanceId, db, groupIdsOf, q, type Agent, type FolderRow, type HostRow, type Role, type SessionRow, type Share, type UserRow, type MailRow, type PeerRow } from './db.js';
 import { createApiToken, clientIp, currentUser, endSession, isSecureRequest, hashPassword, renewSession, loginLockedFor, recordLogin, sameOrigin, startSession, tokenIdOf, verifyLogin, verifyPassword } from './auth.js';
@@ -1086,6 +1087,14 @@ route('POST', '/_tw/api/projects/:id/broadcast', async (req, res, [id]) => {
   sendJson(req, res, 200, await broadcastProject(requireUser(req), Number(id), await readJson(req)));
 });
 
+// a file for the next message to the members, named by its id in `files` there
+route('POST', '/_tw/api/projects/:id/attach', async (req, res, [id]) => {
+  const user = requireUser(req);
+  const proj = projectFor(user, Number(id)); // before taking the file in
+  const { name, data } = await readUpload(req);
+  sendJson(req, res, 200, holdFile(proj.id, user.id, name, data));
+});
+
 route('POST', '/_tw/api/projects/:id/say', async (req, res, [id]) => {
   sendJson(req, res, 200, await sayToMember(requireUser(req), Number(id), await readJson(req)));
 });
@@ -1351,24 +1360,11 @@ route('POST', '/_tw/api/sessions/:id/upload', async (req, res, [id]) => {
   const { row, live } = sessionFor(requireUser(req), id, 'control');
   if (!live.host) throw new HttpError(409, '会话未连接');
   const { name: raw, data } = await readUpload(req);
-  // keep it a plain file name: no paths, no leading dots, nothing the shell or Claude could misread
-  const base = raw.split(/[\\/]/).pop()!.replace(/[^\w.\-\u4e00-\u9fff]+/g, '_').replace(/^\.+/, '').slice(-80) || 'file';
-  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const base = plainName(raw);
+  const file = uploadName(base);
   try {
-    // Inside the session's working directory, so the agent may read it without asking. A
-    // self-ignoring .tmux-web/.gitignore keeps uploads out of git without spawning git here:
-    // git must not sit between receiving the body and answering (large/worktree repos can be slow).
-    const path = (
-      await live.host.sh(
-        `d="$1/.tmux-web/uploads" && mkdir -p "$d" || exit 1; ` +
-          `[ -e "$1/.tmux-web/.gitignore" ] || printf '*\\n' > "$1/.tmux-web/.gitignore" || exit 1; ` +
-          `f="$d/$2" && cat > "$f" || exit 1; printf '%s' "$f"`,
-        [row.cwd, `${stamp}-${base}`],
-        data,
-        60000,
-      )
-    ).toString();
-    sendJson(req, res, 200, { path, rel: `.tmux-web/uploads/${stamp}-${base}`, name: base, size: data.length });
+    const path = await putUpload(live.host, row.cwd, file, data);
+    sendJson(req, res, 200, { path, rel: `.tmux-web/uploads/${file}`, name: base, size: data.length });
   } catch (e: any) {
     throw new HttpError(502, `上传失败：${e.message}`);
   }

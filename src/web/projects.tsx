@@ -21,7 +21,10 @@ import {
   type Status,
 } from './api';
 import { useHosts } from './dialogs';
+import { pastedFiles } from './paste';
 import { newClientMsgId } from './send-queue';
+import { onFileDrop } from './upload';
+import { UploadChips, useUploads } from './uploads';
 import { Quota } from './quota';
 import { AlarmBoard } from './project-alarms';
 import { DocBoard } from './project-docs';
@@ -1622,6 +1625,16 @@ export function ProjectView({
   const [urgent, setUrgent] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendErr, setSendErr] = useState('');
+  const up = useUploads<{ id: string }>(`/_tw/api/projects/${projectId}/attach`);
+  const addFiles = useRef(up.add);
+  addFiles.current = up.add;
+  const sayForm = useRef<HTMLFormElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const canSay = !!detail && tab !== 'settings';
+  useEffect(() => {
+    const pane = sayForm.current?.closest<HTMLElement>('.proj-view');
+    if (pane) return onFileDrop(pane, (files, folders) => addFiles.current(files, folders));
+  }, [projectId, canSay]);
   const tlEndRef = useRef<HTMLDivElement | null>(null);
   const tlWrapRef = useRef<HTMLDivElement | null>(null);
   const prevTlLenRef = useRef(0);
@@ -1832,7 +1845,7 @@ export function ProjectView({
   const members = detail?.members ?? [];
   const lead = members.find((m) => m.lead && m.sessionId !== null) ?? members.find((m) => m.sessionId !== null);
   const recipients = meeting ? members.filter((m) => m.sessionId !== null && picked.includes(m.id)).map((m) => m.id) : lead ? [lead.id] : [];
-  const ready = !!composeText.trim() && recipients.length >= (meeting ? 2 : 1);
+  const ready = (!!composeText.trim() || up.list.length > 0) && !up.busy && !up.failed && recipients.length >= (meeting ? 2 : 1);
 
   // to keep a board up to date: only the one that keeps it is asked
   const [asked, setAsked] = useState<Keep[]>([]);
@@ -1865,13 +1878,15 @@ export function ProjectView({
     setSending(true);
     setSendErr('');
     try {
-      const key = `${lead?.sessionId}:${text}`;
+      const files = up.list.map((f) => f.done!.id);
+      const key = `${lead?.sessionId}:${files}:${text}`;
       if (sayId.current.text !== key) sayId.current = { text: key, id: newClientMsgId() };
       const res = meeting
-        ? await api<{ detail: ProjectDetail }>('POST', `/_tw/api/projects/${projectId}/broadcast`, { mode: 'meeting', text, memberIds: recipients })
+        ? await api<{ detail: ProjectDetail }>('POST', `/_tw/api/projects/${projectId}/broadcast`, { mode: 'meeting', text, files, memberIds: recipients })
         : await api<{ detail: ProjectDetail }>('POST', `/_tw/api/projects/${projectId}/say`, {
             memberId: lead!.id,
             text,
+            files,
             urgent: urgent || undefined,
             clientMsgId: sayId.current.id,
           });
@@ -1879,6 +1894,7 @@ export function ProjectView({
       if (res.detail) setDetail(res.detail);
       else await load(true);
       setComposeText('');
+      up.clear();
       const done = meeting ? { text: `${recipients.length} 人开会，结论会出现在消息记录里` } : { text: `已发给「${lead!.roleTitle}」，点这里看它的回复`, sessionId: lead!.sessionId! };
       setSentTo(done);
       setTimeout(() => setSentTo((s) => (s === done ? null : s)), 20_000);
@@ -2616,7 +2632,7 @@ const missed = tell.length - res.sent - res.same;
       )}
 
       {tab !== 'settings' && (
-        <form class={`say${meeting ? ' meeting' : ''}`} onSubmit={sendBroadcast}>
+        <form class={`say${meeting ? ' meeting' : ''}`} ref={sayForm} onSubmit={sendBroadcast}>
           {!meeting && (sentTo || (tab === 'over' && lastReport)) && (
             <button type="button" class={`say-last${sentTo ? ' sent' : ''}`} onClick={() => (sentTo?.sessionId ? onOpenSession(sentTo.sessionId) : setTab('collab'))}>
               {sentTo ? (
@@ -2641,11 +2657,26 @@ const missed = tell.length - res.sent - res.same;
                 ))}
             </div>
           )}
+          <UploadChips up={up} />
           <div class="say-box">
             <button type="button" class={`say-mode${meeting ? ' on' : ''}`} aria-pressed={meeting} title={meeting ? '不开会，只跟负责人说' : '会议模式：自己选几个成员一起讨论'} onClick={() => (setMeeting(!meeting), setPicked(lead ? [lead.id] : []))}>
               <Svg.meeting />
               <span>会议</span>
             </button>
+            <button type="button" class="icon-btn say-clip" aria-label="添加图片或文件" title="添加图片或文件，也可以直接粘贴截图、拖进来" onMouseDown={(e) => e.preventDefault()} onClick={() => fileInput.current?.click()}>
+              <Icon.clip />
+            </button>
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                const el = e.target as HTMLInputElement;
+                if (el.files?.length) up.add(el.files);
+                el.value = '';
+              }}
+            />
             <textarea
               rows={1}
               value={composeText}
@@ -2655,6 +2686,12 @@ const missed = tell.length - res.sent - res.same;
                 el.style.height = `${Math.min(el.scrollHeight, 150)}px`;
               }}
               onInput={(e) => setComposeText((e.target as HTMLTextAreaElement).value)}
+              onPaste={(e) => {
+                const files = pastedFiles(e.clipboardData);
+                if (!files.length) return;
+                e.preventDefault();
+                up.add(files);
+              }}
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                   e.preventDefault();
@@ -2663,11 +2700,11 @@ const missed = tell.length - res.sent - res.same;
               }}
               placeholder={meeting ? '要讨论什么' : lead ? `跟「${lead.roleTitle}」说` : '还没有负责人'}
             />
-            <button type="submit" class="primary" disabled={sending || !ready} title={meeting && recipients.length < 2 ? '至少选两个人' : 'Ctrl 或 ⌘ + Enter'}>
+            <button type="submit" class="primary" disabled={sending || !ready} title={up.busy ? '等附件传完' : up.failed ? '有附件没传上去：重试或移除' : meeting && recipients.length < 2 ? '至少选两个人' : 'Ctrl 或 ⌘ + Enter'}>
               {sending ? '发送中' : meeting ? `开会（${recipients.length} 人）` : '发送'}
             </button>
           </div>
-          {!meeting && lead?.agent === 'claude' && stateOf(lead).status === 'busy' && composeText.trim() && (
+          {!meeting && lead?.agent === 'claude' && stateOf(lead).status === 'busy' && (composeText.trim() || up.list.length > 0) && (
             <label class="proj-check">
               <input type="checkbox" checked={urgent} onChange={(e) => setUrgent((e.target as HTMLInputElement).checked)} />
               <span>它正在忙，不等它忙完，现在就告诉它</span>

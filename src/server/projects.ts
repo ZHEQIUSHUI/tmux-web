@@ -17,6 +17,7 @@ import {
   type UserRow,
 } from './db.js';
 import { ownRoles, saveRole, type OwnRole } from './roles.js';
+import { heldFiles, putUpload, withFiles, type HeldFile } from './attach.js';
 import { getHost, type Host } from './host.js';
 import { config } from './config.js';
 import { HttpError } from './http.js';
@@ -477,6 +478,7 @@ async function typeInto(sess: SessionRow, text: string, urgent: boolean, clientM
 }
 
 const defaultSessionOps = {
+  putUpload,
   typeInto,
   lookAround,
   createSession,
@@ -2246,19 +2248,39 @@ export async function agentDismiss(senderRow: SessionRow, ref: string, gone = fa
 
 // ---------- broadcast / meeting / status / sync-pm ----------
 
+/** Each gets its own copy, on its machine and in its working directory. All or nothing: a member without the picture can't follow. */
+async function giveFiles(files: HeldFile[], to: { member: ProjectMemberRow; sess: SessionRow }[]): Promise<Map<number, { name: string; path: string }[]>> {
+  const got = await Promise.all(
+    to.map(async ({ member, sess }) => {
+      try {
+        const host = files.length ? getHost(sess.host_id) : null;
+        if (files.length && !host) throw new Error('找不到它的机器');
+        const list: { name: string; path: string }[] = [];
+        for (const f of files) list.push({ name: f.name, path: await sessionOps.putUpload(host!, sess.cwd, f.file, f.data) });
+        return [sess.id, list] as const;
+      } catch (e: any) {
+        throw new HttpError(502, `附件没能放到「${member.role_title}」那里，消息没有发出去：${e.message}`);
+      }
+    }),
+  );
+  return new Map(got);
+}
+
 /** The person talks to one member: their words as they are, not wrapped as a notice and not queued. */
 export async function sayToMember(
   user: UserRow,
   projectId: number,
-  input: { memberId?: number; title?: string; text?: string; urgent?: boolean; clientMsgId?: string },
+  input: { memberId?: number; title?: string; text?: string; urgent?: boolean; clientMsgId?: string; files?: string[] },
 ): Promise<{ ok: true; detail: ProjectDetail }> {
   const proj = projectFor(user, projectId);
-  const text = String(input.text || '').trim().slice(0, 10_000);
-  if (!text) throw new HttpError(400, '内容不能为空');
+  const words = String(input.text || '').trim().slice(0, 10_000);
+  const files = heldFiles(proj.id, user.id, input.files);
+  if (!words && !files.length) throw new HttpError(400, '内容不能为空');
   const member = q.projectMembers.all(proj.id).find((m) => m.id === Number(input.memberId));
   const sess = member?.session_id ? q.sessionById.get(member.session_id) : undefined;
   if (!member || !sess) throw new HttpError(400, '没有可发送的成员会话');
   const clientMsgId = typeof input.clientMsgId === 'string' ? input.clientMsgId.slice(0, 128) : undefined;
+  const text = withFiles(words, (await giveFiles(files, [{ member, sess }])).get(sess.id)!);
   const { dedup } = await sessionOps.typeInto(sess, text, !!input.urgent, clientMsgId);
   if (!dedup) {
     const now = Date.now();
@@ -2283,7 +2305,7 @@ export async function sayToMember(
 export async function broadcastProject(
   user: UserRow,
   projectId: number,
-  input: { mode?: 'meeting' | 'broadcast' | 'report' | 'docs'; title?: string; text: string; memberIds?: number[]; urgent?: boolean },
+  input: { mode?: 'meeting' | 'broadcast' | 'report' | 'docs'; title?: string; text: string; memberIds?: number[]; urgent?: boolean; files?: string[] },
 ): Promise<{ ok: true; sent: number; same: number; event: ProjectEvent | null; detail: ProjectDetail }> {
   const proj = projectFor(user, projectId);
   // 'report': one member reports to the person, nobody else is woken
@@ -2293,7 +2315,8 @@ export async function broadcastProject(
   const mode: 'meeting' | 'broadcast' = input.mode === 'meeting' ? 'meeting' : 'broadcast';
   const title = String(input.title || '').trim().slice(0, 100);
   const text = String(input.text || '').trim().slice(0, 10_000);
-  if (!text && !wantReport && !docs) throw new HttpError(400, '内容不能为空');
+  const files = heldFiles(proj.id, user.id, input.files);
+  if (!text && !files.length && !wantReport && !docs) throw new HttpError(400, '内容不能为空');
 
   const members = q.projectMembers.all(proj.id);
   const idFilter = Array.isArray(input.memberIds) && input.memberIds.length > 0 ? new Set(input.memberIds.map(Number)) : null;
@@ -2311,6 +2334,8 @@ export async function broadcastProject(
   if (docs) await syncProjectDocs(proj.id); // it is pointed to below
   if (wantReport && targets.length !== 1) throw new HttpError(400, '汇报只找一个成员');
   if (wantReport && !targets[0].sess.agent_mail) throw new HttpError(400, `「${targets[0].member.role_title}」关闭了接收消息，没法让它汇报`);
+
+  const given = await giveFiles(files, targets.filter((t) => t.sess.agent_mail));
 
   const now = Date.now();
   for (const { sess } of targets) {
@@ -2331,10 +2356,11 @@ export async function broadcastProject(
   if (!chair) throw new HttpError(400, '选中的成员都关闭了接收消息');
   const chairName = `${chair.member.role_title}（会话「${chair.sess.name}」）`;
   const formatFor = (t: (typeof targets)[number]): string => {
+    const words = withFiles(text, given.get(t.sess.id) ?? []);
     if (docs)
       return [
         '【项目安排有变化】',
-        ...(text ? [`说明：${text}`] : []),
+        ...(words ? [`说明：${words}`] : []),
         ...news.get(t.member.id)!,
         '',
         `（其他安排不变，完整内容在 ${proj.cwd.replace(/\/$/, '')}/.tw-project/PROJECT.md。按新的继续做，不用回复确认，也不用转告别人。）`,
@@ -2342,7 +2368,7 @@ export async function broadcastProject(
     if (wantReport)
       return [
         '【请你单独汇报】',
-        text || '说说目前的进展。',
+        words || '说说目前的进展。',
         '',
         '（只有你收到这条。根据任务看板和你已经知道的情况写，不要为此去问队友或广播；不清楚的直接写不清楚。用 tw report 发给用户：先结论，再依据、问题和下一步，简短。）',
       ].join('\n');
@@ -2353,20 +2379,21 @@ export async function broadcastProject(
           : t === chair
             ? `由你汇总：其他 ${reached.length - 1} 人会各发一条意见给你，收齐后形成结论、把任务拆到看板，只由你用 tw report 向用户汇报一次。不要转发或广播每个人的意见。`
             : `结合你的职责，用 tw send 发一条简短意见给${chairName}，由它汇总后汇报。不要发给其他人，也不用自己向用户汇报。`;
-      return `【项目圆桌会议：${title || '专题讨论'}】\n议题：${text}\n\n（${how}）`;
+      return `【项目圆桌会议：${title || '专题讨论'}】\n议题：${words}\n\n（${how}）`;
     }
-    const head = `【项目通知${title ? `：${title}` : ''}】\n${text}`;
+    const head = `【项目通知${title ? `：${title}` : ''}】\n${words}`;
     if (reached.length === 1) return `${head}\n\n（只发给了你。需要答复用户时用 tw report。）`;
     return `${head}\n\n（${t === chair ? '需要向用户汇报时，由你一个人统一汇报。' : `不用回复确认，也不用各自向用户汇报；有结果或问题只告诉${chairName}。`}）`;
   };
 
-  const targetNames = targets.map((t) => t.sess.name);
+  // the first one's copy is what the page shows
+  const targetNames = [...reached, ...targets.filter((t) => !t.sess.agent_mail)].map((t) => t.sess.name);
   const evId = Number(
     q.insertProjectEvent.run({
       project_id: proj.id,
       kind: mode,
       title: title || (docs ? '项目文档更新' : wantReport ? `请「${targets[0].member.role_title}」汇报` : mode === 'meeting' ? '圆桌会议' : targets.length === members.length ? '全员通知' : '通知'),
-      content: text || (docs ? '把有变化的安排发给了成员。' : '说说目前的进展。'),
+      content: withFiles(text, given.get(reached[0].sess.id) ?? []) || (docs ? '把有变化的安排发给了成员。' : '说说目前的进展。'),
       from_name: '用户',
       targets: JSON.stringify(targetNames),
       created_at: now,

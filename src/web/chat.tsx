@@ -14,7 +14,9 @@ import { contactText } from './contact';
 import { DOC_INLINE, docText } from './doc-text';
 import { DocShortcuts, DocsModal, type Doc } from './docs';
 import { PinchZoom } from './pinch';
-import { mb, onFileDrop, sendFile, UPLOAD_MAX } from './upload';
+import { pastedFiles } from './paste';
+import { onFileDrop } from './upload';
+import { UploadChips, useUploads } from './uploads';
 import { CopyBtn, Icon, Modal } from './ui';
 
 // ---------------- chat ----------------
@@ -2480,7 +2482,8 @@ export function Composer(props: {
   const insertPaths = (paths: string[]) => insertText(paths.map(quotePath).join(' '));
   const insertText = (what: string) => {
     const el = ta.current;
-    const cur = el?.value ?? '';
+    // the conversation was left meanwhile: into its draft
+    const cur = el?.value ?? store.get(draftKey) ?? '';
     const c = caret.current;
     // the kept cursor if nothing changed since; else where the cursor is now, or the end
     const [start, end] = c && c.text === cur ? [c.start, c.end] : el && document.activeElement === el ? [el.selectionStart, el.selectionEnd] : [cur.length, cur.length];
@@ -2498,47 +2501,20 @@ export function Composer(props: {
       t.setSelectionRange(pos, pos);
     });
   };
-  const [files, setFiles] = useState<{ key: number; name: string; size: number; sent: number; error?: string }[]>([]);
-  const uploads = useRef(new Map<number, () => void>());
+  const up = useUploads<{ path?: string; rel?: string; name?: string }>(`/_tw/api/sessions/${sessionId}/upload`, (d, name) =>
+    insertPaths([markdownForUpload(d.name || name, (d.rel || d.path)!)]),
+  );
+  const upload = up.add;
   const fileInput = useRef<HTMLInputElement>(null);
   const [attachMenu, setAttachMenu] = useState(false);
   const [picker, setPicker] = useState(false);
   const [docs, setDocs] = useState(false);
-  // each file with its progress (XHR: fetch can't tell how much of the body went out)
-  const upload = (list: FileList | File[], folders: string[] = []) => {
-    for (const name of folders) setFiles((fs) => [...fs, { key: Date.now() + Math.random(), name, size: 0, sent: 0, error: '文件夹不能上传，请选里面的文件' }]);
-    for (const file of Array.from(list)) {
-      const key = Date.now() + Math.random();
-      const name = file.name || `paste-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.png`;
-      if (file.size > UPLOAD_MAX) {
-        setFiles((fs) => [...fs, { key, name, size: file.size, sent: 0, error: `文件太大（${mb(file.size)}，上限 25MB）` }]);
-        continue;
-      }
-      setFiles((fs) => [...fs, { key, name, size: file.size, sent: 0 }]);
-      const set = (patch: { sent?: number; error?: string }) => setFiles((fs) => fs.map((f) => (f.key === key ? { ...f, ...patch } : f)));
-      const { done, abort } = sendFile<{ path?: string; rel?: string; name?: string }>(`/_tw/api/sessions/${sessionId}/upload`, file, name, (sent) => set({ sent }));
-      uploads.current.set(key, abort);
-      done
-        .then((d) => {
-          if (!d.rel && !d.path) throw new Error('上传失败，请重试');
-          setFiles((fs) => fs.filter((f) => f.key !== key));
-          insertPaths([markdownForUpload(d.name || name, (d.rel || d.path)!)]);
-        })
-        .catch((e) => set({ error: e.message }))
-        .finally(() => uploads.current.delete(key));
-    }
-  };
   // from the library: into the box, or as a file if it would fill it
   const insertDoc = (d: Doc) => {
     setAttachMenu(false);
     setDocs(false);
     if (d.content.length > DOC_INLINE) upload([new File([d.content], `${d.title}.md`, { type: 'text/markdown' })]);
     else insertText(docText(d));
-  };
-  const dropFile = (key: number) => {
-    uploads.current.get(key)?.();
-    uploads.current.delete(key);
-    setFiles((fs) => fs.filter((x) => x.key !== key));
   };
   const uploadRef = useRef(upload);
   uploadRef.current = upload;
@@ -2554,11 +2530,11 @@ export function Composer(props: {
       uploadRef.current(list, folders);
     });
   }, [sessionId, canUpload]);
-  const uploading = files.some((f) => !f.error);
+  const uploading = up.busy;
   const hint = !text.trim() && !uploading ? props.suggestion || '' : '';
   // screenshots pasted into the box are uploaded too
   const onPaste = (e: ClipboardEvent) => {
-    const pasted = Array.from(e.clipboardData?.files || []);
+    const pasted = pastedFiles(e.clipboardData);
     if (!pasted.length) return;
     e.preventDefault();
     keepCaret();
@@ -2700,26 +2676,7 @@ export function Composer(props: {
         </div>
       )}
       {err && <div class="error small">{err}</div>}
-      {files.length > 0 && (
-        <div class="attachments">
-          {files.map((f) => {
-            const pct = f.size ? Math.min(100, Math.round((f.sent / f.size) * 100)) : 0;
-            const saving = !f.error && f.size > 0 && f.sent >= f.size;
-            return (
-              <span key={f.key} class={`att ${f.error ? 'err' : 'busy'}`} title={f.error || `上传中 ${mb(f.sent)} / ${mb(f.size)}，完成后路径会插入输入框`}>
-                {f.error ? '⚠' : <span class="spinner small-spin" />}
-                <span class="att-name">{f.name}</span>
-                {!f.error && <span class="att-pct">{saving ? '保存中' : `${pct}%`}</span>}
-                {f.error && <span class="att-err">{f.error}</span>}
-                <button aria-label={f.error ? '移除' : '取消上传'} title={f.error ? '移除' : '取消上传'} onClick={() => dropFile(f.key)}>
-                  ✕
-                </button>
-                {!f.error && <span class="att-bar" style={{ width: `${pct}%` }} />}
-              </span>
-            );
-          })}
-        </div>
-      )}
+      <UploadChips up={up} />
       <div class="input-row">
         {coarse && (
           <button class={`icon-btn ${keysOpen ? 'on' : ''}`} aria-label="快捷键" onMouseDown={(e) => e.preventDefault()} onClick={() => setShowKeys((v) => !v)}>

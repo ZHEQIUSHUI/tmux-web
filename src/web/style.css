@@ -490,9 +490,15 @@ label select {
   min-height: 0;
   position: relative;
 }
-/* files dragged over the conversation */
+/* files dragged over the conversation, or over a project */
 .chat.dropping::after {
   content: '松开即可上传，路径会放进输入框';
+}
+.proj-view.dropping::after {
+  content: '松开即可添加到消息';
+}
+.chat.dropping::after,
+.proj-view.dropping::after {
   position: absolute;
   inset: 8px;
   z-index: 30;
@@ -1826,6 +1832,7 @@ a.btn {
 .attachments {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   margin-bottom: 6px;
 }
@@ -1864,6 +1871,32 @@ a.btn {
 .att.err {
   color: var(--danger);
   border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+}
+/* a picture: enough of it to tell which one */
+.att.pic {
+  padding: 3px 4px 3px 3px;
+  border-radius: 10px;
+}
+.att-thumb {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 7px;
+  object-fit: cover;
+  background: var(--bg);
+}
+.att.pic .att-name {
+  max-width: 110px;
+}
+.att .att-kind {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--dim);
+}
+.att button.att-retry {
+  flex: none;
+  color: var(--accent);
 }
 .att-name {
   overflow: hidden;
@@ -8017,6 +8050,13 @@ button.danger-link {
   flex: none;
   height: 34px;
   border-radius: 9px;
+}
+.say .attachments {
+  margin: 0;
+}
+.say-box > .say-clip {
+  width: 34px;
+  color: var(--dim);
 }
 .say-mode {
   display: inline-flex;

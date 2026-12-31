@@ -1,3 +1,5 @@
+import { parseAttachments } from './attachment';
+import { ChatAttachments } from './attachments';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ProjectDetail, ProjectMemberInfo, ProjectSummary, ProjectTask, ProjectTaskPriority, ProjectTaskStatus, ProjectTimelineEntry, SessionInfo, Status } from './api';
 import { AGENT_LABEL, ago, STATUS_LABEL } from './lib';
@@ -592,6 +594,9 @@ export function Talk({ entry: e, detail, onOpenSession }: { entry: ProjectTimeli
   const what = e.kind === 'meeting' ? '开会' : e.kind === 'decision' ? '定下' : e.ask ? '提问' : '';
   const state = e.status && e.status !== 'sent' ? (MAIL_STATE[e.status] ?? e.status) : '';
   const mine = !from;
+  // your files, from the copy the first one got
+  const reader = mine && e.source === 'event' ? byName(e.targets?.[0] ?? '')?.sessionId : null;
+  const body = reader ? parseAttachments(e.text) : { text: e.text, attachments: [] };
   return (
     <article class={`talk ${mine ? 'mine' : e.kind === 'report' ? 'report' : 'said'}`}>
       {from && <Face agent={from.agent} status={from.status} />}
@@ -610,7 +615,8 @@ export function Talk({ entry: e, detail, onOpenSession }: { entry: ProjectTimeli
         </div>
         <div class="talk-body">
           {e.title && e.kind !== 'broadcast' && e.title !== '圆桌会议' && <b class="talk-title">{e.title}</b>}
-          <Words text={e.text} />
+          {body.text && <Words text={body.text} />}
+          {!!reader && <ChatAttachments sid={reader} list={body.attachments} />}
         </div>
       </div>
     </article>

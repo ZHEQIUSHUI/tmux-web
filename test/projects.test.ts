@@ -1,3 +1,4 @@
+import { heldFiles, holdFile, putUpload } from '../src/server/attach';
 import { parseStats } from '../src/server/stats.js';
 import './helpers.js';
 import { test } from 'node:test';
@@ -705,6 +706,51 @@ test('messages to the team: one member can be asked to report, and in a group on
     assert.equal(mine(await sayToMember(user, d.id, { memberId: pm.id, text: '先做登录' })), 1, 'a repeat of the same send is noted once');
     await assert.rejects(() => sayToMember(user, d.id, { memberId: pm.id, text: ' ' }), /不能为空/);
     await assert.rejects(() => sayToMember(user, d.id, { memberId: 999999, text: 'x' }), /没有可发送/);
+
+    // with files: a copy in the working directory of each who gets the message, its full path in the text
+    const ids = new Set<string>();
+    setProjectSessionOpsForTest({
+      typeInto: async (s, t, u, id) => {
+        const dedup = !!id && ids.has(id);
+        ids.add(id || '');
+        typed.push([s.id, t, u]);
+        return { dedup };
+      },
+    });
+    const one = holdFile(d.id, user.id, '../截 图.png', Buffer.from('图一'));
+    const two = holdFile(d.id, user.id, '../截 图.png', Buffer.from('图二'));
+    assert.equal(one.name, '截_图.png');
+    const withPic = await sayToMember(user, d.id, { memberId: pm.id, text: '', files: [one.id, two.id], clientMsgId: 'pic' });
+    const links = [...typed.at(-1)![1].matchAll(/\[截_图\.png\]\(([^)]+)\)/g)].map((m) => m[1]);
+    assert.deepEqual(links.map((l) => fs.readFileSync(l, 'utf8')), ['图一', '图二'], 'same name, same moment: two files');
+    assert.ok(links.every((l) => l.startsWith(`${q.sessionById.get(pm.sessionId!)!.cwd}/.tmux-web/uploads/`)));
+    assert.ok(withPic.detail.timeline.some((e) => e.text === typed.at(-1)![1]));
+    const first = typed.at(-1)![1];
+    const again = await sayToMember(user, d.id, { memberId: pm.id, text: '', files: [one.id, two.id], clientMsgId: 'pic' });
+    assert.equal(again.detail.timeline.filter((e) => e.text === first).length, 1);
+    assert.equal(typed.at(-1)![1], first, 'sent again after a lost answer: the same message');
+    const stranger = makeUser();
+    assert.throws(() => heldFiles(d.id, stranger.id, [one.id]), /已过期/, 'only for who added it');
+    assert.throws(() => heldFiles(d.id + 1, user.id, [one.id]), /已过期/);
+    assert.throws(() => heldFiles(d.id, user.id, ['../../x']), /无效/);
+    assert.throws(() => heldFiles(d.id, user.id, Array(11).fill(one.id)), /最多/);
+
+    // a meeting: each invited member its own copy; if one can't have it, nobody is told
+    const crew = getProjectDetail(user, d.id).members.filter((m) => m.sessionId !== null);
+    assert.ok(crew.length >= 2);
+    const put: string[] = [];
+    setProjectSessionOpsForTest({ putUpload: async (_h, cwd, name) => (put.push(name), `${cwd}/m${put.length}/.tmux-web/uploads/${name}`) });
+    await broadcastProject(user, d.id, { mode: 'meeting', text: '看图', memberIds: crew.map((m) => m.id), files: [one.id] });
+    assert.equal(put.length, crew.length);
+    const told = crew.map((m) => last(m));
+    assert.ok(told.every((t) => /议题：看图\n\n\[截_图\.png\]\(/.test(t)));
+    assert.equal(new Set(told.map((t) => /\/m\d+\//.exec(t)![0])).size, crew.length, 'each its own path');
+    const quiet = mails();
+    setProjectSessionOpsForTest({ putUpload: async () => { throw new Error('连不上'); } });
+    await assert.rejects(() => broadcastProject(user, d.id, { mode: 'meeting', text: '再看', memberIds: crew.map((m) => m.id), files: [one.id] }), /没有发出去：连不上/);
+    assert.equal(mails(), quiet);
+    setProjectSessionOpsForTest({ putUpload });
+
     setProjectSessionOpsForTest({ typeInto: async () => { throw new Error('没有发出去'); } });
     await assert.rejects(() => sayToMember(user, d.id, { memberId: pm.id, text: '没到' }), /没有发出去/);
     assert.ok(!getProjectDetail(user, d.id).timeline.some((e) => e.text === '没到'), 'what did not get there is not noted');

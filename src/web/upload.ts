@@ -43,7 +43,8 @@ export function sendFile<T>(url: string, file: File, name: string, onSent: (byte
 export function onFileDrop(pane: HTMLElement, take: (files: File[], folders: string[]) => void): () => void {
   let depth = 0;
   // only files: a session dragged to the split view isn't ours
-  const isFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+  // and not what a part inside, with its own use for files, has taken
+  const isFiles = (e: DragEvent) => !e.defaultPrevented && !!e.dataTransfer?.types.includes('Files');
   const off = () => {
     depth = 0;
     pane.classList.remove('dropping');
@@ -60,7 +61,9 @@ export function onFileDrop(pane: HTMLElement, take: (files: File[], folders: str
     e.dataTransfer!.dropEffect = 'copy';
   };
   const leave = (e: DragEvent) => {
-    if (isFiles(e) && --depth <= 0) off();
+    if (!isFiles(e)) return;
+    e.preventDefault();
+    if (--depth <= 0) off();
   };
   const drop = (e: DragEvent) => {
     if (!isFiles(e)) return;
