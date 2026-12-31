@@ -15,22 +15,11 @@ import { TW_SCRIPT } from '../src/server/mail-cli.js';
 import { notices, type Notice } from '../src/server/notify.js';
 import {
   addProjectMember,
-  agentBoard,
   setBoardParts,
-  agentBroadcast,
-  agentDismiss,
-  agentRecall,
   tellAlarms,
   tellTidying,
   formerMate,
-  recalledBy,
   recallMember,
-  agentHire,
-  agentRole,
-  agentInfo,
-  agentReport,
-  agentTasks,
-  agentTeam,
   broadcastProject,
   sayToMember,
   createProject,
@@ -62,6 +51,19 @@ import {
   updateTask,
   upsertProjectKv,
 } from '../src/server/projects.js';
+import {
+  agentBoard,
+  agentBroadcast,
+  agentDismiss,
+  agentRecall,
+  recalledBy,
+  agentHire,
+  agentRole,
+  agentInfo,
+  agentReport,
+  agentTasks,
+  agentTeam,
+} from '../src/server/project-cli.js';
 import { argsWithSubagents } from '../src/server/project-roles.js';
 import { removeRole } from '../src/server/roles.js';
 import { Screen } from '../src/server/screen.js';

@@ -53,21 +53,10 @@ import { accept, farSessions, forget, pair, unpair } from './peers.js';
 import {
   addProjectMember,
   formerMate,
-  recalledBy,
   recallMember,
-  agentRecall,
   tellAlarms,
   tellTidying,
-  agentBroadcast,
-  agentInfo,
-  agentReport,
-  agentTasks,
-  agentTeam,
   setBoardParts,
-  agentBoard,
-  agentDismiss,
-  agentHire,
-  agentRole,
   broadcastProject,
   sayToMember,
   createProject,
@@ -92,6 +81,19 @@ import {
   upsertProjectKv,
   projectFor,
 } from './projects.js';
+import {
+  recalledBy,
+  agentRecall,
+  agentBroadcast,
+  agentInfo,
+  agentReport,
+  agentTasks,
+  agentTeam,
+  agentBoard,
+  agentDismiss,
+  agentHire,
+  agentRole,
+} from './project-cli.js';
 import { addProjectAlarm, agentAlarm, alarmReadings, listProjectAlarms, removeProjectAlarm, startAlarms, updateProjectAlarm } from './project-alarms.js';
 import { addProjectDoc, agentDoc, checkUpload, listProjectDocs, projectDocScope, removeProjectDoc, uploadProjectDoc } from './project-docs.js';
 import { removeRole } from './roles.js';
