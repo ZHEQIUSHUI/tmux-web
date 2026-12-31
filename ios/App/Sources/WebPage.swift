@@ -192,6 +192,12 @@ extension WebPage: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
   // MARK: downloads → the share sheet (save to Files, Photos, send …)
 
   func download(_ d: WKDownload, decideDestinationUsing r: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+    // the server's error isn't the file (gone, or logged out)
+    if let code = (r as? HTTPURLResponse)?.statusCode, code >= 400 {
+      d.delegate = nil
+      completionHandler(nil)
+      return downloadFailed(code == 404 ? "文件不在了" : code == 401 ? "请先登录" : "服务器返回错误 \(code)")
+    }
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("downloads", isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let name = suggestedFilename.isEmpty ? "download" : suggestedFilename
@@ -211,7 +217,11 @@ extension WebPage: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
 
   func download(_ d: WKDownload, didFailWithError error: Error, resumeData: Data?) {
     pendingDownloads.removeValue(forKey: ObjectIdentifier(d))
-    let a = UIAlertController(title: "下载失败", message: error.localizedDescription, preferredStyle: .alert)
+    downloadFailed(error.localizedDescription)
+  }
+
+  private func downloadFailed(_ why: String) {
+    let a = UIAlertController(title: "下载失败", message: why, preferredStyle: .alert)
     a.addAction(UIAlertAction(title: "好", style: .default))
     present(a) {}
   }

@@ -436,6 +436,12 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
   func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome d: WKDownload) { d.delegate = self }
 
   func download(_ d: WKDownload, decideDestinationUsing r: URLResponse, suggestedFilename name: String, completionHandler: @escaping (URL?) -> Void) {
+    // the server's error isn't the file (gone, or logged out)
+    if let code = (r as? HTTPURLResponse)?.statusCode, code >= 400 {
+      d.delegate = nil
+      completionHandler(nil)
+      return downloadFailed(d, code == 404 ? "文件不在了" : code == 401 ? "请先登录" : "服务器返回错误 \(code)")
+    }
     let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
     var url = dir.appendingPathComponent(name)
     var n = 1
@@ -449,6 +455,17 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
 
   func downloadDidFinish(_ d: WKDownload) {
     NSSound(named: "Glass")?.play()
+  }
+
+  func download(_ d: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+    downloadFailed(d, error.localizedDescription)
+  }
+
+  private func downloadFailed(_ d: WKDownload, _ why: String) {
+    let a = NSAlert()
+    a.messageText = "下载失败"
+    a.informativeText = why
+    a.beginSheetModal(for: d.webView?.window ?? window)
   }
 
   /// target=_blank (an original image…): a window of its own, same login

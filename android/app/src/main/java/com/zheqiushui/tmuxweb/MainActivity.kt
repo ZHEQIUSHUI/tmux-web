@@ -2,7 +2,6 @@ package com.zheqiushui.tmuxweb
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.DownloadManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.content.pm.PackageManager
@@ -10,10 +9,9 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.view.ViewGroup
 import android.webkit.CookieManager
-import android.webkit.URLUtil
+import android.webkit.MimeTypeMap
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -551,6 +549,7 @@ class MainActivity : ComponentActivity(), Actions {
           }
         }
         CookieManager.getInstance().flush()
+        view.evaluateJavascript(Downloads.NOTE_NAMES, null)
       }
     }
     w.webChromeClient = object : WebChromeClient() {
@@ -559,7 +558,7 @@ class MainActivity : ComponentActivity(), Actions {
         fileCallback = cb
         return try {
           @Suppress("DEPRECATION")
-          startActivityForResult(params.createIntent().putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == FileChooserParams.MODE_OPEN_MULTIPLE), FILES)
+          startActivityForResult(chooser(params), FILES)
           true
         } catch (e: Exception) {
           fileCallback = null
@@ -567,19 +566,38 @@ class MainActivity : ComponentActivity(), Actions {
         }
       }
     }
-    // the jar has each server's login at its own address: the url's cookie is this page's
     w.setDownloadListener { url, ua, disposition, mime, _ ->
-      val name = URLUtil.guessFileName(url, disposition, mime)
-      val req = DownloadManager.Request(Uri.parse(url))
-        .addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url))
-        .addRequestHeader("User-Agent", ua)
-        .setTitle(name)
-        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-      getSystemService(DownloadManager::class.java).enqueue(req)
-      Toast.makeText(this, "开始下载 $name", Toast.LENGTH_SHORT).show()
+      val go = { Downloads.start(w, url, ua, disposition, mime) }
+      if (Downloads.needsPermission(this)) {
+        afterStorage = go
+        requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), STORAGE)
+      } else go()
     }
     return w
+  }
+
+  private fun chooser(params: WebChromeClient.FileChooserParams): Intent {
+    val i = params.createIntent().putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE)
+    // Android knows no type for some of the endings asked for (.yaml, .conf): those files would be greyed out
+    val unknown = params.acceptTypes.flatMap { it.split(",") }.map { it.trim() }
+      .any { it.startsWith(".") && MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.drop(1).lowercase()) == null }
+    if (unknown) {
+      i.type = "*/*"
+      i.removeExtra(Intent.EXTRA_MIME_TYPES)
+    }
+    return i
+  }
+
+  /** the download waiting for the storage permission (Android 9 and older) */
+  private var afterStorage: (() -> Unit)? = null
+
+  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode != STORAGE) return
+    val go = afterStorage
+    afterStorage = null
+    if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) go?.invoke()
+    else Toast.makeText(this, "没有存储权限，不能下载", Toast.LENGTH_SHORT).show()
   }
 
   @Deprecated("Deprecated in Java")
@@ -594,5 +612,6 @@ class MainActivity : ComponentActivity(), Actions {
 
   companion object {
     private const val FILES = 7
+    private const val STORAGE = 8
   }
 }
