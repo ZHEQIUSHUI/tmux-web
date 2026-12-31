@@ -2,6 +2,7 @@ import { heldFiles, holdFile, putUpload } from '../src/server/attach';
 import { parseStats } from '../src/server/stats.js';
 import './helpers.js';
 import { test } from 'node:test';
+import { parseProjects, VERSION } from '../src/web/project-store';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -124,6 +125,14 @@ async function makeScreen(lines = [SEP, '❯ ', SEP]) {
   s.write(Buffer.from(lines.join('\r\n')));
   await s.flush();
   return s;
+}
+
+/** What the server really answers has all that the page asks of what it remembers: else it would remember nothing. */
+function keepable(user: UserRow, id: number) {
+  const list = JSON.parse(JSON.stringify(listProjects(user)));
+  const details = [JSON.parse(JSON.stringify(getProjectDetail(user, id)))];
+  const kept = parseProjects(JSON.stringify({ v: VERSION, at: Date.now(), list, details }));
+  assert.deepEqual([kept.list.length, kept.details.length], [list.length, 1]);
 }
 
 test('presets & templates include 10 roles (including info and release) and the team templates', () => {
@@ -300,6 +309,7 @@ test('tasks CRUD, BOARD.md/PROJECT.md rendering, broadcast/meeting, and status p
     // decisions passed on to the lead: no longer made, but those there are stay in the messages
     q.insertProjectEvent.run({ project_id: detail.id, kind: 'decision', title: '1v1 决策同步给主联系人', content: '回调超时改为 10 秒', from_name: '用户', targets: '[]', created_at: Date.now() });
     assert.ok(getProjectDetail(user, detail.id).timeline.some((e) => e.kind === 'decision' && e.text === '回调超时改为 10 秒'));
+    keepable(user, detail.id);
 
     // Pause cancels queued inter-agent mail & sets status paused
     const devRow = q.sessionById.get(dev.sessionId!)!;
@@ -568,6 +578,7 @@ test('agent CLI handlers: team, broadcast permissions, report notice, tasks, and
     assert.equal(delRes.ok, true);
     assert.throws(() => agentInfo(devSess, 'get', { key: 'OPENAI_API_KEY' }), /没有/);
 
+    keepable(user, detail.id);
     const remaining = getProjectDetail(user, detail.id).kv;
     assert.equal(remaining.length, 1);
     assert.deepEqual(deleteProjectKv(user, detail.id, remaining[0].id), { ok: true });

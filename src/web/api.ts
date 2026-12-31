@@ -449,12 +449,19 @@ export async function api<T = any>(
       credentials: 'same-origin',
       signal,
     });
-    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
       if (res.status === 401 && url !== '/_tw/api/login') window.dispatchEvent(new Event('tw:logout'));
       throw new ApiError(res.status, data.error || `HTTP ${res.status}`, data.code);
     }
-    return data as T;
+    try {
+      return (await res.json()) as T;
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      // The line broke off midway (the app was put away, a poor connection). Not an answer: nothing may be drawn from it.
+      // Status 0, as when there was no connection at all: what is safe to ask again is asked again.
+      throw new ApiError(0, method === 'GET' ? '连接中断，内容没有收全' : '已经办好了，但结果没有收全。请先看看再决定要不要重做', 'cut');
+    }
   } finally {
     if (timer) clearTimeout(timer);
   }

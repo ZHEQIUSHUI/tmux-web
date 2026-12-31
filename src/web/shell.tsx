@@ -16,7 +16,7 @@ import { FeedModal } from './feed';
 import { DocsModal } from './docs';
 import { NewProjectModal, ProjectView } from './projects';
 import { whole } from './project-parts';
-import { keepList, openProjects } from './project-store';
+import { keepList, openProjects, renewProject } from './project-store';
 import { clearSessionSnapshot, readSessionSnapshot, saveSessionSnapshot } from './session-store';
 
 export type Tab = 'chat' | 'term' | 'files' | 'preview';
@@ -621,7 +621,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           being written must still be there (also in a project under a member's session: beside the list it is hidden). */}
       {shownProject !== null && (narrow || coarsePointer || currentProject !== null) && (
         <Beside key="project" pushed={narrow} hidden={!narrow && currentProject === null} inner={projectInner} onBack={closeProject}>
-          <Safe key={shownProject}>
+          <Safe key={shownProject} renew={() => renewProject(shownProject)}>
             <ProjectView
               me={me}
               projectId={shownProject}

@@ -8,6 +8,7 @@
   "scripts": {
     "build": "node build.mjs",
     "shots": "node scripts/shots.mjs",
+    "where": "node scripts/where.mjs",
     "watch": "node build.mjs --watch",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",

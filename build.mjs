@@ -3,6 +3,7 @@ import * as esbuild from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
 import { compressAll } from './scripts/compress.mjs';
+import { shape } from './scripts/shape.mjs';
 
 const watch = process.argv.includes('--watch');
 const out = 'dist';
@@ -50,6 +51,11 @@ const webOptions = {
   logLevel: 'info',
   legalComments: 'none',
   plugins: [workerFiles],
+  define: { __SHAPE__: JSON.stringify(shape()) },
+  // to find out where an error on the page was (npm run where). The files' names come from the paths too: those of a linked
+  // node_modules are taken as if it were really there, as where the server was built.
+  ...(process.argv.includes('--linked') && { preserveSymlinks: true }),
+  ...(process.argv.includes('--maps') && { sourcemap: 'external' }),
 };
 
 function writeHtml(meta) {

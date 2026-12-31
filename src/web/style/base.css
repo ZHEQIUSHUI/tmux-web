@@ -145,6 +145,14 @@ select:focus {
 .pad {
   padding: 12px;
 }
+.fault .link + .link {
+  margin-left: 12px;
+}
+.fault pre {
+  margin: 8px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .card {
   background: var(--panel);
   border: 1px solid var(--line);

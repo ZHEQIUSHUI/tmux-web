@@ -135,6 +135,7 @@ src/web/             Preact 前端
   terminal-view.tsx  终端标签（xterm.js 按需加载）        preview.tsx 预览标签
 test/                解析器、分页、屏幕识别等测试（npm test）
 test/shots/          页面截图对比（npm run shots）：用同一份假数据，把主要页面在 main 和当前代码里各截一遍，列出有变化的
+scripts/where.mjs     页面出错时「看原因」里的位置对应源代码哪一行：npm run where -- <提交号> main-XXXXXXXX.js:1:23456
 docs/API.md          给 App / 脚本用的接口说明
 ```
 

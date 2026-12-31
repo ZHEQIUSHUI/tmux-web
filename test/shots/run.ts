@@ -36,6 +36,24 @@ const openProject = async (t: Tab) => {
   await t.click('商城改版');
   await t.see('.board');
 };
+/** From now on the project's next answers are no good: broken off midway, or without its members. `bad`: how many are still to come. */
+const badAnswers = (t: Tab, how: 'cut' | 'odd', many: number) =>
+  t.eval(`(() => {
+    window.bad = ${many};
+    window.faults = 0;
+    new MutationObserver(() => document.querySelector('.fault') && window.faults++).observe(document.body, { childList: true, subtree: true });
+    const was = window.fetch;
+    window.fetch = async (url, o) => {
+      const r = await was(url, o);
+      if (!String(url).endsWith('/projects/1') || !window.bad) return r;
+      window.bad--;
+      const text = await r.text();
+      if (${how === 'cut'}) return new Response(text.slice(0, text.length / 2), { status: 200 });
+      const { members, ...rest } = JSON.parse(text);
+      return new Response(JSON.stringify(rest), { status: 200 });
+    };
+    document.dispatchEvent(new Event('visibilitychange')); // back from another app: it asks at once
+  })()`);
 const newProject = async (t: Tab, phone: boolean) => {
   if (phone) {
     await t.click('新建');
@@ -326,6 +344,45 @@ const PAGES: Shot[] = [
       await t.click('设置自动继续');
       await t.until('扣住的额度', 'window.held > 0');
       await stays(t, '.board[aria-label=定时看板]', '.quota', () => t.eval('letIn()'));
+    },
+  },
+  {
+    // an answer that breaks off midway is no answer: the page stays as it is
+    name: '刷新时断线',
+    go: async (t) => {
+      await openProject(t);
+      await t.rest();
+      await badAnswers(t, 'cut', 1);
+      await t.until('断掉的回答', 'window.bad === 0');
+      await t.rest();
+      if (await t.eval(`!!document.querySelector('.fault')`)) throw new Error('断线后项目页显示出错');
+    },
+  },
+  {
+    name: '显示出错后自己恢复',
+    go: async (t) => {
+      await openProject(t);
+      await t.rest();
+      await badAnswers(t, 'odd', 2);
+      await t.until('出错', 'window.faults > 0');
+      await t.until('自己恢复', `window.bad === 0 && !document.querySelector('.fault') && !!document.querySelector('.crew-list')`);
+    },
+  },
+  {
+    name: '一直显示出错时看原因',
+    go: async (t) => {
+      await openProject(t);
+      await t.rest();
+      await badAnswers(t, 'odd', 1000);
+      await t.until('试够 3 次', 'window.bad === 996');
+      await t.click('看原因');
+      await t.until('原因和位置', `/^TypeError: .*\\n(.* )?main-\\w{8}\\.js:\\d+:\\d+/.test(document.querySelector('.fault pre')?.textContent)`);
+      // one for the answer that made it fail, three more; then it is left to the person
+      await new Promise((r) => setTimeout(r, 5500));
+      const left = await t.eval('window.bad');
+      if (left !== 996) throw new Error(`应该只自动试 3 次，实际又问了 ${996 - left} 次`);
+      // where it was is another place with every build
+      await t.eval(`document.querySelector('.fault pre').textContent = "TypeError: Cannot read properties of undefined (reading 'map')\\nP main-ABCDEFGH.js:12:3456\\nmain-ABCDEFGH.js:7:890"`);
     },
   },
   {

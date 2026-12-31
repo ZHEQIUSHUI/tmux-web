@@ -10,7 +10,7 @@ export const BOARD_PARTS = ['概况', '任务', '甘特图'];
 export const BOARD_ZH = { stage: '当前阶段', now: '进展', next: '下一步', risk: '风险与阻塞' } as const;
 export function boardOf(proj: ProjectRow): ProjectBoard | null {
   try {
-    return proj.board ? { aim: '', show: ['概况', '任务'], blocks: [], ...(JSON.parse(proj.board) as Partial<ProjectBoard>) } as ProjectBoard : null;
+    return proj.board ? { aim: '', show: ['概况', '任务'], blocks: [], stage: '', now: '', next: '', risk: '', by: '', at: 0, ...(JSON.parse(proj.board) as Partial<ProjectBoard>) } as ProjectBoard : null;
   } catch {
     return null;
   }

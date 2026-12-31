@@ -1,4 +1,5 @@
-import { useEffect, useErrorBoundary, useState } from 'preact/hooks';
+import { useEffect, useErrorBoundary, useRef, useState } from 'preact/hooks';
+import { tellFault } from './fault';
 import { THEME_LABEL, ThemePref, copyText, useTheme } from './lib';
 
 export function ThemeSwitch() {
@@ -244,16 +245,61 @@ export function CopyBtn({
   );
 }
 
-/** Keeps a fault in one part from breaking the page around it (left alone, the page would draw itself twice). */
-export function Safe({ children }: { children: any }) {
+const TRIES = 3;
+const EVERY = 5000;
+/**
+ * Keeps a fault in one part from breaking the page around it (left alone, the page would draw itself twice).
+ * `renew` gets what the part is drawn from once more: when it has come, the part is drawn again by itself. A few times
+ * only; once it has stood for a minute, they count anew.
+ */
+export function Safe({ children, renew }: { children: any; renew?: () => Promise<unknown> }) {
   const [err, retry] = useErrorBoundary((e) => console.error(e));
+  const [open, setOpen] = useState(false);
+  const tries = useRef(0);
+  const get = useRef(renew);
+  get.current = renew;
+  useEffect(() => {
+    if (!err) {
+      const t = setTimeout(() => (tries.current = 0), 60_000);
+      return () => clearTimeout(t);
+    }
+    if (!get.current || tries.current >= TRIES) return;
+    let gone = false;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      try {
+        if (document.hidden) throw new Error('not looked at');
+        await get.current!();
+        if (gone) return;
+        tries.current++;
+        retry();
+      } catch (e: any) {
+        // refused or no longer there: asking on is no use
+        if (!gone && !(e?.status >= 400 && e.status < 500)) t = setTimeout(ask, EVERY);
+      }
+    };
+    void ask();
+    return () => {
+      gone = true;
+      clearTimeout(t);
+    };
+  }, [err]);
   if (!err) return children;
   return (
-    <p class="dim small pad">
+    <div class="dim small pad fault">
       这里显示出错了。
       <button type="button" class="link small" onClick={retry}>
         重试
       </button>
-    </p>
+      <button type="button" class="link small" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? '收起' : '看原因'}
+      </button>
+      {open && (
+        <>
+          <pre>{tellFault(err)}</pre>
+          <p>只有出错的位置，没有会话内容。截图发过来就能查。</p>
+        </>
+      )}
+    </div>
   );
 }
