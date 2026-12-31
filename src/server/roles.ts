@@ -5,19 +5,6 @@ import { HttpError } from './http.js';
  * Duties a person adds to the built-in ones, for all their projects. A duty of theirs is known by its
  * name: that is what stands in project_members.role_keys, so one that was deleted still reads right.
  */
-db.exec(`
-create table if not exists project_roles (
-  id integer primary key,
-  owner_id integer not null references users(id) on delete cascade,
-  name text not null,
-  duty text not null,
-  agent text not null,
-  worktree integer not null default 0,
-  subagents integer not null default 1,
-  created_at integer not null
-);
-create index if not exists project_roles_owner on project_roles (owner_id);
-`);
 
 export interface OwnRole {
   id: number;

@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { db, freeName, q, separateNames } from '../src/server/db.js';
+import { db, freeName, q } from '../src/server/db.js';
+import { separateNames } from '../src/server/db-upgrade.js';
 import { Host } from '../src/server/host.js';
 import { answer, awaitAnswer, envelope, inLog, findSession, repliesTo, DEFAULT_ROUNDS, holdUp, markMail, nextBatch, send, sessionOfToken, sessionToken } from '../src/server/mail.js';
 import { TW_SCRIPT } from '../src/server/mail-cli.js';
@@ -32,7 +33,7 @@ async function screen(lines: string[]) {
 test('names: the oldest keeps its name, the others get -1, -2; other users are not affected', () => {
   const [a, b] = [user(), user()];
   const rows = [session(a, '前端'), session(a, '前端'), session(a, '前端-1'), session(a, ' 前端 '), session(b, '前端')];
-  separateNames();
+  separateNames(db);
   const names = rows.map((r) => q.sessionById.get(r.id)!.name);
   assert.equal(names[0], '前端');
   assert.equal(names[2], '前端-1');

@@ -5,21 +5,6 @@ import { HttpError } from './http.js';
  * A person's library of things they keep telling agents (addresses, conventions, how-tos): picked from
  * the message box instead of being looked up and typed again.
  */
-db.exec(`
-create table if not exists docs (
-  id integer primary key,
-  owner_id integer not null references users(id) on delete cascade,
-  title text not null,
-  category text not null default '',
-  content text not null,
-  secret integer not null default 0,
-  pinned integer not null default 0,
-  used_at integer not null default 0,
-  created_at integer not null,
-  updated_at integer not null
-);
-create index if not exists docs_owner on docs (owner_id);
-`);
 
 interface DocRow {
   id: number;
