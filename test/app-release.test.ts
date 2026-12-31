@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import './helpers.js';
 // @ts-expect-error a plain script, without types
-import { APPS, annotations, compose, notesFor, plan, publish, releaseBody } from '../scripts/app-release.mjs';
+import { APPS, FIRST, annotations, compose, notesFor, plan, publish, releaseBody } from '../scripts/app-release.mjs';
 
 type Id = 'mac' | 'android' | 'windows';
 const IDS: Id[] = ['mac', 'android', 'windows'];
@@ -62,6 +62,42 @@ test('app releases: the first one builds everything, and so does one after a ver
   const old = { version: '2026.12.29.50', notes: '', mac: { file: APPS.mac.file, sha256: 'x', size: 1 }, android: { file: APPS.android.file, versionCode: 20050, sha256: 'x', size: 1 } };
   r.set(old, [{ name: APPS.mac.file, size: 1 }, { name: APPS.android.file, size: 1 }]);
   assert.deepEqual(r.which(), IDS);
+});
+
+test('app releases: the first with commits says what is new by hand, once; the outer notes tell the platforms apart', (t) => {
+  const r = setup(t);
+  // as 2026.12.29.50's: neither versions nor commits of their own
+  const old = Object.fromEntries(IDS.map((id) => [id, { file: APPS[id].file, sha256: 'x', size: 1, ...(id === 'android' ? { versionCode: 20050 } : {}) }]));
+  r.set({ version: '2026.12.29.50', notes: '- 旧的', ...old }, IDS.map((id) => ({ name: APPS[id].file, size: 1 })));
+  const { built, info } = r.release();
+  assert.deepEqual(built, IDS);
+  const label = { android: '安卓', mac: 'Mac', windows: 'Windows' };
+  for (const id of IDS) {
+    assert.equal(info[id].notes, [...FIRST.all, ...FIRST[id]].map((l: string) => `- ${l}`).join('\n'));
+    assert.ok(info.notes.includes(`\n- ${label[id]}：${FIRST[id][0]}`), id);
+  }
+  assert.ok(info.notes.startsWith(`- ${FIRST.all[0]}\n`));
+  // it has to fit a phone's dialog
+  assert.ok(info.notes.split('\n').length <= 6 && info.notes.length <= 220, `${info.notes.length}`);
+  // for those who can't get to the update at all: on the release page, not in the apps
+  assert.ok(releaseBody(info, built).includes('先连上你的服务器') && !JSON.stringify(info).includes('先连上'));
+  // the next one: from the commits
+  r.commit('安卓改动', { 'android/app/a.kt': '2' });
+  const next = r.release().info;
+  assert.equal(next.android.notes, '- 安卓改动');
+  assert.equal(next.notes, '- 安卓改动');
+  assert.deepEqual(next.mac, info.mac);
+  // the last version.json could not be had: not said again
+  r.set(null, []);
+  assert.ok(!r.release().info.notes.includes('Banyan'));
+});
+
+test('app releases: what is typed in by hand goes before the first notes', (t) => {
+  const r = setup(t);
+  r.set({ version: '1', mac: { file: APPS.mac.file, sha256: 'x', size: 1 } }, []);
+  const { info } = r.release([], '手写的');
+  assert.equal(info.mac.notes, '手写的');
+  assert.equal(info.notes, '手写的');
 });
 
 test('app releases: only what changed is built, the others keep package, version and notes', (t) => {

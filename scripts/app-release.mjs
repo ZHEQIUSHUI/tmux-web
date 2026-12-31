@@ -111,6 +111,20 @@ export function notesFor(cwd, id, commit) {
   return [...new Set(lines)].slice(0, 8).map((l) => `- ${l}`).join('\n');
 }
 
+/**
+ * What's new in the first release after 2026.12.29.50, whose version.json has no commits to work it
+ * out from. Used that once: every release since has them.
+ */
+export const FIRST = {
+  all: ['改名为 Banyan，换了新图标；服务器和登录都保留', '检查和下载更新更稳，国内默认能走南京大学镜像'],
+  android: ['下载的中文文件名和类型不再出错', '保存流程图不再闪退，图片存到「下载」'],
+  mac: ['下载失败或中断时会说明原因，不再把错误信息存成文件'],
+  windows: ['还没连服务器时，也能检查和下载更新'],
+};
+const bullets = (lines) => lines.map((l) => `- ${l}`).join('\n');
+/** Its last release is from before version.json had commits. (No version.json at all may just be one that couldn't be had.) */
+export const isFirst = (prev, id) => !!prev?.[id] && !prev[id].commit;
+
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
 /**
@@ -127,7 +141,7 @@ export function compose({ cwd = '.', dir, prev, built, version, code, notes = ''
     const sum = sha256(at);
     const size = fs.statSync(at).size;
     if (built.includes(id)) {
-      const own = notes || (prev?.[id]?.commit && notesFor(cwd, id, prev[id].commit)) || 'App 更新';
+      const own = notes || (isFirst(prev, id) && bullets([...FIRST.all, ...FIRST[id]])) || (prev?.[id]?.commit && notesFor(cwd, id, prev[id].commit)) || 'App 更新';
       apps[id] = { file, version, ...(id === 'android' ? { versionCode: code } : {}), notes: own, commit, sha256: sum, size };
     } else {
       const e = prev?.[id];
@@ -137,7 +151,10 @@ export function compose({ cwd = '.', dir, prev, built, version, code, notes = ''
   }
   // the outer version and notes are for apps from before each had its own (and for telling which version.json is newer)
   const all = built.map((id) => apps[id].notes);
-  return { version, notes: [...new Set(all.flatMap((n) => n.split('\n')))].join('\n'), ...apps };
+  const first = !notes && built.length > 0 && built.every((id) => isFirst(prev, id));
+  // those apps show the outer notes whatever they run on: say which line is for which
+  const outer = first ? bullets([...FIRST.all, ...['android', 'mac', 'windows'].filter((id) => built.includes(id)).map((id) => `${APPS[id].label}：${FIRST[id].join('；')}`)]) : [...new Set(all.flatMap((n) => n.split('\n')))].join('\n');
+  return { version, notes: outer, ...apps };
 }
 
 export function releaseBody(info, built) {
@@ -159,6 +176,8 @@ export function releaseBody(info, built) {
 ### 更新
 
 每次发布都带着三个平台的安装包，没有改动的平台沿用原来的版本，下载链接不变。已经装好的 App 会自己检查新版本（通过你的 Banyan 服务器，连不上时直接访问 GitHub），自己的平台有更新才提示，一键更新。
+
+2026.12.29.50 和更早的 Windows 版如果提示「没取到版本信息」，先连上你的服务器，再点一次「检查更新」就行。
 
 本项目按现状提供，不承担任何责任。安卓签名密钥是公开的，请只从这里下载安装包。
 `;
