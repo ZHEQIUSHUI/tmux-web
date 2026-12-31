@@ -1,0 +1,30 @@
+/* In this order: of two rules that weigh the same, the later one wins. A new file has to be added here. */
+@import './base.css'; /* 颜色、字体、按钮和输入框 */
+@import './login.css'; /* 登录页 */
+@import './layout.css'; /* 整体布局、侧栏、窗格标题 */
+@import './chat.css'; /* 对话 */
+@import './terminal.css'; /* 终端、应用预览 */
+@import './forms.css'; /* 弹窗和表单 */
+@import './agent-bar.css'; /* 对话上方的状态栏和控制面板 */
+@import './notices.css'; /* 提醒、未读、附件 */
+@import './lists.css'; /* 文件夹、会话列表、手机首页 */
+@import './phone.css'; /* 手机上的按键栏和布局 */
+@import './media.css'; /* 对话里的图片、音视频、文件卡片、流程图 */
+@import './files.css'; /* 文件 */
+@import './chat-more.css'; /* 输入建议、窄屏状态栏、复制按钮 */
+@import './lists-more.css'; /* 选文件、最近和未分组 */
+@import './stats.css'; /* 服务器资源 */
+@import './split.css'; /* 侧栏宽窄、分屏 */
+@import './viewer.css'; /* 看大图 */
+@import './polish.css'; /* 后来的细节调整、搜索筛选、快速切换、Worktree */
+@import './feed.css'; /* 全局动态 */
+@import './annotate.css'; /* 改动批注、预览里选元素 */
+@import './subagents.css'; /* 自动继续、子 Agent */
+@import './projects.css'; /* 新建项目、项目页的基础 */
+@import './project-list.css'; /* 侧栏里的项目 */
+@import './boards.css'; /* 项目看板、任务、甘特图、定时 */
+@import './docs.css'; /* 文档看板、文档页 */
+@import './office.css'; /* Word、Excel、PPT、PDF */
+@import './members.css'; /* 信息看板、成员看板、额度 */
+@import './talk.css'; /* 项目消息记录、发消息 */
+@import './controls.css'; /* 开关、日期框、没删掉的提示 */

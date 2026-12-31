@@ -1,0 +1,221 @@
+.kv-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.kv-cat {
+  margin: 14px 0 3px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.kv-cat:first-child {
+  margin-top: 0;
+}
+.kv-row {
+  display: grid;
+  grid-template-columns: minmax(70px, 120px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 16px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.kv-key {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.kv-what {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  gap: 1px;
+}
+.kv-val {
+  font-size: 13.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kv-val.masked {
+  color: var(--dim);
+}
+.kv-note {
+  font-size: 12.5px;
+  color: var(--dim);
+}
+.kv-ops {
+  display: flex;
+  gap: 2px;
+}
+
+/* member board */
+.proj-member-edit {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.proj-member-edit + .proj-member-edit {
+  border-top: 1px solid var(--line);
+}
+.crew-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 -8px 0 -8px;
+}
+.crew-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  text-align: left;
+}
+.crew-main:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.crew-who {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.crew-who b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.crew-who small {
+  margin-left: 7px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--dim);
+}
+.crew-on {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crew-on .kan-mark {
+  display: inline-block;
+  margin-right: 7px;
+}
+.crew-on.none {
+  color: var(--dim);
+}
+.crew-state {
+  flex: none;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--dim);
+}
+.crew-row.waiting .crew-state {
+  color: var(--waiting);
+  font-weight: 600;
+}
+.crew-row.busy .crew-state {
+  color: var(--text);
+}
+.crew-row .icon-btn {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  opacity: 0.65;
+}
+.crew-row .icon-btn.on {
+  color: var(--accent);
+  opacity: 1;
+}
+/* what is left of the plans they run on */
+.quota {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 11px;
+  border-top: 1px solid var(--line);
+}
+.quota > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.quota h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.quota-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 4px 14px;
+  font-size: 13px;
+}
+.quota-row > b {
+  font-weight: 500;
+}
+.quota-row small {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--dim);
+}
+.quota-note {
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.quota-limits {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+}
+.quota-limits > div {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  --tone: var(--idle);
+}
+.quota-limits > .mid {
+  --tone: var(--busy);
+}
+.quota-limits > .hi {
+  --tone: var(--danger);
+}
+.quota-limits span {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--dim);
+}
+.quota-limits strong {
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.quota-limits .hi strong {
+  color: var(--danger);
+}
+.quota-limits div > i {
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.quota-limits i > i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--tone);
+}
+.mem-body {
+  display: grid;
+  gap: 12px;
+  padding: 6px 0 16px;
+}
+

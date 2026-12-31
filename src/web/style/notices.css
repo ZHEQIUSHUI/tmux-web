@@ -1,0 +1,199 @@
+/* activity, unread, alerts, attachments */
+.unread {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-left: 6px;
+  vertical-align: middle;
+  flex: none;
+}
+.session-item .s-main {
+  flex: 1;
+}
+.s-time {
+  flex: none;
+  font-size: 11px;
+  color: var(--dim);
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.m-time {
+  flex: none;
+  font-size: 12px;
+  color: var(--dim);
+}
+.toasts {
+  position: fixed;
+  top: calc(8px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  display: grid;
+  gap: 8px;
+  width: min(460px, calc(100% - 16px));
+}
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 10px 10px 14px;
+  border-radius: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.18);
+  cursor: pointer;
+  animation: toast-in 0.2s ease-out;
+}
+.toast.waiting {
+  border-color: var(--waiting);
+}
+.toast.auto {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+}
+.toast-icon {
+  font-size: 16px;
+  line-height: 1.4;
+}
+.toast.waiting .toast-icon {
+  color: var(--waiting);
+}
+.toast.done .toast-icon {
+  color: var(--idle);
+}
+.toast.auto .toast-icon {
+  color: var(--accent);
+}
+.toast-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  font-size: 13px;
+}
+.toast-text {
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.toast-x {
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+  padding: 0 4px;
+}
+@keyframes toast-in {
+  from {
+    transform: translateY(-12px);
+    opacity: 0;
+  }
+}
+.sheet-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 2px;
+  color: var(--text);
+  font-size: 15px;
+}
+.sheet-toggle span {
+  display: grid;
+}
+.sheet-toggle input {
+  width: 22px;
+  height: 22px;
+}
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.att {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 3px 4px 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  max-width: 320px;
+  position: relative;
+  overflow: hidden;
+}
+.att-pct {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.att-err {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+/* the upload's progress along the bottom of its chip */
+.att-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--accent);
+  transition: width 0.2s;
+}
+.att.err {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+}
+/* a picture: enough of it to tell which one */
+.att.pic {
+  padding: 3px 4px 3px 3px;
+  border-radius: 10px;
+}
+.att-thumb {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 7px;
+  object-fit: cover;
+  background: var(--bg);
+}
+.att.pic .att-name {
+  max-width: 110px;
+}
+.att .att-kind {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--dim);
+}
+.att button.att-retry {
+  flex: none;
+  color: var(--accent);
+}
+.att-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.att button {
+  border: 0;
+  background: transparent;
+  padding: 0 4px;
+  color: var(--dim);
+}
+.small-spin {
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+  border-color: color-mix(in srgb, var(--text) 25%, transparent);
+  border-top-color: var(--accent);
+}
+.attach {
+  width: 36px;
+  height: 36px;
+}
+

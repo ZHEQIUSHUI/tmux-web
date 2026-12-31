@@ -1,0 +1,137 @@
+/* ---------- Unread badge button & Global Agents Feed ---------- */
+.badge-btn {
+  position: relative;
+}
+.badge-num {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+.feed-modal {
+  width: min(640px, 96vw);
+  max-height: min(84vh, 760px);
+  display: flex;
+  flex-direction: column;
+}
+.feed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.feed-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 2px;
+}
+.feed-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.feed-sec-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim);
+}
+.feed-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  text-align: left;
+  width: 100%;
+  color: var(--text);
+}
+.feed-card.waiting {
+  border-color: color-mix(in srgb, var(--warn, #d97706) 55%, var(--line));
+  background: color-mix(in srgb, var(--warn, #d97706) 6%, var(--panel));
+}
+.feed-card.clickable:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+.feed-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.feed-title-btn,
+.feed-title-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.feed-title-btn b,
+.feed-title-text b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.feed-q {
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.feed-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.feed-preview {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  font: 11.5px/1.4 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--dim);
+  max-height: 92px;
+  overflow: hidden;
+}
+.feed-text {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--dim);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.feed-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+.feed-jump {
+  color: var(--accent);
+  align-self: flex-end;
+}
+

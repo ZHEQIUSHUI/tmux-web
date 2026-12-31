@@ -1,0 +1,208 @@
+/* Claude status bar + control sheet */
+.cbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--side);
+  padding: 0 0 0 8px;
+  /* fixed, single line: filling it in must not move the chat */
+  height: 31px;
+  flex: none;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.cbar-loading {
+  opacity: 0.6;
+}
+.cbar-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 5px 12px 5px 4px;
+  font-size: 12px;
+  color: var(--dim);
+  text-align: left;
+}
+.cbar-update {
+  flex: none;
+  border: 0;
+  border-radius: 999px;
+  background: var(--busy);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  margin-left: 4px;
+}
+.cp-actions .wide {
+  grid-column: 1 / -1;
+}
+.cbar-model {
+  font-weight: 600;
+  color: var(--text);
+}
+.cbar-mode {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0 8px;
+}
+.cbar-mode.bypassPermissions {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+}
+.cbar-mode.plan {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.cbar-ctx {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  min-width: 0;
+}
+.cbar-meter {
+  width: 64px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+  flex: none;
+}
+.cbar-fill {
+  display: block;
+  height: 100%;
+  background: var(--idle);
+}
+.cbar-fill.mid {
+  background: var(--busy);
+}
+.cbar-fill.hi {
+  background: var(--danger);
+}
+.cbar-more {
+  margin-left: auto;
+  display: grid;
+  opacity: 0.7;
+}
+/* this week's plan usage: a number in the bar, colored as it fills up */
+.cbar-quota {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.cbar-quota.mid {
+  color: var(--busy);
+}
+.cbar-quota.hi {
+  color: var(--danger);
+  font-weight: 600;
+}
+.cp-usages {
+  display: grid;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.cp-usage {
+  display: grid;
+  gap: 4px;
+}
+.cp-usage-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.cp-usage-pct {
+  font-variant-numeric: tabular-nums;
+}
+.cp-usage-pct.mid {
+  color: var(--busy);
+}
+.cp-usage-pct.hi {
+  color: var(--danger);
+}
+.cp-usage-meter {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.cpanel {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+}
+.cp-row {
+  display: grid;
+  grid-template-columns: 72px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.cp-id {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.cp-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 10px 0 6px;
+}
+.cp-actions button {
+  padding: 10px 8px;
+  text-align: left;
+}
+.slash-list {
+  display: grid;
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin-bottom: 6px;
+  background: var(--panel);
+}
+.slash-list button {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  padding: 8px 12px;
+}
+.slash-list b {
+  font-family: var(--mono);
+  min-width: 110px;
+}
+.slash-list .tag {
+  margin-left: auto;
+}
+@media (max-width: 760px) {
+  .cbar-main {
+    gap: 6px;
+    padding-right: 8px;
+  }
+  .cbar-main .cbar-mode {
+    flex-shrink: 0;
+    padding: 0 6px;
+  }
+  .cbar-meter {
+    width: 40px;
+  }
+  .cp-actions {
+    grid-template-columns: 1fr;
+  }
+}
+

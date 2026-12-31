@@ -1,0 +1,263 @@
+/* terminal accessory bar (phones) */
+.acc-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+  background: #1d2027;
+  border-top: 1px solid #2a2e36;
+}
+.acc-scroll {
+  flex: 1;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  align-items: center;
+}
+.acc-scroll::-webkit-scrollbar {
+  display: none;
+}
+.acc {
+  flex: none;
+  min-width: 42px;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 0;
+  background: #2c3039;
+  color: #e3e6ec;
+  font-family: var(--mono);
+  font-size: 15px;
+}
+.acc:active {
+  background: #3b4150;
+}
+.acc.on {
+  background: var(--accent);
+  color: #fff;
+}
+.acc.kb {
+  display: grid;
+  place-items: center;
+  background: #262a32;
+  color: #aab0bb;
+}
+/* iPhone / iPad: the terminal's own input, at the cursor; only a word being composed shows */
+.term-input {
+  position: absolute;
+  z-index: 10;
+  width: 1em;
+  height: 1.4em;
+  padding: 0 2px;
+  margin: 0;
+  border: 0;
+  resize: none;
+  overflow: hidden;
+  white-space: nowrap;
+  pointer-events: none;
+  /* 16px: iOS zooms the page into smaller inputs on focus */
+  font: 16px/1.4em var(--mono);
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+}
+.term-input:focus {
+  outline: none;
+}
+.term-input.composing {
+  min-width: 2em;
+  max-width: 90%;
+  background: #2c3039;
+  color: #fff;
+  border-radius: 3px;
+}
+.acc-sep {
+  flex: none;
+  width: 1px;
+  height: 22px;
+  background: #3a3f48;
+  margin: 0 2px;
+}
+
+/* phone */
+@media (max-width: 760px) {
+  .pane-head {
+    padding: calc(4px + env(safe-area-inset-top)) 4px 4px;
+    gap: 2px;
+    min-height: 52px;
+  }
+  .pane-head.dark {
+    background: #14161b;
+    border-color: #2a2e36;
+    color: #e3e6ec;
+  }
+  .pane-head.dark .icon-btn {
+    color: #8b919c;
+  }
+  .pane-head.dark .icon-btn.on {
+    color: #8fb3ff;
+    background: rgb(143 179 255 / 0.14);
+  }
+  .pane-head .t-name {
+    font-size: 16px;
+  }
+  .view-switch {
+    display: flex;
+  }
+  .term-wrap {
+    background: #14161b;
+  }
+  .term {
+    inset: 4px 0 0 4px;
+  }
+  .messages {
+    padding: 12px;
+  }
+  .bubble {
+    max-width: 92%;
+  }
+  .row2,
+  .row3 {
+    grid-template-columns: 1fr;
+  }
+  /* dialogs become bottom sheets */
+  .overlay {
+    padding: 0;
+    align-items: end;
+  }
+  .modal {
+    width: 100%;
+    max-height: 92%;
+    border-radius: 16px 16px 0 0;
+    border-bottom: 0;
+    padding-bottom: calc(20px + env(safe-area-inset-bottom));
+    animation: sheet-up 0.2s ease-out;
+  }
+  .modal::before {
+    content: '';
+    display: block;
+    width: 38px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--line);
+    margin: -6px auto 8px;
+  }
+  .composer {
+    padding: 6px 8px calc(8px + env(safe-area-inset-bottom));
+  }
+  .input-row {
+    align-items: flex-end;
+    gap: 6px;
+  }
+  .input-row textarea {
+    border-radius: 20px;
+    padding: 9px 14px;
+  }
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(40px);
+    opacity: 0.6;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal {
+    animation: none;
+  }
+}
+
+/* launch option presets */
+.arg-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: -4px;
+}
+.arg-presets .chip {
+  padding: 3px 10px;
+  font-size: 12.5px;
+}
+.arg-presets .chip.danger.on {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+/* a menu on screen as buttons */
+.choice-q {
+  font-weight: 600;
+  margin: 8px 0 6px;
+}
+.choices {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0;
+}
+.choices button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.choices button b {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.choices button.sel {
+  border-color: var(--accent);
+}
+.choices button.sel b {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.live .raw summary {
+  font-size: 12px;
+  color: var(--dim);
+  cursor: pointer;
+  margin-top: 4px;
+}
+
+/* recent section: folder name tag in the subtitle */
+.s-folder,
+.m-folder {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+.sheet-list button.picked {
+  color: var(--accent);
+  font-weight: 600;
+}
+.sheet-list .check {
+  float: right;
+}
+.side-foot button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.side-foot > .dim {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.side-foot {
+  gap: 0;
+}
+.side-foot button.small {
+  padding: 4px 6px;
+}
+

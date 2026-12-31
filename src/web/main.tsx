@@ -8,7 +8,7 @@ import { chatCache, type ChatCache } from './chat';
 import { clearChats, loadChats } from './chat-store';
 import { forgetProjects } from './project-store';
 import { clearSessionSnapshot } from './session-store';
-import './style.css';
+import './style/index.css';
 import { Lightbox } from './lightbox';
 import { LoginScene, MomentPicker } from './login-art';
 import type { Moment } from './login-scene';

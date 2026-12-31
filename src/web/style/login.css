@@ -1,0 +1,160 @@
+/* login */
+.login {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 32px;
+  background: var(--bg);
+}
+/* the tree and its three suns, drawn by login-scene.ts; its meadow melts into the page's own background */
+.login-scene {
+  display: block;
+  flex: none;
+  width: 100%;
+  /* leaves room for the form and the two rows under it */
+  height: min(60vh, 640px, max(45vh, 100vh - 368px));
+  opacity: 0;
+  transition: opacity 0.9s ease;
+}
+.login-scene.on {
+  opacity: 1;
+}
+.login-box {
+  width: min(360px, 100% - 32px);
+  display: grid;
+  justify-items: center;
+  text-align: center;
+}
+.login h1 {
+  margin: 8px 0 4px;
+  font-size: 24px;
+}
+.login-sub {
+  margin: 0 0 24px;
+  color: var(--dim);
+  font-size: 14px;
+}
+.login-form {
+  width: 100%;
+  display: grid;
+  gap: 12px;
+}
+.login-input {
+  width: 100%;
+  height: 48px;
+  border-radius: 12px;
+  padding: 0 14px;
+  font-size: 16px;
+  background: var(--bg);
+}
+.login-pw {
+  position: relative;
+}
+.login-pw .login-input {
+  padding-right: 64px;
+}
+.login-eye {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 13px;
+}
+.login-err {
+  margin: 0;
+  color: var(--danger);
+  font-size: 13px;
+  text-align: left;
+}
+.login-btn {
+  height: 48px;
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 600;
+  margin-top: 4px;
+  display: grid;
+  place-items: center;
+}
+.login-moment {
+  margin-top: 18px;
+  opacity: 0.55;
+  transition: opacity 0.2s;
+}
+.login-moment:hover,
+.login-moment:has(:focus-visible) {
+  opacity: 1;
+}
+.login-moment > div {
+  display: flex;
+  justify-content: center;
+}
+/* small to look at; the padding keeps them easy to tap */
+.login-moment button {
+  min-height: 0;
+  padding: 4px 7px;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 16px;
+}
+.login-moment button[aria-pressed='true'] {
+  color: var(--text);
+}
+.shake {
+  animation: shake 0.35s ease;
+}
+@keyframes shake {
+  20%,
+  60% {
+    transform: translateX(-6px);
+  }
+  40%,
+  80% {
+    transform: translateX(6px);
+  }
+}
+.spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2.5px solid rgb(255 255 255 / 0.4);
+  border-top-color: #fff;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (max-width: 760px) {
+  .login {
+    justify-content: center;
+    padding-bottom: 8vh;
+  }
+  .login-scene {
+    height: clamp(150px, 27vh, 230px);
+  }
+  .login-scene.on {
+    opacity: 0.85;
+  }
+  .login h1 {
+    font-size: 28px;
+  }
+}
+label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--dim);
+}
+label input,
+label select {
+  color: var(--text);
+  font-size: 14px;
+}
+

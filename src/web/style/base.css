@@ -1,0 +1,153 @@
+@import '@xterm/xterm/css/xterm.css';
+:root {
+  --bg: #f6f6f4;
+  --panel: #ffffff;
+  --side: #efefec;
+  --line: #e2e2dd;
+  --text: #1f2328;
+  --dim: #6b7079;
+  --accent: #2f6fde;
+  --accent-text: #ffffff;
+  --user: #e7efff;
+  --agent: #f1e6fa;
+  --agent-name: #7a4aa0;
+  --code: #f1f1ee;
+  --danger: #c93a3a;
+  --idle: #2f9e5b;
+  --busy: #d99a17;
+  --waiting: #e0503a;
+  --dead: #a3a6ad;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Noto Sans Mono CJK SC', monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #111317;
+    --panel: #16181d;
+    --side: #1b1e24;
+    --line: #2a2e36;
+    --text: #d8dce3;
+    --dim: #8b919c;
+    --accent: #5b8ff0;
+    --user: #1f2c45;
+    --agent: #35264a;
+    --agent-name: #c3a0e6;
+    --code: #1f2229;
+    --danger: #ef6b6b;
+    --dead: #5d626c;
+    color-scheme: dark;
+  }
+}
+:root[data-theme='dark'] {
+  --bg: #111317;
+  --panel: #16181d;
+  --side: #1b1e24;
+  --line: #2a2e36;
+  --text: #d8dce3;
+  --dim: #8b919c;
+  --accent: #5b8ff0;
+  --user: #1f2c45;
+  --agent: #35264a;
+  --agent-name: #c3a0e6;
+  --code: #1f2229;
+  --danger: #ef6b6b;
+  --dead: #5d626c;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+#app {
+  height: 100%;
+}
+html,
+body {
+  overscroll-behavior: none;
+}
+button {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 6px;
+  padding: 5px 10px;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+button.danger {
+  color: var(--danger);
+}
+button.ghost {
+  border-color: transparent;
+  background: transparent;
+}
+button.link {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  padding: 2px 0;
+  font-size: 12px;
+}
+input,
+select,
+textarea {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 6px;
+  padding: 6px 8px;
+  min-width: 0;
+}
+input:focus,
+textarea:focus,
+select:focus {
+  outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  outline-offset: -1px;
+}
+.dim {
+  color: var(--dim);
+}
+.small {
+  font-size: 12px;
+}
+.error {
+  color: var(--danger);
+}
+.spacer {
+  flex: 1;
+}
+.pad {
+  padding: 12px;
+}
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
