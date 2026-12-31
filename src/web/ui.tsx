@@ -1,18 +1,6 @@
 import { useEffect, useErrorBoundary, useState } from 'preact/hooks';
 import { THEME_LABEL, ThemePref, copyText, useTheme } from './lib';
 
-/** Compact cycling button for the desktop sidebar. */
-export function ThemeCycle() {
-  const [pref, set] = useTheme();
-  const next: Record<ThemePref, ThemePref> = { auto: 'light', light: 'dark', dark: 'auto' };
-  const icon = { auto: '◐', light: '☀', dark: '☾' }[pref];
-  return (
-    <button class="ghost small" onClick={() => set(next[pref])} title={`外观：${THEME_LABEL[pref]}（点击切换）`}>
-      {icon}
-    </button>
-  );
-}
-
 export function ThemeSwitch() {
   const [pref, set] = useTheme();
   return (

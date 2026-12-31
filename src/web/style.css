@@ -3042,7 +3042,6 @@ a.btn {
 .fv-crumbs .link {
   font-size: 13px;
 }
-.fv-dir-more,
 .fv-crumbs > .ghost {
   margin-left: auto;
 }
@@ -3166,12 +3165,6 @@ a.btn {
 }
 .fv-md {
   padding: 8px 14px 16px;
-}
-.fv-image {
-  margin: 12px;
-}
-.fv-image img {
-  max-height: none;
 }
 .fv-more-bar {
   display: flex;

@@ -14,7 +14,6 @@ import {
   type ProjectRolePreset,
   type ProjectTask,
   type ProjectTaskPriority,
-  type ProjectTaskStatus,
   type ProjectTemplate,
   type ProjectTimelineEntry,
   type SessionInfo,
@@ -28,7 +27,7 @@ import { UploadChips, useUploads } from './uploads';
 import { Quota } from './quota';
 import { AlarmBoard } from './project-alarms';
 import { DocBoard } from './project-docs';
-import { AGENT_LABEL, STATUS_LABEL, ago, relTime, shortPath } from './lib';
+import { AGENT_LABEL, STATUS_LABEL, ago, relTime } from './lib';
 import { PinchZoom } from './pinch';
 import { CopyBtn, Icon, Modal } from './ui';
 
@@ -2226,7 +2225,6 @@ const missed = tell.length - res.sent - res.same;
   }
 
   const isPaused = detail.status === 'paused' || detail.budgetPaused;
-  const statusKind = detail.budgetPaused ? 'warn' : detail.status === 'paused' ? 'paused' : detail.status === 'archived' ? 'archived' : 'active';
   const statusText = detail.budgetPaused ? '等你确认' : detail.status === 'paused' ? '已暂停' : detail.status === 'archived' ? '已归档' : '协作中';
 
   const stateOf = (m: ProjectMemberInfo) => {

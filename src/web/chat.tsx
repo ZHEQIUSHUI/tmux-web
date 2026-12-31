@@ -7,7 +7,7 @@ import { hydrateMermaid } from './mermaid-lazy';
 import { MAX_SESSIONS, saveChat } from './chat-store';
 import { PENDING_MS, readPending, reconcilePending, writePending, type Pending } from './pending';
 import { newClientMsgId, sendQueue, type SendPhase } from './send-queue';
-import { AGENT_LABEL, coarsePointer, liveStream, quotePath, store } from './lib';
+import { AGENT_LABEL, coarsePointer, quotePath, store } from './lib';
 import { FilesView } from './files-view';
 import { followChat } from './streams';
 import { contactText } from './contact';

@@ -30,7 +30,6 @@ function write(list: MultiView[]) {
   dispatchEvent(new Event('tw:multi'));
 }
 
-export const getView = (id: string) => read().find((v) => v.id === id) ?? null;
 export function saveView(v: MultiView) {
   const list = read().filter((x) => x.id !== v.id);
   write([...list, v]);

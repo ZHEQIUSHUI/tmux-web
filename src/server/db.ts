@@ -665,7 +665,6 @@ export const q = {
   noteSentMsg: db.prepare('insert into sent_msgs (session_id, client_id, state, at) values (?, ?, ?, ?) on conflict (session_id, client_id) do update set state = excluded.state, at = excluded.at'),
   dropSentMsg: db.prepare('delete from sent_msgs where session_id = ? and client_id = ?'),
   purgeSentMsgs: db.prepare('delete from sent_msgs where at <= ?'),
-  setCwd: db.prepare('update sessions set cwd = ? where id = ?'),
   insertAdopted: db.prepare(
     `insert into sessions (name, owner_id, group_id, share, agent, agent_session_id, cwd, args, host_id, tmux_socket, tmux_name, adopted, created_at)
      values (?, ?, null, 'none', ?, ?, ?, '', ?, ?, ?, 1, ?)`,

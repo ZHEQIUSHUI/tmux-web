@@ -14,7 +14,6 @@ import {
   agyHistoryCached,
   backend,
   canManageSession,
-  claudeHistory,
   claudeHistoryCached,
   codexHistoryCached,
   codexProfiles,

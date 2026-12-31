@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { config } from './config.js';
-import { db, instanceId, q, type Agent, type MailRow, type PeerRow, type SessionRow } from './db.js';
+import { instanceId, q, type Agent, type MailRow, type PeerRow, type SessionRow } from './db.js';
 import type { Host } from './host.js';
 import { backend, getLive, goingAway, hub, mailUnread, type LiveSession } from './sessions.js';
 import { push } from './notify.js';

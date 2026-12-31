@@ -532,7 +532,7 @@ export function Sidebar(props: {
   unread: Set<number>;
   onMenu: () => void;
 }) {
-  const { me, sessions, current } = props;
+  const { me, sessions } = props;
   const multiHost = new Set(sessions.map((s) => s.hostId)).size > 1;
   const [collapsed, toggle] = useCollapsed();
   const { drop, zone, drag } = useFolderDrop();

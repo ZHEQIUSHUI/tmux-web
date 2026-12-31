@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { extensionOf } from './attachment';
-import { decodeText, MAX_COLS, MAX_ROWS, parseTable, pickView, quietHtml, viewOf, type DocView } from './doc-kind';
+import { decodeText, MAX_COLS, parseTable, pickView, quietHtml, viewOf, type DocView } from './doc-kind';
 import { shown, textWidth } from './markdown';
 
 // One file of any kind, for the files view and a project's documents: pictures, players, PDF,

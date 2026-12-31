@@ -3,7 +3,7 @@ import type { ProjectDetail, ProjectMemberInfo, ProjectSummary, ProjectTaskStatu
 import { Markdown } from './chat';
 import { ago } from './lib';
 import { countTasks, Face, TASK_STATES, TaskBar, TaskColumns, TaskEdit, type TaskPatch, useKept } from './project-parts';
-import { Chevron, Icon } from './ui';
+import { Chevron } from './ui';
 
 /** One board of a project: a card with its name, what it is up to and its buttons. It folds. */
 export function BoardCard({ project, name, note, ops, children, class: cls }: { project: number; name: string; note?: any; ops?: any; children: any; class?: string }) {
