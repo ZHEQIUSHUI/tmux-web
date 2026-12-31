@@ -250,3 +250,72 @@ test('app downloads: a release made since the server looked is noticed, not serv
   assert.equal(fs.readFileSync((await releaseFile('tmux-web-android.apk')).path, 'utf8'), 'apk2');
   assert.equal((await latestVersion()).android?.version, '1.2');
 });
+
+/** the servers' answers by host; undefined: can't be reached */
+function fakeNet(t: { after: (f: () => void) => void }, answer: (u: URL, auth: string | null) => Response | undefined) {
+  const asked: { url: URL; auth: string | null }[] = [];
+  const real = globalThis.fetch;
+  t.after(() => void (globalThis.fetch = real));
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    const u = new URL(url);
+    const auth = new Headers(init?.headers).get('authorization');
+    asked.push({ url: u, auth });
+    const r = answer(u, auth);
+    if (!r) throw new TypeError('fetch failed');
+    return r;
+  }) as typeof fetch;
+  return asked;
+}
+let nth = 0;
+/** a release no other test has seen (files are kept by checksum) */
+function aRelease() {
+  const zip = `zip ${++nth} ${process.pid}`;
+  const info = { version: `3.${nth}`, mac: { file: 'tmux-web-mac.zip', version: `3.${nth}`, sha256: sha(zip), size: zip.length } };
+  return { zip, info, manifest: () => Response.json({ annotations: { 'tw.version': JSON.stringify(info) } }) };
+}
+
+test('app downloads: a proxy says nothing about versions, and its files must be right', async (t) => {
+  const { GH_PROXIES, latestVersion, releaseFile } = await import('../src/server/app-updates.js');
+  const proxies = GH_PROXIES.map((p) => new URL(p).host);
+  const { zip, info } = aRelease();
+  const evil = { version: '9999.1', mac: { file: 'tmux-web-mac.zip', version: '9999.1', sha256: sha('evil'), size: 4 } };
+  let direct = true;
+  const asked = fakeNet(t, (u) => {
+    const json = u.pathname.endsWith('version.json');
+    if (proxies.includes(u.host)) return json ? Response.json(evil) : new Response(u.host === proxies[4] ? zip : 'evil');
+    return direct && json && u.host === 'github.com' ? Response.json(info) : undefined;
+  });
+  assert.equal((await latestVersion(true)).version, info.version);
+  assert.equal(fs.readFileSync((await releaseFile('tmux-web-mac.zip')).path, 'utf8'), zip);
+  // GitHub and GHCR gone: what was known before, never a proxy's
+  direct = false;
+  assert.equal((await latestVersion(true)).version, info.version);
+  assert.ok(!asked.some((a) => proxies.includes(a.url.host) && a.url.pathname.endsWith('version.json')));
+});
+
+test('app downloads: without a checksum no proxy is asked', async (t) => {
+  const { latestVersion, releaseFile } = await import('../src/server/app-updates.js');
+  const asked = fakeNet(t, (u) => (u.pathname.endsWith('version.json') ? Response.json({ version: '4.0', mac: { file: 'tmux-web-mac.zip', version: '4.0' } }) : new Response('any')));
+  await latestVersion(true);
+  asked.length = 0;
+  await releaseFile('tmux-web-mac.zip');
+  assert.deepEqual(asked.map((a) => a.url.host), ['github.com']);
+});
+
+test('app downloads: the GHCR mirror serves without ghcr.io; a token only when it is asked for', async (t) => {
+  const { latestVersion, releaseFile } = await import('../src/server/app-updates.js');
+  const one = aRelease();
+  const asked = fakeNet(t, (u) => (u.host !== 'ghcr.nju.edu.cn' ? undefined : u.pathname.includes('/manifests/') ? one.manifest() : new Response(one.zip)));
+  assert.equal((await latestVersion(true)).version, one.info.version);
+  assert.equal(fs.readFileSync((await releaseFile('tmux-web-mac.zip')).path, 'utf8'), one.zip);
+  assert.ok(asked.every((a) => !a.auth && a.url.pathname !== '/token'));
+  const two = aRelease();
+  fakeNet(t, (u, auth) => {
+    if (u.host !== 'ghcr.io') return undefined;
+    if (u.pathname === '/token') return Response.json({ token: 't1' });
+    if (auth !== 'Bearer t1') return new Response('', { status: 401 });
+    return u.pathname.includes('/manifests/') ? two.manifest() : new Response(two.zip);
+  });
+  assert.equal((await latestVersion(true)).version, two.info.version);
+  assert.equal(fs.readFileSync((await releaseFile('tmux-web-mac.zip')).path, 'utf8'), two.zip);
+});

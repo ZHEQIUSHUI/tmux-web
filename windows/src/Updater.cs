@@ -15,12 +15,15 @@ using System.Windows.Forms;
 namespace TmuxWeb
 {
   /// Updates: version.json of the latest release, through a connected tmux-web server (GitHub may be
-  /// slow or unreachable) or else GitHub and its download proxies; the zip is checked against
-  /// version.json's SHA-256, unpacked over this folder by a small script once we've quit, and started.
+  /// slow or unreachable) or else GitHub and GHCR; the zip is checked against version.json's SHA-256,
+  /// unpacked over this folder by a small script once we've quit, and started.
   static class Updater
   {
     const string Github = "https://github.com/ZHEQIUSHUI/banyan/releases/latest/download/";
-    static readonly string[] Proxies = { "https://ghfast.top/", "https://gh-proxy.com/", "https://gh.llkk.cc/", "https://ghproxy.net/", "" };
+/// GitHub's download proxies in mainland China. They are anyone's and could change what goes
+    /// through them: version.json, with the SHA-256 every file is checked against, never comes from
+    /// one, and without a SHA-256 no file does.
+    static readonly string[] Proxies = { "cdn.gh-proxy.org", "gh-proxy.com", "ghm.078465.xyz", "gh.idayer.com", "gh.monlor.com" };
     static readonly string Dir = Path.Combine(Store.Dir, "update");
     const long Every = 6 * 3600 * 1000L;
 
@@ -66,13 +69,18 @@ namespace TmuxWeb
 
     /// where the update is downloaded from: "auto" (all of them measured, the quickest one), or one
     /// of Channels (the others after it if it fails)
-    public static string Channel => Store.Setting("updateChannel") ?? "auto";
+    public static string Channel
+    {
+      get
+      {
+        // one picked that is gone (a server not connected now, a proxy no longer used): auto
+        var c = Store.Setting("updateChannel");
+        return Channels(offer).Any(x => x.id == c) ? c : "auto";
+      }
+    }
 
     /// A place the file can be had: (url, bearer token or null), or null when it can't serve it.
     class Source { public string id, label; public Func<Offer, Task<Tuple<string, string>>> req; }
-
-    static Source Web(string id, string label, string prefix) =>
-      new Source { id = id, label = label, req = o => Task.FromResult(Tuple.Create(prefix + Github + o.file, (string)null)) };
 
     static Source Ghcr(string id, string label, string host) => new Source
     {
@@ -81,8 +89,9 @@ namespace TmuxWeb
       req = async o =>
       {
         if (string.IsNullOrEmpty(o.sha256)) return null;
-        var t = await GhcrToken();
-        return t == null ? null : Tuple.Create("https://" + host + "/v2/" + Image + "/blobs/sha256:" + o.sha256, t);
+        var url = "https://" + host + "/v2/" + Image + "/blobs/sha256:" + o.sha256;
+        var a = await Admitted(url);
+        return a.Item1 ? Tuple.Create(url, a.Item2) : null;
       },
     };
 
@@ -93,11 +102,9 @@ namespace TmuxWeb
       if (o?.server != null)
         list.Add(new Source { id = "server", label = "已连接的服务器", req = x => Task.FromResult(Tuple.Create(x.server + "/_tw/api/app/download/" + Uri.EscapeDataString(x.file), (string)null)) });
       list.Add(Ghcr("nju", "南京大学镜像（ghcr.nju.edu.cn）", "ghcr.nju.edu.cn"));
-      list.Add(Web("ghfast", "ghfast.top", Proxies[0]));
-      list.Add(Web("ghproxy", "gh-proxy.com", Proxies[1]));
-      list.Add(Web("llkk", "gh.llkk.cc", Proxies[2]));
-      list.Add(Web("ghproxynet", "ghproxy.net", Proxies[3]));
-      list.Add(Web("github", "GitHub 直连", ""));
+      foreach (var host in Proxies)
+        list.Add(new Source { id = host, label = host, req = x => Task.FromResult(string.IsNullOrEmpty(x.sha256) ? null : Tuple.Create("https://" + host + "/" + Github + x.file, (string)null)) });
+      list.Add(new Source { id = "github", label = "GitHub 直连", req = x => Task.FromResult(Tuple.Create(Github + x.file, (string)null)) });
       list.Add(Ghcr("ghcr", "ghcr.io", "ghcr.io"));
       return list;
     }
@@ -115,8 +122,7 @@ namespace TmuxWeb
         string from = null;
         if (server != null) { info = await Json(server + "/_tw/api/app/version.json", 15000); if (info != null) from = server; }
         if (info == null)
-          info = await Race(Proxies.Select(p => (Func<Task<Dictionary<string, object>>>)(() => Json(p + Github + "version.json", 20000)))
-            .Concat(GhcrHosts.Select(h => (Func<Task<Dictionary<string, object>>>)(() => GhcrVersion(h)))));
+          info = await Latest();
         if (info == null)
         {
           if (asked) Say(form, "failed", "服务器、GitHub 和镜像都没取到版本信息，稍后再试。");
@@ -307,18 +313,52 @@ namespace TmuxWeb
       return d != null && d.TryGetValue("token", out var t) ? t as string : null;
     }
 
+    /// whether the registry lets us at `url`, and with which token: the mirror serves anyone, ghcr.io
+    /// wants one (only fetched when asked for: it may be out of reach where the mirror isn't)
+    static async Task<Tuple<bool, string>> Admitted(string url)
+    {
+      var code = 0;
+      try
+      {
+        var req = (HttpWebRequest)WebRequest.Create(url);
+        req.Method = "HEAD";
+        req.UserAgent = "tmux-web-windows";
+        req.Accept = Manifest;
+        var t = req.GetResponseAsync();
+        if (await Task.WhenAny(t, Task.Delay(6000)) != t)
+        {
+          req.Abort();
+          _ = t.ContinueWith(x => x.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        }
+        else using (await t) { }
+      }
+      catch (WebException e) { code = (int)((e.Response as HttpWebResponse)?.StatusCode ?? 0); e.Response?.Dispose(); }
+      catch { }
+      if (code != 401 && code != 403) return Tuple.Create(true, (string)null);
+      var token = await GhcrToken();
+      return Tuple.Create(token != null, token);
+    }
+
+    const string Manifest = "application/vnd.oci.image.manifest.v1+json";
+
     static async Task<Dictionary<string, object>> GhcrVersion(string host)
     {
-      var token = await GhcrToken();
-      if (token == null) return null;
-      var m = await Json("https://" + host + "/v2/" + Image + "/manifests/latest", 15000, token, "application/vnd.oci.image.manifest.v1+json", false);
+      var url = "https://" + host + "/v2/" + Image + "/manifests/latest";
+      var ok = await Admitted(url);
+      if (!ok.Item1) return null;
+      var m = await Json(url, 15000, ok.Item2, Manifest, false);
       var ann = m != null && m.TryGetValue("annotations", out var a) ? a as Dictionary<string, object> : null;
       var v = ann != null && ann.TryGetValue("tw.version", out var x) ? x as string : null;
       if (v == null) return null;
       try { var d = Store.Json.DeserializeObject(v) as Dictionary<string, object>; return d != null && d.ContainsKey("version") ? d : null; } catch { return null; }
     }
 
-    /// version.json from everywhere at once: the first good answer
+    /// version.json from GitHub and GHCR at once
+    static Task<Dictionary<string, object>> Latest() =>
+      Race(new Func<Task<Dictionary<string, object>>>[] { () => Json(Github + "version.json", 20000) }
+        .Concat(GhcrHosts.Select(h => (Func<Task<Dictionary<string, object>>>)(() => GhcrVersion(h)))));
+
+    /// the first good answer
     static async Task<Dictionary<string, object>> Race(IEnumerable<Func<Task<Dictionary<string, object>>>> sources)
     {
       var tasks = sources.Select(f => f()).ToList();

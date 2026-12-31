@@ -6,15 +6,18 @@ import SwiftUI
 /// Updates: version.json of the latest release, through our own server (the forward is there, and
 /// GitHub may be slow) or else from the mirrors; then the new app replaces this one and starts.
 enum Updater {
+  /// (the tests answer in the servers' place)
+  static var session = URLSession.shared
   private static let github = "https://github.com/ZHEQIUSHUI/banyan/releases/latest/download/"
-  // Besides our server: GitHub, GitHub's download proxies in mainland China, and the release in
-  // GHCR (CI puts it there too) through Nanjing University's mirror. Whoever serves a file, it's
-  // checked against version.json's SHA-256.
-  private static let proxies = ["https://ghfast.top/", "https://gh-proxy.com/", "https://gh.llkk.cc/", "https://ghproxy.net/"]
+  // Besides our server: GitHub, the release in GHCR (CI puts it there too), also through Nanjing
+  // University's mirror, and GitHub's download proxies in mainland China. The proxies are anyone's
+  // and could change what goes through them: version.json, with the SHA-256 every file is checked
+  // against, never comes from one, and without a SHA-256 no file does.
+  static let proxies = ["cdn.gh-proxy.org", "gh-proxy.com", "ghm.078465.xyz", "gh.idayer.com", "gh.monlor.com"]
   private static let image = "zheqiushui/tmux-web-app"
 
   /// A place the release can be had: its version.json, and how to ask it for a file.
-  private struct Mirror {
+  struct Mirror {
     let id: String
     let label: String
     let version: () async -> [String: Any]?
@@ -22,17 +25,17 @@ enum Updater {
   }
 
   /// in the order they're tried for a file when none is known to be quicker
-  private static let mirrors: [Mirror] = {
+  static let mirrors: [Mirror] = {
     func ghcr(_ id: String, _ label: String, _ host: String) -> Mirror {
       Mirror(id: id, label: label, version: { await ghcrVersion(host) }, file: { _, sha in await ghcrBlob(host, sha) })
     }
-    func web(_ id: String, _ label: String, _ prefix: String) -> Mirror {
-      Mirror(id: id, label: label, version: { await json(prefix + github + "version.json") }, file: { name, _ in URLRequest(url: URL(string: prefix + github + name)!, timeoutInterval: 30) })
+    let proxied = proxies.map { host in
+      Mirror(id: host, label: host, version: { nil }, file: { name, sha in
+        sha.isEmpty ? nil : URLRequest(url: URL(string: "https://\(host)/\(github)\(name)")!, timeoutInterval: 30)
+      })
     }
-    return [ghcr("nju", "南京大学镜像（ghcr.nju.edu.cn）", "ghcr.nju.edu.cn"),
-            web("ghfast", "ghfast.top", proxies[0]), web("ghproxy", "gh-proxy.com", proxies[1]),
-            web("llkk", "gh.llkk.cc", proxies[2]), web("ghproxynet", "ghproxy.net", proxies[3]),
-            web("github", "GitHub 直连", ""), ghcr("ghcr", "ghcr.io", "ghcr.io")]
+    let direct = Mirror(id: "github", label: "GitHub 直连", version: { await json(github + "version.json") }, file: { name, _ in URLRequest(url: URL(string: github + name)!, timeoutInterval: 30) })
+    return [ghcr("nju", "南京大学镜像（ghcr.nju.edu.cn）", "ghcr.nju.edu.cn")] + proxied + [direct, ghcr("ghcr", "ghcr.io", "ghcr.io")]
   }()
 
   /// our server, while connected: it fetches the file from the quickest mirror itself
@@ -45,12 +48,15 @@ enum Updater {
     [("auto", "自动（测速，用最快的）")] + all(offer?.base).map { ($0.id, $0.label) }
   }
 
+  /// the channel picked last time, if there still is one by that name
+  static func channel(_ saved: String?, in ids: [String]) -> String { saved.flatMap { ids.contains($0) ? $0 : nil } ?? "auto" }
+
   private static func all(_ base: String?) -> [Mirror] {
     (base.map { [server($0)] } ?? []) + mirrors
   }
 
-  /// version.json from every mirror at once: the first answer, and which mirror gave it
-  private static func raceVersion() async -> ([String: Any], Int)? {
+  /// version.json from GitHub and GHCR at once: the first answer, and which one gave it
+  static func raceVersion() async -> ([String: Any], Int)? {
     await withTaskGroup(of: (Int, [String: Any]?).self) { g in
       for (i, m) in mirrors.enumerated() { g.addTask { (i, await m.version()) } }
       for await (i, info) in g where info?["version"] is String {
@@ -66,13 +72,24 @@ enum Updater {
     return ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["token"] as? String
   }
 
+  /// `req` as the registry lets it in: the mirror serves anyone, ghcr.io wants a token (only fetched
+  /// when one is asked for: it may be out of reach where the mirror isn't).
+  private static func admitted(_ req: URLRequest) async -> URLRequest? {
+    var head = req
+    head.httpMethod = "HEAD"
+    head.timeoutInterval = 10
+    guard let (_, r) = try? await session.data(for: head), let code = (r as? HTTPURLResponse)?.statusCode, code == 401 || code == 403 else { return req }
+    guard let t = await ghcrToken() else { return nil }
+    var req = req
+    req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
+    return req
+  }
+
   /// CI keeps version.json in the manifest's annotations
   private static func ghcrVersion(_ host: String) async -> [String: Any]? {
-    guard let t = await ghcrToken() else { return nil }
     var req = URLRequest(url: URL(string: "https://\(host)/v2/\(image)/manifests/latest")!, timeoutInterval: 15)
-    req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
     req.setValue("application/vnd.oci.image.manifest.v1+json", forHTTPHeaderField: "Accept")
-    guard let d = await fetch(req), let m = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+    guard let ok = await admitted(req), let d = await fetch(ok), let m = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
       let v = (m["annotations"] as? [String: Any])?["tw.version"] as? String
     else { return nil }
     return (try? JSONSerialization.jsonObject(with: Data(v.utf8))) as? [String: Any]
@@ -80,11 +97,10 @@ enum Updater {
 
   /// each file is a blob named by its SHA-256
   private static func ghcrBlob(_ host: String, _ sha: String) async -> URLRequest? {
-    guard !sha.isEmpty, let t = await ghcrToken() else { return nil }
-    var req = URLRequest(url: URL(string: "https://\(host)/v2/\(image)/blobs/sha256:\(sha)")!, timeoutInterval: 30)
-    req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
-    return req
+    if sha.isEmpty { return nil }
+    return await admitted(URLRequest(url: URL(string: "https://\(host)/v2/\(image)/blobs/sha256:\(sha)")!, timeoutInterval: 30))
   }
+
   private static let every: TimeInterval = 6 * 3600
   static var current: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0" }
 
@@ -132,8 +148,8 @@ enum Updater {
         }
         if !asked, d.string(forKey: "updateSkipped") == version { return }
         offer = Offer(base: base, mac: mac, version: version, quickest: quick)
-        // a server picked last time, none connected now
-        if !channels.contains(where: { $0.0 == model.channel }) { model.channel = "auto" }
+        // one picked that is gone: a server not connected now, a proxy no longer used
+        model.channel = channel(model.channel, in: channels.map(\.0))
         if asked { model.state = .offer(version, notes) } else { present(.offer(version, notes), over: window) }
       }
     }
@@ -197,7 +213,6 @@ enum Updater {
     let name = o.mac["file"] as? String ?? "tmux-web-mac.zip"
     let sha = (o.mac["sha256"] as? String ?? "").lowercased()
     let size = (o.mac["size"] as? NSNumber)?.int64Value ?? -1
-    var data: Data?
     let list = all(o.base)
     var order: [Mirror]
     if let first = list.first(where: { $0.id == picked }) {
@@ -213,30 +228,7 @@ enum Updater {
       let tried = Set(order.map(\.id))
       order += list.filter { !tried.contains($0.id) }
     }
-    for m in order {
-      if Task.isCancelled { return }
-      guard let req = await m.file(name, sha) else { continue }
-      let from = m.label
-      let t = await MainActor.run { () -> Task<Data?, Never> in
-        model.state = .downloading(from: from, done: 0, total: -1, speed: 0)
-        let one = Task {
-          await Download.run(req) { done, total, speed in
-            Task { @MainActor in
-              if case .downloading = model.state { model.state = .downloading(from: from, done: done, total: total > 0 ? total : size, speed: speed) }
-            }
-          }
-        }
-        fetching = one
-        return one
-      }
-      // 取消 stops this one too
-      let d = await withTaskCancellationHandler { await t.value } onCancel: { t.cancel() }
-      await MainActor.run { fetching = nil }
-      if let d, sha.isEmpty || SHA256.hash(data: d).map({ String(format: "%02x", $0) }).joined() == sha {
-        data = d
-        break
-      }
-    }
+    let data = await get(order, name, sha, size)
     if Task.isCancelled { return }
     guard let data else {
       await MainActor.run { model.state = .failed("下载更新失败", "服务器、GitHub 和各个镜像都没下载成功，稍后再试。", retry: true) }
@@ -277,6 +269,34 @@ enum Updater {
     }
   }
 
+  /// The file from the first of them that has it, as version.json describes it; nil: none has.
+  static func get(_ order: [Mirror], _ name: String, _ sha: String, _ size: Int64) async -> Data? {
+    for m in order {
+      if Task.isCancelled { return nil }
+      guard let req = await m.file(name, sha) else { continue }
+      let from = m.label
+      let t = await MainActor.run { () -> Task<Data?, Never> in
+        model.state = .downloading(from: from, done: 0, total: -1, speed: 0)
+        let one = Task {
+          await Download.run(req) { done, total, speed in
+            Task { @MainActor in
+              if case .downloading = model.state { model.state = .downloading(from: from, done: done, total: total > 0 ? total : size, speed: speed) }
+            }
+          }
+        }
+        fetching = one
+        return one
+      }
+      // 取消 stops this one too
+      let d = await withTaskCancellationHandler { await t.value } onCancel: { t.cancel() }
+      await MainActor.run { fetching = nil }
+      if let d, sha.isEmpty || SHA256.hash(data: d).map({ String(format: "%02x", $0) }).joined() == sha {
+        return d
+      }
+    }
+    return nil
+  }
+
   /// how much of the file each one gives in a few seconds (all at once; one with half a megabyte ends it)
   private static func measure(_ all: [Mirror], _ name: String, _ sha: String) async -> [Int] {
     let enough = 512 * 1024
@@ -286,7 +306,7 @@ enum Updater {
         g.addTask {
           guard var req = await m.file(name, sha) else { return false }
           req.timeoutInterval = 6
-          guard let res = try? await URLSession.shared.bytes(for: req), (res.1 as? HTTPURLResponse)?.statusCode == 200 else { return false }
+          guard let res = try? await session.bytes(for: req), (res.1 as? HTTPURLResponse)?.statusCode == 200 else { return false }
           let bytes = res.0
           var chunk = 0
           do {
@@ -352,7 +372,7 @@ enum Updater {
   }
 
   private static func fetch(_ req: URLRequest) async -> Data? {
-    guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+    guard let (d, r) = try? await session.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
     return d
   }
 
@@ -382,7 +402,7 @@ private final class Download: NSObject, URLSessionDataDelegate {
   /// `progress`(bytes so far, total or -1, bytes a second), a few times a second
   static func run(_ req: URLRequest, progress: @escaping (Int64, Int64, Int64) -> Void) async -> Data? {
     let d = Download(progress)
-    let session = URLSession(configuration: .default, delegate: d, delegateQueue: nil)
+    let session = URLSession(configuration: Updater.session.configuration, delegate: d, delegateQueue: nil)
     defer { session.finishTasksAndInvalidate() }
     let task = session.dataTask(with: req)
     return await withTaskCancellationHandler {
