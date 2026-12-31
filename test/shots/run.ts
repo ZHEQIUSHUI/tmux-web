@@ -41,8 +41,8 @@ const newProject = async (t: Tab, phone: boolean) => {
     await t.click('新建');
     await t.click('项目', '.new-menu');
   } else await t.click('+ 团队项目');
-  // the machines come in later, and move what is below them
-  await t.until('运行主机', `document.querySelector('.proj-form')?.innerText.includes('运行主机')`);
+  // both come a little later and move what is seen: the machines, and the browser's autofocus, which scrolls to the name
+  await t.until('运行主机和名称框的焦点', `document.querySelector('.proj-form')?.innerText.includes('运行主机') && document.activeElement?.placeholder === '例如：推理加速重构'`);
 };
 /** On its side and back again: that goes to the computer's layout and back, and what was typed must live through it. */
 async function turn(t: Tab, typed: [selector: string, text: string][]) {
