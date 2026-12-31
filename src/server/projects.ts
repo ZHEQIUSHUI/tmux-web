@@ -1418,8 +1418,7 @@ export async function setProjectStatus(user: UserRow, projectId: number, status:
       [...memberSessionIds].map(async (sid) => {
         const live = getLive(sid);
         if (live?.alive && (live.status === 'busy' || live.status === 'waiting')) {
-          await live.mustRun();
-          await backend.keys(live.target, ['Escape']);
+          await live.typeIn(null, ['Escape']);
         }
       }),
     );

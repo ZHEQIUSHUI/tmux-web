@@ -381,6 +381,7 @@ export const q = {
   // still 'queued', and `error` says why it isn't sent by itself
   parkMail: db.prepare("update agent_mail set error = 'parked' where to_id = ? and status = 'queued' and created_at < ?"),
   unparkMail: db.prepare("update agent_mail set error = '' where to_id = ? and status = 'queued' and error = 'parked'"),
+  mailAgain: db.prepare("update agent_mail set status = 'queued', sent_at = null, batch = null where uid = ? and status = 'sent'"),
   mailBatched: db.prepare('update agent_mail set batch = ? where uid = ?'),
   mailBatch: db.prepare<[string, number], MailRow>('select * from agent_mail where batch = ? and to_id = ? order by urgent desc, created_at, rowid'),
   mailFailed: db.prepare("update agent_mail set status = 'failed', error = ? where uid = ?"),

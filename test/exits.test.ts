@@ -27,7 +27,7 @@ async function until(what: string, ok: () => boolean) {
 fs.mkdirSync(path.join(HOME, 'bin'), { recursive: true });
 fs.writeFileSync(path.join(HOME, '.bash_profile'), `export PATH="${HOME}/bin:$PATH"\n[ -e "$HOME/slow" ] && /bin/sleep 3\n`);
 // draws its box and stays, what is typed isn't echoed (as with the real ones); "/exit" ends it as a person would
-fs.writeFileSync(path.join(HOME, 'bin/claude'), `#!/bin/bash\nstty -echo\nprintf '%s\\n' '────────────────────' '❯ ' '────────────────────' '  esc to cancel'\nwhile :; do read -r -t 0.1 l; [[ $l == *"/exit"* ]] && exit 0; done\n`, { mode: 0o755 });
+fs.writeFileSync(path.join(HOME, 'bin/claude'), `#!/bin/bash\nstty -echo\nprintf '%s\\n' '────────────────────' '❯ ' '────────────────────' '  esc to cancel'\nwhile :; do [ -e "$HOME/deaf" ] && { /bin/sleep 0.05; continue; }; read -r -t 0.1 l; [[ $l == *"/exit"* ]] && exit 0; done\n`, { mode: 0o755 });
 const hostId = Number(db.prepare("insert into hosts (name, kind, address, ssh_user, created_at) values ('机器', 'local', 'localhost', '', 1)").run().lastInsertRowid);
 const user = q.userById.get(Number(db.prepare("insert into users (username, password_hash, created_at) values ('ex', 'x', 1)").run().lastInsertRowid))!;
 const seen: Notice[] = [];
@@ -146,6 +146,28 @@ test('a member that was killed can be let go at once, whatever its screen still 
   assert.match((await agentRecall(lead, '丁')).text, /已归队/);
   assert.match((await agentRestart(lead, '丁')).text, /已重启/);
   await running(b);
+});
+
+test('what was typed and not read before it was killed is not run by the shell that comes next', { skip }, async () => {
+  const id = await start('没读完');
+  await running(id);
+  fs.writeFileSync(path.join(HOME, 'deaf'), '');
+  await nap(300);
+  const ran = path.join(HOME, 'ran');
+  await getLive(id)!.serializeInput(undefined, (_, typing) => getLive(id)!.submitText(`touch ${ran}\ntouch ${ran}`, false, typing));
+  kill9(id);
+  await until('命令行', () => !child(id) && /\$ *$/.test(screenOf(id)));
+  await nap(500);
+  assert.equal(fs.existsSync(ran), false, '被命令行执行了');
+  fs.rmSync(path.join(HOME, 'deaf'));
+  // and nothing goes in from here on, by any way
+  for (const f of [() => getLive(id)!.typeIn(`touch ${ran}`, ['Enter']), () => getLive(id)!.typeIn(null, ['Enter'])]) await assert.rejects(f(), (e: any) => e.status === 409 && e.code === 'gone');
+  await nap(300);
+  assert.equal(fs.existsSync(ran), false);
+  // the shell itself is as it should be
+  tmux('send-keys', '-t', `=tw-${id}:`, `echo ok > ${ran}`, 'Enter');
+  await until('命令行能用', () => fs.existsSync(ran));
+  await twoLooks(); // (said here, not in the next test)
 });
 
 test('ended by the person in the usual way: the state says so, nobody is told', { skip }, async () => {

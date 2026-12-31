@@ -56,6 +56,12 @@ const AGY_STABILITY_ENV =
   'if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then export AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1; fi; ';
 
 /**
+ * What was typed for the agent and not read when it ended is thrown away, until nothing has come for 0.3 seconds: the
+ * shell that comes next would run it.
+ */
+const DRAIN = 'stty -icanon -echo min 0 time 3 2>/dev/null && head -c 1000000 >/dev/null; stty sane 2>/dev/null; ';
+
+/**
  * The pane's command. It runs in a login shell so the agent sees the same PATH and environment
  * as an interactive login on the host; when the agent exits, a shell stays in the pane.
  */
@@ -78,7 +84,7 @@ export function agentCommand(row: SessionRow, resume: boolean, fork = false): st
     cmd = resume && row.agent_session_id ? `agy --conversation ${row.agent_session_id}${extra}` : `agy${extra}`;
   }
   const pathFix = row.agent === 'agy' ? `case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH";; esac; ${AGY_STABILITY_ENV}${AGY_PROXY_INIT}` : '';
-  if (cmd) cmd = `${pathFix}if command -v ${row.agent} >/dev/null; then ${cmd}; else printf '%s\\n' ${INSTALL_HINT[row.agent].map(shq).join(' ')}; fi; tmux set-option -t "$TMUX_PANE" @tw_exit $? 2>/dev/null; `;
+  if (cmd) cmd = `${pathFix}if command -v ${row.agent} >/dev/null; then ${cmd}; else printf '%s\\n' ${INSTALL_HINT[row.agent].map(shq).join(' ')}; fi; tmux set-option -t "$TMUX_PANE" @tw_exit $? 2>/dev/null; ${DRAIN}`;
   return `exec bash -lc ${shq(`export LANG="\${LANG:-C.UTF-8}"; ${cmd}exec bash -l`)}`;
 }
 
@@ -90,10 +96,11 @@ export function agentCommand(row: SessionRow, resume: boolean, fork = false): st
  * there never is. Then what memory is left, and "ok" only if all of it was read: on a machine that is out of memory
  * or too slow a part may be missing, which says nothing.
  */
-const LOOK = `{ for s; do tmux -u -L "$s" list-panes -a -F "P #{pane_pid} #{window_active}#{pane_active} $s x#{@tw_exit} x#{@tw_told} #{session_name}" 2>/dev/null; done; awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { f = $2 } END { print "M", t, f }' /proc/meminfo 2>/dev/null; ps -Ao pid=,ppid=,pgid=,args= && echo END; } | awk '
+const STATES = `
   function state(p, i, a, starts, ended) {
     if (args[p] !~ /^-?([^ ]*\\/)?(ba|z|da|k|fi)?sh( |$)/) return "run"
     starts = args[p] ~ / -[a-z]*c( |$)/
+    if (starts && split(at[p], f, "\\t") && f[2] != "") return "left"
     if (!starts && args[p] !~ /^[^ ]+( --?[a-z]+)*$/) return "run"
     for (i = 1; i <= n[p]; i++) {
       a = kid[p, i]
@@ -109,7 +116,38 @@ const LOOK = `{ for s; do tmux -u -L "$s" list-panes -a -F "P #{pane_pid} #{wind
   $1 == "M" { mem = $2 " " $3; next }
   $1 == "END" { all = 1; next }
   ($1 in at) || ($2 in at) { a = $0; sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +/, "", a); if ($1 in at) args[$1] = a; if ($2 in at) { kid[$2, ++n[$2]] = a; own[$2, n[$2]] = $3 == $2 } }
-  END { if (!all) exit 0; for (p in args) print state(p) "\\t" at[p]; print "mem\\t" mem; print "ok" }'`;
+  END { if (!all) exit 0; for (p in args) print state(p) "\\t" at[p]; print "mem\\t" mem; print "ok" }`;
+const PANE = '#{pane_pid} #{window_active}#{pane_active} $s x#{@tw_exit} x#{@tw_told} #{session_name}';
+const LOOK = `{ for s; do tmux -u -L "$s" list-panes -a -F "P ${PANE}" 2>/dev/null; done; awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { f = $2 } END { print "M", t, f }' /proc/meminfo 2>/dev/null; ps -Ao pid=,ppid=,pgid=,args= && echo END; } | awk '${STATES}'`;
+/**
+ * Types into a pane with an agent, if it runs: the text (stdin, $3 names its buffer, '' for none), then the keys.
+ * Looked at right before the text and again before the keys, by the same command that types: between a look of its
+ * own and the typing the agent could end, and the shell it leaves would run the text. Says "run" if all went in.
+ */
+const TYPE = `s=$1 n=$2 b=$3; shift 3
+t() { tmux -u -L "$s" -f /dev/null "$@"; }
+look() {
+  l=$(t display-message -p -t "=$n:" "${PANE}") || return 1
+  p=\${l%% *}
+  is=$({ echo "P $l"; ps -o pid=,ppid=,pgid=,args= -p "$p$(pgrep -P "$p" | sed 's/^/,/' | tr -d '\\n')"; echo END; } | awk '${STATES}' | head -n 1 | cut -f1)
+  [ "$is" = run ]
+}
+no() { [ -z "$b" ] || t delete-buffer -b "$b" 2>/dev/null; echo "\${is:-$none}"; exit 0; }
+is= none=unknown
+[ -z "$b" ] || t load-buffer -b "$b" - || exit 1
+look || no
+if [ -n "$b" ]; then
+  t paste-buffer -p -d -b "$b" -t "=$n:" || exit 1
+  b= none=pasted
+  [ $# -gt 0 ] || { echo run; exit 0; }
+  sleep 0.1; is=
+  look || no
+fi
+t send-keys -t "=$n:" "$@" && echo run`;
+let typedN = 0;
+/** Nothing was sent, for sure. */
+export const notSent = (e: any) => e instanceof HttpError && e.code === 'gone';
+
 export interface Look {
   left: boolean;
   /** no agent there at this moment, and too early to say more */
@@ -521,9 +559,11 @@ export class LiveSession extends EventEmitter {
     return this.host?.shText('tmux -L "$1" set-option -u -t "=$2:" @tw_told \\; set-option -u -t "=$2:" @tw_exit', [this.target.socket, this.target.name]).catch(() => {});
   }
 
+  private goneError = () => new HttpError(409, `${AGENT_NAME[this.row.agent]} 已退出，窗口里只剩命令行，没有发出去。先重启它`, 'gone');
+
   /** Before anything is typed for the agent: in the shell it leaves behind it would run as a command. */
   async mustRun(): Promise<void> {
-    if (await this.isGone()) throw new HttpError(409, `${AGENT_NAME[this.row.agent]} 已退出，窗口里只剩命令行，没有发出去。先重启它`, 'gone');
+    if (await this.isGone()) throw this.goneError();
   }
 
   private scheduleAnalyze() {
@@ -744,9 +784,8 @@ export class LiveSession extends EventEmitter {
         if (!this.alive) return;
         // it became a project's member while this waited for its turn
         if ((joined = inProject(this.row.id))) return;
-        await this.mustRun();
         await this.clearPromptInput();
-        await backend.submit(this.target, cfg.prompt, ['Enter']);
+        await this.typeIn(cfg.prompt, ['Enter']);
         await this.confirmSubmitted(['Enter']);
       });
     } catch (e: any) {
@@ -1068,11 +1107,9 @@ export class LiveSession extends EventEmitter {
     if ((this.row.agent !== 'claude' && this.row.agent !== 'agy') || !this.screen || this.status === 'busy' || this.status === 'waiting') return;
     await this.screen.flush();
     if (!this.screen?.hasPromptInput()) return;
-    await this.mustRun();
-    const t = this.target;
-    await backend.keys(t, ['Escape']);
+    await this.typeIn(null, ['Escape']);
     await new Promise((r) => setTimeout(r, 120));
-    await backend.keys(t, ['Escape']);
+    await this.typeIn(null, ['Escape']);
     await new Promise((r) => setTimeout(r, 150));
   }
 
@@ -1087,17 +1124,31 @@ export class LiveSession extends EventEmitter {
     if (hint) throw new HttpError(409, `没有按回车：输入框是空的，按下去会把灰色建议「${hint.slice(0, 80)}」发出去。想发它就点「补全」，看过再发送`);
   }
 
+  /** Text (null: none) and then keys into the agent; into nothing else: see TYPE. */
+  async typeIn(text: string | null, keys: string[]): Promise<void> {
+    const t = this.target;
+    if (this.row.agent === 'bash') return text === null ? backend.keys(t, keys) : keys.length ? backend.submit(t, text, keys) : backend.paste(t, text);
+    for (let i = 0; ; i++) {
+      const said = (await t.host.sh(TYPE, [t.socket, t.name, text === null ? '' : `tw-in-${process.pid}-${Date.now()}-${++typedN}`, ...keys], text ?? undefined)).toString('utf8').trim();
+      if (said === 'run') return;
+      // tmux didn't answer: its socket may be gone, which this mends
+      if (said === 'unknown' && !i && (await backend.has(t))) continue;
+      if (said === 'unknown' || said === 'pasted') throw new HttpError(409, `没能确认它还在运行，没有发出去${said === 'pasted' ? '，字可能留在它的输入框里' : ''}，请再试一次`, 'gone');
+      void this.isGone().catch(() => {});
+      throw this.goneError();
+    }
+  }
+
   /** Type a message in and send it (inside serializeInput). `now`: into the turn that is running, not behind it. */
   async submitText(text: string, now: boolean, typing: Typing): Promise<void> {
     // Claude Code's Ctrl+X Ctrl+S: into the conversation right away, not queued behind the current turn.
     // AGY: Enter queues the prompt, then Alt+M ("alt+m to send immediately") dispatches it immediately.
     const keys = now && this.row.agent === 'claude' ? ['C-x', 'C-s'] : ['Enter'];
-    await this.mustRun();
-    await typing(() => backend.submit(this.target, text, keys));
+    await typing(() => this.typeIn(text, keys));
     await this.confirmSubmitted(keys);
     if (now && this.row.agent === 'agy') {
       await new Promise((r) => setTimeout(r, 140));
-      await backend.keys(this.target, ['M-m']);
+      await this.typeIn(null, ['M-m']);
     }
   }
 
@@ -1113,7 +1164,7 @@ export class LiveSession extends EventEmitter {
       await this.screen?.flush();
       if (!this.screen || this.status === 'waiting' || !this.screen.hasPromptInput() || (await this.isGone())) return;
       console.warn(`session ${this.row.id}: message still in ${this.row.agent}'s input box, pressing ${keys.join(' ')} again`);
-      await backend.keys(this.target, keys);
+      await this.typeIn(null, keys);
     }
   }
 

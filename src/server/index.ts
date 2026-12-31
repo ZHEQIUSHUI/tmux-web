@@ -857,9 +857,9 @@ route('POST', '/_tw/api/sessions/:id/input', async (req, res, [id]) => {
     if (text && submit) {
       await live.submitText(text, now, typing);
     } else if (text) {
-      await typing(() => backend.paste(live.target, text));
+      await typing(() => live.typeIn(text, []));
     } else if (submit) {
-      await typing(() => backend.keys(live.target, ['Enter']));
+      await typing(() => live.typeIn(null, ['Enter']));
     }
   });
   sendJson(req, res, 200, dedup ? { ok: true, dedup: true } : { ok: true });
@@ -1425,7 +1425,7 @@ route('POST', '/_tw/api/sessions/:id/keys', async (req, res, [id]) => {
   await live.mustRun();
   if (keys.includes('Enter')) await live.refuseHint();
   live.onUserInput();
-  await backend.keys(live.target, keys);
+  await live.typeIn(null, keys);
   sendJson(req, res, 200, { ok: true });
 });
 

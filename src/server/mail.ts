@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { config } from './config.js';
 import { instanceId, q, type Agent, type MailRow, type PeerRow, type SessionRow } from './db.js';
 import type { Host } from './host.js';
-import { backend, getLive, goingAway, hub, mailUnread, type LiveSession } from './sessions.js';
+import { getLive, goingAway, hub, mailUnread, notSent, type LiveSession } from './sessions.js';
 import { push } from './notify.js';
 import { sessionOfToken, sessionToken } from './session-token.js';
 import { TW_SCRIPT } from './mail-cli.js';
@@ -678,9 +678,14 @@ async function pumpOnce(id: number) {
     sentAt.set(id, at);
     if (busy) mailUnread.set(id, new Set([...(mailUnread.get(id) ?? []), ...batch.map((m) => m.uid)]));
     try {
-      await backend.submit(live.target, batch.map(envelope).join('\n\n'), keys);
+      await live.typeIn(batch.map(envelope).join('\n\n'), keys);
     } catch (e: any) {
       mailUnread.delete(id);
+      // it ended just then: they wait for it, as they would have
+      if (notSent(e)) {
+        for (const m of batch) q.mailAgain.run(m.uid);
+        return;
+      }
       for (const m of batch) q.mailFailed.run(String(e.message).slice(0, 300), m.uid);
       throw e;
     }
@@ -688,7 +693,7 @@ async function pumpOnce(id: number) {
     await live.confirmSubmitted(keys);
     if (now && agent === 'agy') {
       await new Promise((r) => setTimeout(r, 140));
-      await backend.keys(live.target, ['M-m']);
+      await live.typeIn(null, ['M-m']);
     }
   });
   hub.emit('list');
