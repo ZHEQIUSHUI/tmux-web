@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { OWN_VARS } from '../config.js';
 import type { PaneCapture, PaneStream, PaneTarget, SessionBackend } from './types.js';
 
 /**
@@ -168,6 +169,8 @@ export class TmuxBackend implements SessionBackend {
       'set-option', '-g', 'history-limit', '50000', ';',
       'set-option', '-g', 'status', 'off', ';',
       'set-option', '-g', 'mouse', 'off', ';',
+      // a tmux server started by an earlier version still hands these to every new session
+      ...(t.host.row.kind === 'local' ? OWN_VARS.flatMap((name) => ['set-environment', '-gu', name, ';']) : []),
       'new-session', '-d', '-s', t.name, '-x', String(o.cols), '-y', String(o.rows), '-c', o.cwd, o.command, ';',
       'set-option', '-w', '-t', target(t), 'window-size', 'manual',
     ]);

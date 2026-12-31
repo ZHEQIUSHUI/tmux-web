@@ -784,7 +784,7 @@ test('the PM sizes the team only when allowed, up to the limit, and lets go only
     const boss = row('经理');
     const goneName = q.sessionById.get(gone)!.name;
     assert.equal(await recalledBy(boss, gone), '', 'just let go');
-    db.prepare('update project_former set left_at = 0').run();
+    db.prepare('update project_former set left_at = 0 where project_id = ?').run(d.id);
     assert.match(await recalledBy(boss, gone), /上限 2/);
     await agentDismiss(boss, '界面测试');
     assert.equal(await recalledBy(row('测试'), gone), '', 'may not size the team');
@@ -1295,7 +1295,7 @@ test('alarms: the lead sets them for anybody, others for themselves; each goes o
     const min = 60_000;
     const t = Date.now();
     const plain = (id: number) => (db.prepare("select count(*) n from agent_mail where to_id = ? and text = '继续'").get(id) as { n: number }).n;
-    const arrived = () => db.prepare("update agent_mail set status = 'sent' where status = 'queued'").run();
+    const arrived = () => db.prepare("update agent_mail set status = 'sent' where status = 'queued' and to_id in (select session_id from project_members where project_id = ?)").run(d.id);
     assert.match((await agentAlarm(boss, 'add', { onError: 'any' })).text, /有成员遇到 API 错误时每 30 分钟一次，直到恢复，发给出错的成员自己/);
     await assert.rejects(() => agentAlarm(boss, 'add', { onError: '没这人', text: 'x' }), /没这人/);
     await assert.rejects(() => agentAlarm(row('开发二'), 'add', { onError: 'any' }), /只能给自己/);
@@ -1387,10 +1387,10 @@ test('alarms: the lead sets them for anybody, others for themselves; each goes o
     assert.equal(await runConditions(false, look, t), 0);
     assert.equal(await runConditions(false, look, t + 31 * min), 1);
     assert.match(conds().at(-1)!, /「开发二」空闲超过 30 分钟，还有 1 项任务没做完/);
-    db.prepare("update project_tasks set status = 'blocked' where title = '难题'").run();
+    db.prepare("update project_tasks set status = 'blocked' where id = ?").run(task.id);
     assert.equal(await runConditions(false, look, t + 32 * min), 1);
     assert.match(conds().at(-1)!, /「难题」受阻/);
-    db.prepare("update project_tasks set status = 'done'").run();
+    db.prepare("update project_tasks set status = 'done' where project_id = ?").run(d.id);
     assert.equal(await runConditions(false, look, t + 33 * min), 1);
     assert.match(conds().at(-1)!, /项任务全部完成/);
     world.st = 'dead';

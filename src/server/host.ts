@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:c
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { config } from './config.js';
+import { config, outsideEnv } from './config.js';
 import { q, type HostRow } from './db.js';
 
 /** Quote one argument for a POSIX shell (also fine for bash/zsh/fish). */
@@ -101,7 +101,7 @@ export class Host {
    */
   spawn(argv: string[]): ChildProcessWithoutNullStreams {
     if (this.row.kind === 'local') {
-      const env = { ...process.env };
+      const env = outsideEnv();
       delete env.TMUX;
       return spawn(argv[0], argv.slice(1), { env, stdio: 'pipe' });
     }
@@ -115,7 +115,7 @@ export class Host {
         new Promise<Buffer>((resolve, reject) => {
           const child =
             this.row.kind === 'local'
-              ? spawn(argv[0], argv.slice(1), { env: { ...process.env, TMUX: '' }, stdio: 'pipe' })
+              ? spawn(argv[0], argv.slice(1), { env: { ...outsideEnv(), TMUX: '' }, stdio: 'pipe' })
               : spawn('ssh', [...this.sshArgs(true), argv.map(shq).join(' ')], { stdio: 'pipe' });
           const out: Buffer[] = [];
           const err: Buffer[] = [];

@@ -3,6 +3,22 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
+/**
+ * What only this server is meant to read. Sessions don't get it: a program run in one would take the server's
+ * port and, worse, its database for its own.
+ */
+export const OWN_VARS = [
+  'DATA_DIR', 'PORT', 'HOST', 'WEB_DIR', 'NODE_ENV', 'ADMIN_USER', 'ADMIN_PASSWORD', 'COOKIE_SECURE', 'TRUST_PROXY',
+  'TMUX_SOCKET_NAME', 'HOST_USER', 'SSH_HOST', 'SSH_PORT', 'HOST_NAME', 'CODEX_ARGS', 'AGY_ARGS',
+];
+
+/** The environment for programs on this machine. */
+export function outsideEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const name of OWN_VARS) delete env[name];
+  return env;
+}
+
 export const config = {
   port: Number(process.env.PORT || 8080),
   host: process.env.HOST || '0.0.0.0',

@@ -1,10 +1,8 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
-/** A throwaway directory; modules that open the database read DATA_DIR at import time. */
-export const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-test-'));
-process.env.DATA_DIR = path.join(tmp, 'data');
+/** This test file's throwaway directory, with its DATA_DIR and HOME: made by scripts/test-guard.mjs before anything is imported. */
+export const tmp = path.dirname(process.env.DATA_DIR!);
 
 export function writeLines(name: string, lines: unknown[]): string {
   const f = path.join(tmp, name);
