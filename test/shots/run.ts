@@ -44,6 +44,19 @@ async function turn(t: Tab, typed: [selector: string, text: string][]) {
     for (const [selector, text] of typed) await t.holds(selector, text);
   }
 }
+/** Typing on its side, 110 left above the keyboard: the box is there whole, and `bar` comes back afterwards. */
+async function lying(t: Tab, box: string, bar: string) {
+  const shown = (what: string) => `(() => { const r = document.querySelector(${JSON.stringify(what)}).getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; })()`;
+  await t.type(box, '第一行\n第二行\n第三行\n第四行\n第五行');
+  await t.size(PHONE, PHONE.height, 110);
+  await t.until('横屏时完整的输入框', `innerHeight === 110 && ${shown(box)}`);
+  await t.eval(`document.activeElement.blur()`);
+  await t.size(PHONE, PHONE.height, PHONE.width);
+  await t.until('收起键盘后的标题栏', shown(bar));
+  await t.eval(`document.querySelector(${JSON.stringify(box)}).focus()`);
+  await t.size(PHONE, PHONE.height, 110);
+  await t.until('横屏时完整的输入框', `innerHeight === 110 && ${shown(box)}`);
+}
 const PAGES: Shot[] = [
   { name: '登录', out: true, go: (t) => t.see('.login-form') },
   { name: '会话列表', dark: true, go: async (t, phone) => (phone ? t.click('会话') : t.see('.s-main')) },
@@ -78,6 +91,20 @@ const PAGES: Shot[] = [
       await turn(t, [['.composer textarea', '写到一半']]);
       await t.holds('.composer textarea', 'a.txt');
     },
+  },
+  {
+    name: '横屏打字时的对话',
+    hash: '#/s/1',
+    phone: true,
+    go: async (t) => {
+      await t.click('快捷键', '.composer');
+      await lying(t, '.composer textarea', '.cbar');
+    },
+  },
+  {
+    name: '横屏打字时的项目',
+    phone: true,
+    go: async (t) => (await openProject(t), await lying(t, '.say-box textarea', '.team-head')),
   },
   {
     // a keyboard opens, and nothing but the height changes

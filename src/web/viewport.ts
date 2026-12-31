@@ -1,7 +1,10 @@
 /** Something a keyboard may be open for: a field, or a page in a frame, which doesn't say what has the focus in it. */
 export function takesText(el: Pick<HTMLElement, 'tagName' | 'isContentEditable'> | null): boolean {
-  return !!el && (/^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(el.tagName) || el.isContentEditable);
+  return !!el && (/^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(el.tagName) || !!el.isContentEditable);
 }
+
+/** Less than this above the keyboard, a phone on its side: the bars give way to the input box (.low in phone.css). */
+const LOW = 240;
 
 /**
  * iOS doesn't shrink the layout when the keyboard opens: the app is sized to what is visible, so that the input box
@@ -9,10 +12,12 @@ export function takesText(el: Pick<HTMLElement, 'tagName' | 'isContentEditable'>
  * reporting the height above a keyboard that is gone, and the input box stayed in the middle of the screen.
  */
 export function followKeyboard(vv: VisualViewport) {
-  const root = document.documentElement.style;
+  const root = document.documentElement;
   const fit = () => {
-    if (takesText(document.activeElement as HTMLElement | null)) root.setProperty('--app-h', `${vv.height}px`);
-    else root.removeProperty('--app-h');
+    const typing = takesText(document.activeElement as HTMLElement | null);
+    if (typing) root.style.setProperty('--app-h', `${vv.height}px`);
+    else root.style.removeProperty('--app-h');
+    root.classList.toggle('low', typing && vv.height < LOW);
     if (vv.offsetTop) window.scrollTo(0, 0);
   };
   vv.addEventListener('resize', fit);

@@ -261,3 +261,31 @@
   padding: 4px 6px;
 }
 
+
+/* typing with next to nothing left above the keyboard (viewport.ts): only the input box, whole, and what fits over it */
+.low .pane-head,
+.low .cbar,
+.low .proj-chat-bar,
+.low .subbar,
+.low .composer .keys,
+.low .del-pending,
+.low .team-head,
+.low .say > :not(.say-box, .attachments, .error) {
+  display: none;
+}
+.low .composer {
+  flex: none;
+  padding-top: 4px;
+  padding-bottom: 6px;
+}
+.low .say {
+  padding-top: 4px;
+  padding-bottom: 6px;
+}
+.low .input-row textarea,
+.low .say-box textarea {
+  max-height: 64px;
+}
+.low .slash-list {
+  max-height: calc(var(--app-h) - 62px);
+}
