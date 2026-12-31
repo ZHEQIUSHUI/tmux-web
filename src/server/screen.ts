@@ -201,6 +201,11 @@ export function findChoices(lines: string[]): Choices | null {
 }
 
 const SEPARATOR = /^\s*[─━═╌┄\-]{10,}\s*$/;
+/**
+ * Claude Code writes the conversation's name into the top edge of its input box: "───── name ─". Where that is
+ * too narrow the line in front goes first, then the end of the name: " a long na… ─".
+ */
+const NAMED_EDGE = /^(?:[─━]+ | )\S.* [─━]$/;
 const BOX_EDGE = /^\s*[╭╰┌└][─━]+[╮╯┐┘]\s*$/;
 const PROMPT_LINE = /^\s*[│|]?\s*[❯›>](\s|$)/;
 // Lines where an agent turn's live output begins right after the echoed user prompt without a blank line (e.g. AGY).
@@ -315,9 +320,28 @@ export class Screen {
     const buf = this.term.buffer.active;
     const out: string[] = [];
     for (let y = 0; y < this.term.rows; y++) {
-      out.push(buf.getLine(buf.viewportY + y)?.translateToString(true) ?? '');
+      out.push(this.textAt(y));
     }
     return out;
+  }
+
+  /**
+   * What stands in a row of the screen. The top edge of an input box is a plain line here, also when it has a
+   * name in it: everything that looks for the box goes by that. Such a row fills the width and has the prompt
+   * right below; text that merely ends in a dash hasn't.
+   */
+  private textAt(y: number): string {
+    const buf = this.term.buffer.active;
+    const text = buf.getLine(buf.viewportY + y)?.translateToString(true) ?? '';
+    if (!NAMED_EDGE.test(text)) return text;
+    const below = buf.getLine(buf.viewportY + y + 1)?.translateToString(true) ?? '';
+    if (!/^[❯>›](\s|$)/.test(below)) return text;
+    // (an emoji may count for less here than it did when the line was made)
+    const slack = 2 + (text.match(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu)?.length ?? 0);
+    const line = buf.getLine(buf.viewportY + y)!;
+    let end = this.cols;
+    while (end > 0 && !line.getCell(end - 1)?.getChars().trim()) end--;
+    return end >= this.cols - slack ? '─'.repeat(this.cols) : text;
   }
 
   /** Recent scrollback lines directly above the current viewport (up to `max` lines). */
@@ -340,7 +364,7 @@ export class Screen {
     // the input box is just above the footer, which is at the end of the content (not
     // necessarily the bottom of the screen in a short session)
     let last = this.term.rows - 1;
-    while (last > 0 && !buf.getLine(buf.viewportY + last)?.translateToString(true).trim()) last--;
+    while (last > 0 && !this.textAt(last).trim()) last--;
     for (let y = last; y >= Math.max(0, last - 25); y--) {
       const line = buf.getLine(buf.viewportY + y);
       const text = line?.translateToString(true) ?? '';
@@ -349,7 +373,7 @@ export class Screen {
       if (!line || !/^[❯>](\s|$)/.test(text)) continue;
       // only the box itself (right under its top edge): queued messages above it start with ❯ too.
       // "Press up to edit queued messages" and AGY's mode placeholder hints in the box are not typed text.
-      const above = buf.getLine(buf.viewportY + y - 1)?.translateToString(true) ?? '';
+      const above = this.textAt(y - 1);
       if (!SEPARATOR.test(above)) continue;
       if (/Press up to edit queued messages|\(shift\+tab to cycle\)/i.test(text)) return false;
       for (let x = 1; x < line.length; x++) {
@@ -369,7 +393,7 @@ export class Screen {
   promptBox(): 'none' | 'empty' | 'draft' {
     const buf = this.term.buffer.active;
     const at = (y: number) => buf.getLine(buf.viewportY + y);
-    const textAt = (y: number) => at(y)?.translateToString(true) ?? '';
+    const textAt = (y: number) => this.textAt(y);
     let last = this.term.rows - 1;
     while (last > 0 && !textAt(last).trim()) last--;
     for (let y = last; y >= Math.max(1, last - 25); y--) {
@@ -419,11 +443,11 @@ export class Screen {
   promptSuggestion(): string {
     const buf = this.term.buffer.active;
     let last = this.term.rows - 1;
-    while (last > 0 && !buf.getLine(buf.viewportY + last)?.translateToString(true).trim()) last--;
+    while (last > 0 && !this.textAt(last).trim()) last--;
     for (let y = last; y >= Math.max(0, last - 25); y--) {
       const line = buf.getLine(buf.viewportY + y);
       if (!line || !/^[❯>](\s|$)/.test(line.translateToString(true))) continue;
-      const above = buf.getLine(buf.viewportY + y - 1)?.translateToString(true) ?? '';
+      const above = this.textAt(y - 1);
       if (y > 0 && !SEPARATOR.test(above)) continue;
       // the prompt line and any wrapped continuation, up to the box's bottom edge
       const parts: string[] = [];

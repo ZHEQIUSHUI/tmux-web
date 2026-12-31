@@ -1,5 +1,5 @@
 // What the pages are filled with, made up. The types are the page's own: when the API changes, tsc says so here.
-import type { AutoContinueState, ChatItem, Folder, Group, HostInfo, Me, Page, ProjectAlarms, ProjectDetail, ProjectDoc, ProjectMemberInfo, ProjectSummary, ProjectTask, SessionInfo, Status } from '../../src/web/api';
+import type { AutoContinueState, ChatItem, Folder, Group, HostInfo, Me, Page, ProjectAlarms, ProjectDetail, ProjectDoc, ProjectMemberInfo, ProjectSummary, ProjectTask, SessionInfo, Status, WaitingMail } from '../../src/web/api';
 import type { ClaudeState, ClaudeUsage } from '../../src/web/chat';
 
 /** 2026-03-18 14:30 in Shanghai: the time it is on every page */
@@ -20,7 +20,7 @@ const sessions: SessionInfo[] = [
   session(1, '商城重构', 'idle', 2, { title: '把结算页改成两步', folderId: 1, groupId: 1, share: 'control' }),
   session(2, '接口文档', 'busy', 0, { agent: 'codex', cwd: '/home/demo/api', note: '整理 v2 的接口说明' }),
   session(3, '需要确认的任务', 'waiting', 5, { agent: 'agy', folderId: 1 }),
-  session(4, '名字特别特别长的会话，用来看列表里放不下的时候是怎么省略的', 'idle', 60 * 26),
+  session(4, '名字特别特别长的会话，用来看列表里放不下的时候是怎么省略的', 'idle', 60 * 26, { mailWaiting: 1 }),
   session(5, '训练脚本', 'offline', 90, { hostId: 2, host: '训练机', cwd: '/srv/train', deleting: { error: '没删掉：「训练机」连不上，agent 可能还在跑（ssh: connect to host 10.0.0.8 port 22: Connection refused）', at: ago(80) } }),
   session(6, '终端', 'idle', 60 * 24 * 3, { agent: 'bash' }),
   session(11, '商城·负责人', 'busy', 1),
@@ -131,6 +131,7 @@ export const ANSWERS: [RegExp, unknown][] = [
   [/^projects\/1\/alarms\/now$/, {}],
   [/^sessions\/1\/messages$/, chat],
   [/^sessions\/\d+\/messages$/, { items: [], start: 0, end: 0, hasMore: false } satisfies Page],
+  [/^sessions\/4\/mail$/, [{ uid: 'a1', from: '商城·负责人', text: '结算页改完了吗？改完先跑一遍测试。', at: ago(3), why: '一直没看到输入框，消息打不进去。可能被菜单或别的界面盖住了，也可能 agent 已经退出。请到「终端」里看一下：关掉菜单，或重新启动 agent，输入框出来后会自动送达', stuck: true, paused: false, sent: false } satisfies WaitingMail]],
   [/^sessions\/\d+\/(mail|subagents)$/, []],
   [/^sessions\/\d+\/\w+-state$/, claude],
   [/^sessions\/\d+\/\w+-usage$/, usage],

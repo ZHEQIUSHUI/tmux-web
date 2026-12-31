@@ -558,6 +558,12 @@ function exchanged(m: MailRow): number {
   return q.mailBetween.get({ me: m.to_id, other: m.from_id, name: m.from_name, since })!.n;
 }
 
+/** Since when no input box has been seen in a session, while something waits for it. */
+const boxless = new Map<number, number>();
+const BOXLESS_MS = 60_000;
+/** It won't pass by itself: the person has to look. */
+const lostBox = (id: number) => Date.now() - (boxless.get(id) ?? Infinity) >= BOXLESS_MS;
+
 /** Why a message can't be typed in right now, or '' if it can. */
 export async function holdUp(live: Pick<LiveSession, 'row' | 'alive' | 'status' | 'typedAt' | 'screen'>, m: MailRow): Promise<string> {
   const id = live.row.id;
@@ -576,8 +582,10 @@ export async function holdUp(live: Pick<LiveSession, 'row' | 'alive' | 'status' 
   if (Date.now() - (sentAt.get(id) ?? 0) < AFTER_SEND_MS) return '马上送达';
   await live.screen.flush();
   const box = live.screen?.promptBox() ?? 'none';
+  if (box !== 'none') boxless.delete(id);
+  else if (!boxless.has(id)) boxless.set(id, Date.now());
   // no input box: the agent has quit and a shell is there (which would run the text), or something covers it
-  if (box === 'none') return '没有看到输入框';
+  if (box === 'none') return lostBox(id) ? '一直没看到输入框，消息打不进去。可能被菜单或别的界面盖住了，也可能 agent 已经退出。请到「终端」里看一下：关掉菜单，或重新启动 agent，输入框出来后会自动送达' : '没有看到输入框';
   if (box === 'draft') return '输入框里有没发完的字';
   return '';
 }
@@ -707,11 +715,12 @@ export async function waitingFor(id: number) {
       text: m.text.slice(0, 4000),
       at: m.created_at,
       why: live ? await holdUp(live, m) : '会话没有连上',
+      stuck: !!live?.alive && lostBox(id),
       paused: roundsUp(m) > 0 || (m.to_id ? projectBudgetPause(m.from_id, m.to_id).paused : false),
       sent: false,
     })),
   );
-  return [...unread.map((m) => ({ uid: m.uid, from: m.from_name, text: m.text.slice(0, 4000), at: m.created_at, why: '做完手头这一步就会读', paused: false, sent: true })), ...queued];
+  return [...unread.map((m) => ({ uid: m.uid, from: m.from_name, text: m.text.slice(0, 4000), at: m.created_at, why: '做完手头这一步就会读', stuck: false, paused: false, sent: true })), ...queued];
 }
 
 /** The person says to put a waiting message (or all, uid '') in without waiting for the agent to finish. */

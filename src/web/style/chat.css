@@ -327,8 +327,17 @@
 .pending-tag.lost button {
   color: var(--text);
 }
-.pending-tag.retrying {
+.pending-tag.retrying,
+.pending-tag.stuck {
   color: var(--warn, #d97706);
+}
+.pending-tag.stuck > span {
+  flex: 1 1 100%;
+  text-align: left;
+  font-size: 12px;
+}
+.pending-tag.stuck button {
+  color: var(--text);
 }
 .pending-tag.lost button,
 .pending-tag.retrying button,

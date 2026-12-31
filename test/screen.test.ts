@@ -201,3 +201,58 @@ test('a finished Claude turn is over even while background agents tick below the
   assert.equal((await at('✶ Generating… (17s · ↓ 1.4k tokens · thinking)', '40s')).analyze().status, 'busy');
   for (const l of ["✶ Beboppin'… (1m 0s · ↓ 4.1k tokens)", "· Beboppin'… (45s · ↓ 3.3k tokens)", '✻ Fixing the tests… (12s)', '✻ Generating…']) assert.equal((await at(l, '40s')).analyze().status, 'busy', l);
 });
+
+/** As Claude Code draws it at that width: its name in the top edge, cut off once the line in front is used up. */
+const boxed = async (cols: number, edge: string, box: string[], above = ['● 做完了', ''], below = ['  ⏵⏵ auto mode on (shift+tab to cycle)']) => {
+  const s = new Screen(cols, 24);
+  s.write(Buffer.from([...above, edge, ...box, '─'.repeat(cols), ...below].join('\r\n')));
+  await s.flush();
+  return s;
+};
+const EDGES: [string, number, string][] = [
+  ['没有标题', 80, '─'.repeat(80)],
+  ['有标题', 80, '─'.repeat(69) + ' 某某应用 ─'],
+  ['横线只剩两格', 50, '── 某某应用的一个比较长的名字 demo project title ─'],
+  ['窄屏，标题被截断', 40, ' 某某应用的一个比较长的名字 demo proj… ─'],
+  ['更窄', 24, ' 某某应用的一个比较长… ─'],
+  ['标题里有表情', 40, '─'.repeat(25) + ' 🚀 某某应用 ─'],
+];
+
+test('the input box is found with a name in its top edge, wide and narrow', async () => {
+  for (const [what, cols, edge] of EDGES) {
+    const empty = await boxed(cols, edge, ['❯ ']);
+    assert.deepEqual([empty.promptBox(), empty.hasPromptInput(), empty.claudeReady(), empty.promptSuggestion()], ['empty', false, true, ''], what);
+    const draft = await boxed(cols, edge, ['❯ 写到一半', '', '  第三行']);
+    assert.deepEqual([draft.promptBox(), draft.hasPromptInput(), draft.promptSuggestion()], ['draft', true, ''], `${what}，有草稿`);
+    const hint = await boxed(cols, edge, ['❯ \x1b[2m提交并推送\x1b[0m']);
+    assert.deepEqual([hint.promptBox(), hint.hasPromptInput(), hint.promptSuggestion()], ['empty', false, '提交并推送'], `${what}，灰色建议`);
+    const now = empty.analyze();
+    assert.deepEqual([now.status, now.preview, now.talk], ['idle', '● 做完了', '● 做完了'], `${what}：边线不算正文`);
+    const failed = await boxed(cols, edge, ['❯ '], ['❯ 开始', '', 'API Error: 529 Overloaded']);
+    assert.match(failed.analyze().apiError, /529/, `${what}：看得到出错`);
+  }
+});
+
+test('a menu over a box with a name, the agent gone, or a line of text that ends in a dash: no input box', async () => {
+  const at = async (lines: string[], cols = 80) => {
+    const s = new Screen(cols, 24);
+    s.write(Buffer.from(lines.join('\r\n')));
+    await s.flush();
+    return s;
+  };
+  const none = async (what: string, lines: string[]) => {
+    const s = await at(lines);
+    assert.deepEqual([s.promptBox(), s.hasPromptInput(), s.claudeReady()], ['none', false, false], what);
+  };
+  const named = '─'.repeat(69) + ' 某某应用 ─';
+  await none('菜单盖住', ['❯ 删掉它', '', '● Bash(rm x)', '─'.repeat(80), ' Bash command', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel']);
+  await none('名字还在，下面是菜单', [named, ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No']);
+  await none('已经退出，只剩命令行', [named, '$ ']);
+  assert.equal((await at([named, '❯ ', 'Resume this session with:', '$ '])).promptBox(), 'none', '没有下边线');
+  await none('正文里短的一行，下面是以前说的话', ['● 分成两步 ─', '❯ 好的', '', '● 完成', '─'.repeat(80)]);
+  await none('缩进的短行', [' 一 ─', '❯ 好的', '', '● 完成', '─'.repeat(80)]);
+  await none('表格', ['┌────────────────────┬─────┐', '│ 页面               │ 改 ─', '❯ 好的', '└────────────────────┴─────┘', '─'.repeat(80)]);
+  // what was said before is not taken for the box: the box is the one below
+  const both = await at([' 小标题 ─', '❯ 以前说的', '', '● 做完了', '', named, '❯ ', '─'.repeat(80), '  ⏵⏵ auto mode on']);
+  assert.deepEqual([both.promptBox(), both.hasPromptInput(), both.analyze().preview], ['empty', false, '● 做完了']);
+});

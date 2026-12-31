@@ -322,3 +322,20 @@ test('an answer is found however much was done before it', async () => {
     db.prepare('delete from agent_mail where owner_id = ?').run(a);
   }
 });
+
+test('no input box for a minute: the message says what is wrong and what to do; before and after it does not', async (t) => {
+  const u = user();
+  const from = session(u, 'boxless-a');
+  const to = session(u, 'boxless-b');
+  const m = send({ ownerId: u, row: from, label: '' }, to.name, '你好');
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 60_000 });
+  const live = async (lines: string[]) => ({ row: to, alive: true, status: 'idle' as const, typedAt: 0, screen: await screen(lines) });
+  const gone = await live(['$ ']);
+  assert.equal(await holdUp(gone, m), '没有看到输入框');
+  t.mock.timers.tick(50_000);
+  assert.equal(await holdUp(gone, m), '没有看到输入框');
+  t.mock.timers.tick(15_000);
+  assert.match(await holdUp(gone, m), /菜单.*退出.*「终端」.*自动送达/);
+  assert.equal(await holdUp(await live(['─'.repeat(69) + ' 某某应用 ─', '❯ ', '─'.repeat(80)]), m), '', '标题在边线里也能送');
+  assert.equal(await holdUp(gone, m), '没有看到输入框', '重新算');
+});

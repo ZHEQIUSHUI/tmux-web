@@ -156,6 +156,7 @@ const PAGES: Shot[] = [
       await turn(t, [['.overlay [placeholder="例如：推理加速重构"]', '写到一半']]);
     },
   },
+  { name: '打不进去的消息', hash: '#/s/4', go: (t) => t.see('.pending-tag.stuck') },
   { name: '项目成员出错时的对话', hash: '#/s/12', go: (t) => t.see('.ac-banner') },
   { name: '项目成员的会话设置', hash: '#/s/12', go: async (t) => (await t.see('.ac-banner'), await t.click('设置', '.pane-head'), await t.see('.ac-proj'), await t.eval(`document.querySelector('.ac-proj').scrollIntoView({ block: 'center' })`)) },
   {

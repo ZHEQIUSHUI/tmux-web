@@ -2214,7 +2214,7 @@ export function ChatView({
               <div class="bubble">
                 <div class="from-name">来自 {m.from}</div>
                 <ChatContent sid={id} text={m.text} />
-                <span class="pending-tag queued">
+                <span class={`pending-tag queued${m.stuck ? ' stuck' : ''}`}>
                   {m.sent ? (
                     <span>✓ 已送达，{m.why || '等它读'}</span>
                   ) : (
@@ -2226,12 +2226,13 @@ export function ChatView({
                   {canPush(m) && m.paused && (
                     <button onClick={() => api('POST', `/_tw/api/sessions/${id}/mail/continue`).catch((e) => setError(e.message))}>继续</button>
                   )}
-                  {canPush(m) && !m.paused && (
+                  {m.stuck && <button onClick={onOpenTerminal}>打开终端</button>}
+                  {canPush(m) && !m.paused && !m.stuck && (
                     <button onClick={() => mailNow(m.uid)} title="现在就插入对话">
                       直接发送
                     </button>
                   )}
-                  {canPush(m) && mail.filter(canPush).length > 1 && i === mail.length - 1 && <button onClick={() => mailNow()}>全部直接发送</button>}
+                  {canPush(m) && !m.stuck && mail.filter(canPush).length > 1 && i === mail.length - 1 && <button onClick={() => mailNow()}>全部直接发送</button>}
                   {canPush(m) && (
                     <button
                       onClick={() =>

@@ -345,6 +345,8 @@ export interface WaitingMail {
   text: string;
   at: number;
   why: string;
+  /** won't go by itself: you have to look at its terminal */
+  stuck?: boolean;
   /** the two have gone back and forth for long: needs your go-ahead */
   paused: boolean;
   /** typed in already, but the agent is still at its current step */
