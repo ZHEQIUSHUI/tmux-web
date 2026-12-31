@@ -16,6 +16,7 @@ import { notices, type Notice } from '../src/server/notify.js';
 import {
   addProjectMember,
   setBoardParts,
+  sessionOps,
   settleFolders,
   tellAlarms,
   tellFolders,
@@ -49,6 +50,8 @@ import {
   upsertProjectKv,
 } from '../src/server/projects.js';
 import { FIRST, settleFolder } from '../src/server/project-folder.js';
+import { dirName } from '../src/server/dir-name.js';
+import { lookAtDir, lookAtNew } from '../src/server/project-dir.js';
 import { docsSettled, renderBoardMd, renderProjectMd, renderVaultMd, syncProjectDocs } from '../src/server/project-md.js';
 import {
   agentBoard,
@@ -1940,5 +1943,127 @@ test('projects that shared a folder: the oldest keeps it and has its files writt
     setProjectSessionOpsForTest();
     await docsSettled();
     fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test("a folder's name from a project's: safe anywhere, and still readable", () => {
+  for (const [raw, name] of [
+    ['推理加速重构', '推理加速重构'],
+    [' 商城 改版/二期 ', '商城-改版-二期'],
+    ['../../etc', 'etc'],
+    ['.git', 'git'],
+    ['-rf ~', 'rf'],
+    ['a$(id)`x`"b\'\n;c', 'a-id-x-b-c'],
+    ['v1.2_final', 'v1.2_final'],
+    ['🚀🚀', ''],
+    ['..', ''],
+    ['cafe\u0301', 'café'],
+    ['长'.repeat(60), '长'.repeat(40)],
+  ]) assert.equal(dirName(raw), name, raw);
+});
+
+test('a new project gets a directory of its own, made when it is created: never one that is there, and gone again when that fails', async () => {
+  installMockSessions();
+  const user = makeUser();
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), 'tw new-')));
+  const at = (...f: string[]) => path.join(base, ...f);
+  const host = q.hostById.get(localHostId)!;
+  const members = [{ roleKey: 'pm' as const, agent: 'claude' as const }, { roleKey: 'dev' as const, agent: 'claude' as const }];
+  const make = (name: string, newDir: { parent?: string; name?: string }, hostId = localHostId) => createProject(user, { name, hostId, newDir, members });
+  const count = () => ['projects', 'session_folders', 'sessions'].map((t) => (db.prepare(`select count(*) n from ${t}`).get() as { n: number }).n);
+  try {
+    // looked at: nothing is made
+    assert.deepEqual(await lookAtNew(host, { parent: base, name: '商城 改版' }), { path: at('商城-改版') });
+    assert.deepEqual(fs.readdirSync(base), []);
+    const a = await make('商城 改版', { parent: `~/${path.relative(os.homedir(), base)}/` });
+    assert.equal(a.cwd, at('商城-改版'));
+    assert.ok(fs.statSync(a.cwd).isDirectory());
+    // no branches in there, though a developer has one by default
+    assert.deepEqual(a.members.map((m) => [m.worktreeBranch, q.sessionById.get(m.sessionId!)!.cwd]), [['', a.cwd], ['', a.cwd]]);
+
+    // taken: by a folder, a file, or a link to nowhere
+    fs.writeFileSync(at('商城-改版-2'), '别人的');
+    fs.symlinkSync('/nowhere', at('商城-改版-3'));
+    assert.deepEqual(await lookAtNew(host, { parent: base, name: '商城 改版' }), { path: at('商城-改版-4'), taken: '商城-改版' });
+    assert.equal((await make('商城 改版', { parent: base })).cwd, at('商城-改版-4'));
+    const both = await Promise.all([make('同时', { parent: base }), make('同时', { parent: base })]);
+    assert.deepEqual(both.map((p) => p.cwd).sort(), [at('同时'), at('同时-2')]);
+    // the folder above is made too; a name that leads elsewhere doesn't
+    assert.equal((await lookAtNew(host, { parent: at('x/y'), name: 'z' })).parentMissing, true);
+    assert.equal((await make('甲', { parent: at('x/y'), name: '../../z' })).cwd, at('x/y/z'));
+    await docsSettled();
+
+    // it can't be made: says why, and nothing is left
+    const was = count();
+    const there = () => fs.readdirSync(base, { recursive: true }).sort();
+    fs.mkdirSync(at('锁住'), { mode: 0o500 });
+    const before = there();
+    if (process.getuid?.() !== 0) {
+      assert.match((await lookAtNew(host, { parent: at('锁住'), name: 'a' })).error!, /没有权限/);
+      await assert.rejects(() => make('乙', { parent: at('锁住') }), /没有创建：没有权限/);
+      await assert.rejects(() => make('乙', { parent: at('锁住/里面') }), /没有创建：没有权限/);
+    }
+    await assert.rejects(() => make('乙', { parent: at('商城-改版-2') }), /没有创建：.*不是文件夹/);
+    await assert.rejects(() => make('乙', { parent: 'a\nb' }), /不能用的字符/);
+    const away = Number(db.prepare("insert into hosts (name, kind, address, ssh_user, created_at) values ('连不上的', 'ssh', '127.0.0.1', '', 1)").run().lastInsertRowid);
+    db.prepare('update hosts set port = 1 where id = ?').run(away);
+    db.prepare("update users set role = 'admin' where id = ?").run(user.id);
+    await assert.rejects(() => createProject(q.userById.get(user.id)!, { name: '丙', hostId: away, newDir: {}, members }), /连不上「连不上的」/);
+    assert.deepEqual([count(), there()], [was, before]);
+
+    // a session doesn't start: what was made goes, also above it; but not once something is in there
+    const ok = { ...sessionOps };
+    let put = '';
+    let n = 0;
+    setProjectSessionOpsForTest({
+      ...ok,
+      createSession: async (owner, input) => {
+        if (++n % 2) return ok.createSession(owner, input);
+        if (put) fs.writeFileSync(path.join(input.cwd!, put), '有用');
+        throw new Error('起不来');
+      },
+    });
+    await assert.rejects(() => make('丁', { parent: at('新/的') }), (e: Error) => /起不来/.test(e.message) && !/没有删掉/.test(e.message));
+    await assert.rejects(() => make('商城 改版', { parent: base }), /起不来/);
+    assert.deepEqual([count(), there()], [was, before]);
+    put = '笔记.md';
+    await assert.rejects(() => make('戊', { parent: at('新') }), /没有删掉，里面可能已经有文件：.*戊$/);
+    assert.equal(fs.readFileSync(at('新/戊/笔记.md'), 'utf8'), '有用');
+    assert.deepEqual(count(), was);
+    // one that is there is never taken away, empty or not
+    fs.mkdirSync(at('空的'));
+    put = '';
+    await assert.rejects(() => createProject(user, { name: '己', hostId: localHostId, cwd: at('空的'), members }), /起不来/);
+    assert.ok(fs.existsSync(at('空的')));
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    if (fs.existsSync(at('锁住'))) fs.chmodSync(at('锁住'), 0o700);
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('a directory that is there: who works in it already, and whether it is a repository', async () => {
+  installMockSessions();
+  const [user, other] = [makeUser(), makeUser()];
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tw-there-')));
+  const host = q.hostById.get(localHostId)!;
+  const dir = path.join(base, 'a');
+  fs.mkdirSync(dir);
+  fs.symlinkSync(dir, path.join(base, 'link'));
+  try {
+    assert.deepEqual(await lookAtDir(user, host, dir), { path: dir, git: false, shared: [] });
+    for (const [who, name, cwd] of [[user, '一号', dir], [other, '秘密', path.join(base, 'link')]] as const) await createProject(who, { name, hostId: localHostId, cwd, members: [{ roleKey: 'pm', agent: 'claude' }] });
+    spawnSync('git', ['init', '-q', dir]);
+    assert.equal((await lookAtDir(user, host, dir)).git, false, '还没有提交，开不了分支');
+    spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x']);
+    assert.deepEqual(await lookAtDir(user, host, `${path.join(base, 'link')}/`), { path: dir, git: true, shared: ['「一号」', '别人的项目'] });
+    assert.deepEqual((await lookAtDir(user, host, base)).shared, []);
+    assert.equal((await lookAtDir(user, host, path.join(base, 'no'))).missing, true);
+    assert.ok(!fs.existsSync(path.join(base, 'no')));
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(base, { recursive: true, force: true });
   }
 });

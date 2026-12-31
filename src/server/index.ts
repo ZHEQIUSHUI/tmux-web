@@ -39,6 +39,7 @@ import {
   type Access,
   type LiveSession,
 } from './sessions.js';
+import { lookAtDir, lookAtNew } from './project-dir.js';
 import { agyUsage } from './agy-usage.js';
 import { claudeUsage } from './claude-usage.js';
 import { agyState, agySubagents, claudeState, claudeSubagents, trimSubagents, codexArgsState, codexState, followLog, readFull, readImage, readPage, searchLog, transcriptLogKey } from './transcript.js';
@@ -1624,6 +1625,15 @@ route('GET', '/_tw/api/hosts/:id/dirs', async (req, res, [id]) => {
   } catch (e: any) {
     throw new HttpError(502, e.message);
   }
+});
+
+/** Where a new project would go: `dir`, one that is there, or `parent` and `name` of one to be made. Makes nothing. */
+route('GET', '/_tw/api/hosts/:id/project-dir', async (req, res, [id], url) => {
+  const user = requireUser(req);
+  const h = q.hostById.get(Number(id));
+  if (!h || !canUseHost(user, h)) throw new HttpError(404, '主机不存在');
+  const dir = url.searchParams.get('dir');
+  sendJson(req, res, 200, dir === null ? await lookAtNew(h, { parent: url.searchParams.get('parent') ?? '', name: url.searchParams.get('name') ?? '' }) : await lookAtDir(user, h, dir));
 });
 
 /** Resource use of a host (CPU, memory, GPUs, disks, top processes), for the 服务器资源 panel. */

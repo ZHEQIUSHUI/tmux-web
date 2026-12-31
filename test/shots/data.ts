@@ -118,6 +118,15 @@ export const ANSWERS: [RegExp, unknown][] = [
   [/^hosts$/, hosts],
   [/^hosts\/\d+\/stats$/, stats],
   [/^hosts\/\d+\/dirs$/, []],
+  [
+    /^hosts\/\d+\/project-dir$/,
+    (q: URLSearchParams) => {
+      const dir = q.get('dir');
+      if (dir !== null) return { path: dir, git: true, shared: dir === '/home/demo/shop' ? ['「商城改版」'] : [] };
+      const name = q.get('name');
+      return name === '商城-改版-二期' ? { path: `/home/demo/workspace/${name}-2`, taken: name } : { path: `/home/demo/workspace/${name}` };
+    },
+  ],
   [/^hosts\/\d+\/tmux$/, []],
   [/^hosts\/\d+\/(codex-profiles|\w+-history)$/, []],
   [/^groups$/, groups],

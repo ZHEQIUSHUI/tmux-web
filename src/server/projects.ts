@@ -65,6 +65,7 @@ import type {
   ProjectTimelineEntry,
 } from './project-types.js';
 import { FIRST, folderOf, newFolder, settleFolder } from './project-folder.js';
+import { makeDir, type NewDir } from './project-dir.js';
 import { BOARD_PARTS, boardOf, syncProjectDocs } from './project-md.js';
 import {
   ALARMS,
@@ -528,6 +529,8 @@ export interface CreateProjectInput {
   goal?: string;
   hostId: number;
   cwd?: string;
+  /** instead of `cwd`: one made for it */
+  newDir?: NewDir;
   baseBranch?: string;
   maxRounds?: number;
   devLimit?: number;
@@ -598,9 +601,11 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
   const theirs = input.members.flatMap((m) => (m.sessionId != null ? [joinable(user, m.sessionId).id] : []));
   if (new Set(theirs).size < theirs.length) throw new HttpError(400, '同一个会话不能选两次');
 
-  const rawCwd = normalizeSessionCwd(typeof input.cwd === 'string' ? input.cwd : undefined);
+  // (nothing is in it that could have branches: whoever joins once it is a repository gets one)
+  const made = input.newDir && typeof input.newDir === 'object' ? await makeDir(hostRow, { parent: input.newDir.parent, name: input.newDir.name || name }) : null;
+  const rawCwd = made?.path ?? normalizeSessionCwd(typeof input.cwd === 'string' ? input.cwd : undefined);
   const hostObj = getHost(hostRow.id);
-  const cwd = hostObj ? await sessionOps.resolveSessionCwd(hostObj, rawCwd).catch(() => rawCwd) : rawCwd;
+  const cwd = hostObj && !made ? await sessionOps.resolveSessionCwd(hostObj, rawCwd).catch(() => rawCwd) : rawCwd;
   const baseBranch = String(input.baseBranch || '').trim().slice(0, 100);
   const maxRounds = Number.isFinite(Number(input.maxRounds)) ? Math.min(1000, Math.max(0, Math.round(Number(input.maxRounds)))) : 30;
 
@@ -635,7 +640,7 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
   try {
     const plans: (ReturnType<typeof normalizeMemberInput> & { sess?: SessionRow })[] = [];
     for (const [i, given] of input.members.entries()) {
-      const m = normalizeMemberInput(user.id, given, i, projId);
+      const m = normalizeMemberInput(user.id, made ? { ...given, useWorktree: false } : given, i, projId);
       m.roleTitle = freeTitle(m.roleTitle, plans.map((p) => ({ role_title: p.roleTitle })));
       plans.push(m);
     }
@@ -703,7 +708,8 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
     }
     q.deleteProject.run(projId);
     q.deleteFolder.run(folderId);
-    throw new HttpError(e instanceof HttpError ? e.status : 500, `创建项目成员失败：${e?.message || e}`);
+    const left = made && !(await made.undo()) ? `。新建的目录没有删掉，里面可能已经有文件：${made.path}` : '';
+    throw new HttpError(e instanceof HttpError ? e.status : 500, `创建项目成员失败：${e?.message || e}${left}`);
   }
 
   const chosen = input.members.findIndex((m) => m.lead === true);

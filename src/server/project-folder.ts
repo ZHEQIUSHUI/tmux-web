@@ -10,11 +10,12 @@ export const folderOf = (proj: ProjectRow) => proj.doc_dir || q.projectById.get(
 
 /** The same machine can be there twice, for two accounts or under two names. */
 const machineOf = (h: HostRow | undefined) => (!h ? '' : h.kind === 'local' ? 'local' : `${h.address}:${h.port}`);
-/** The other projects on its machine. */
-export function neighboursOf(proj: ProjectRow): ProjectRow[] {
-  const machine = machineOf(q.hostById.get(proj.host_id));
-  return q.projectsAll.all().filter((p) => p.id !== proj.id && (p.host_id === proj.host_id || machineOf(q.hostById.get(p.host_id)) === machine));
+export function projectsOn(hostId: number): ProjectRow[] {
+  const machine = machineOf(q.hostById.get(hostId));
+  return q.projectsAll.all().filter((p) => p.host_id === hostId || machineOf(q.hostById.get(p.host_id)) === machine);
 }
+/** The other projects on its machine. */
+export const neighboursOf = (proj: ProjectRow) => projectsOn(proj.host_id).filter((p) => p.id !== proj.id);
 
 /** $1: how many names follow, then the directories. First which names are taken in the first directory, then where each really is. */
 const LOOK = `real() { case $1 in "~") r=$HOME;; "~/"*) r="$HOME/\${1#??}";; *) r=$1;; esac; (cd "$r" 2>/dev/null && pwd -P) || printf '%s\\n' "\${r%/}"; }

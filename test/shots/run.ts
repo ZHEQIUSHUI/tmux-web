@@ -170,6 +170,35 @@ const PAGES: Shot[] = [
     },
   },
   {
+    // the name is taken there, so it gets another
+    name: '新建项目的新目录',
+    go: async (t, phone) => {
+      if (phone) {
+        await t.click('新建');
+        await t.click('项目', '.new-menu');
+      } else await t.click('+ 团队项目');
+      await t.type('.overlay [placeholder="例如：推理加速重构"]', '商城 改版/二期');
+      await t.click('精简 3 人组');
+      await t.until('完整路径', `document.querySelector('.proj-dir-path')?.textContent.includes('/home/demo/workspace/商城-改版-二期-2')`);
+      await t.eval(`document.activeElement.blur()`);
+    },
+  },
+  {
+    name: '新建项目用负责人的目录',
+    go: async (t, phone) => {
+      if (phone) {
+        await t.click('新建');
+        await t.click('项目', '.new-menu');
+      } else await t.click('+ 团队项目');
+      await t.see('.proj-roster-from');
+      await t.click('精简 3 人组');
+      await t.eval(`(() => { const e = document.querySelector('.proj-roster-from'); e.value = '1'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+      await t.click('用这个会话的目录');
+      await t.until('共用的提醒', `document.querySelector('.proj-dir .warn')?.textContent.includes('商城改版')`);
+      await t.eval(`document.querySelector('.proj-dir').scrollIntoView({ block: 'start' })`);
+    },
+  },
+  {
     name: '新建项目用现有会话',
     go: async (t, phone) => {
       if (phone) {
@@ -235,7 +264,7 @@ function serve(web: Record<Side, string>, missing: Set<string>) {
       // takes its time, so that something can happen meanwhile
       if (req.method === 'POST' && name.endsWith('/upload')) return void req.resume().on('end', () => setTimeout(() => json(200, { path: '/home/demo/a.txt', rel: 'a.txt', name: 'a.txt' }), 2500));
       if (!hit) missing.add(`${req.method} ${name}`);
-      return hit ? json(200, hit[1]) : json(404, { error: '假数据里没有' });
+      return hit ? json(200, typeof hit[1] === 'function' ? hit[1](new URL(req.url!, HOME).searchParams) : hit[1]) : json(404, { error: '假数据里没有' });
     }
     const root = web[req.headers['x-shots-side'] === 'old' ? 'old' : 'new'];
     const file = path.join(root, p === '/' ? 'index.html' : path.normalize(p));

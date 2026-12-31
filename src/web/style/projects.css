@@ -150,6 +150,41 @@
 .proj-role-menu-item:hover {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
+/* where a new project works */
+.proj-dir {
+  display: grid;
+  gap: 8px;
+}
+.proj-dir > p {
+  margin: 0;
+}
+.proj-dir-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  font-size: 13px;
+  color: var(--dim);
+}
+.proj-dir-path,
+.proj-roster-dir {
+  overflow-wrap: anywhere;
+}
+.proj-modal p.warn {
+  color: var(--waiting);
+}
+.proj-dir-path .mono {
+  color: var(--text);
+}
+.proj-roster-dir {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0;
+  padding: 0 12px 8px 24px;
+}
 .proj-tpl-strip {
   display: flex;
   flex-wrap: wrap;

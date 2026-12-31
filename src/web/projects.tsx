@@ -26,6 +26,7 @@ import { onFileDrop } from './upload';
 import { UploadChips, useUploads } from './uploads';
 import { Quota } from './quota';
 import { AlarmBoard } from './project-alarms';
+import { type DirChoice, DirField, lookAt, NEW_DIR, newDirName, useDirLook } from './project-dir';
 import { DocBoard } from './project-docs';
 import { AGENT_LABEL, STATUS_LABEL, ago, relTime, shortPath } from './lib';
 import { PinchZoom } from './pinch';
@@ -666,7 +667,7 @@ export function NewProjectModal({
 
   const [name, setName] = useState('');
   const [goal, setGoal] = useState('');
-  const [cwd, setCwd] = useState('');
+  const [where, setWhere] = useState<DirChoice>(NEW_DIR);
   const [baseBranch, setBaseBranch] = useState('');
   const [maxRounds, setMaxRounds] = useState('30');
   const [devLimit, setDevLimit] = useState('5');
@@ -717,14 +718,8 @@ export function NewProjectModal({
     let off = false;
     setDirs([]);
     api<string[]>('GET', `/_tw/api/hosts/${hostId}/dirs`).then(
-      (list) => {
-        if (off) return;
-        setDirs(list);
-        setCwd((prev) => (prev.trim() ? prev : list[0] || '~/workspace'));
-      },
-      () => {
-        if (!off) setCwd((prev) => (prev.trim() ? prev : '~/workspace'));
-      },
+      (list) => !off && setDirs(list),
+      () => {},
     );
     return () => {
       off = true;
@@ -732,6 +727,8 @@ export function NewProjectModal({
   }, [hostId]);
 
   const host = hosts?.find((h) => h.id === hostId);
+  const newName = newDirName(where, name);
+  const look = useDirLook(hostId, where.use ? (where.dir.trim() ? { dir: where.dir.trim() } : null) : name.trim() || newName ? { parent: where.parent.trim(), name: newName } : null);
 
   const members = useMemo(() => withLead(drafts), [drafts]);
   const free = useMemo(() => freeSessions(sessions, projects, hostId), [sessions, projects, hostId]);
@@ -806,10 +803,10 @@ export function NewProjectModal({
     setErr('');
 
     const trimmedName = name.trim();
-    const trimmedCwd = cwd.trim();
+    const dir = where.dir.trim();
     if (!trimmedName) return setErr('请填写项目名称');
     if (hostId === null) return setErr('请选择运行主机');
-    if (!trimmedCwd) return setErr('请填写工作目录');
+    if (where.use && !dir) return setErr('请选择工作目录，或切到「新建目录」');
     if (members.length === 0) return setErr('请至少添加一名团队成员');
     if (members.some((m) => !m.roleTitle.trim())) return setErr('请给每位成员起个名字');
     const names = members.map((m) => m.roleTitle.trim().toLowerCase());
@@ -821,12 +818,17 @@ export function NewProjectModal({
 
     setBusy(true);
     try {
+      if (where.use) {
+        // (can't be asked: then creating it says why)
+        const now = await lookAt(hostId, { dir }).catch(() => null);
+        if (now?.missing) return setErr(`没有「${dir}」这个目录。要新建，请切到「新建目录」`);
+        if (now?.error) return setErr(now.error);
+      }
       const res = await api<ProjectDetail>('POST', '/_tw/api/projects', {
         name: trimmedName,
         goal: goal.trim(),
         hostId,
-        cwd: trimmedCwd,
-        baseBranch: baseBranch.trim() || undefined,
+        ...(where.use ? { cwd: dir, baseBranch: baseBranch.trim() || undefined } : { newDir: { parent: where.parent.trim(), name: newName } }),
         maxRounds: Math.floor(roundsNum),
         devLimit: Number(devLimit),
         members: members.map((m) => ({
@@ -839,8 +841,8 @@ export function NewProjectModal({
             : {
                 agent: m.agent,
                 args: buildMemberArgs(m.agent, m.skipConfirm, m.extraArgs),
-                useWorktree: m.useWorktree || undefined,
-                worktreeBranch: m.useWorktree && m.worktreeBranch.trim() ? m.worktreeBranch.trim() : undefined,
+                useWorktree: where.use && m.useWorktree, // (one just made is no repository)
+                worktreeBranch: where.use && m.useWorktree && m.worktreeBranch.trim() ? m.worktreeBranch.trim() : undefined,
               }),
         })),
       });
@@ -856,7 +858,7 @@ export function NewProjectModal({
     <Modal title="新建团队项目" onClose={onClose} class="proj-modal">
       <form onSubmit={submit} class="form proj-form">
         <div class="proj-modal-group">
-          <div class="row2">
+          <div class={hosts && hosts.length > 1 ? 'row2' : ''}>
             <label>
               项目名称
               <input
@@ -868,7 +870,7 @@ export function NewProjectModal({
                 autoFocus
               />
             </label>
-            {hosts && hosts.length > 1 ? (
+            {hosts && hosts.length > 1 && (
               <label>
                 运行主机
                 <select value={String(hostId ?? '')} onChange={(e) => setHostId(Number((e.target as HTMLSelectElement).value))}>
@@ -880,54 +882,23 @@ export function NewProjectModal({
                   ))}
                 </select>
               </label>
-            ) : (
-              <label>
-                基础分支
-                <input
-                  class="mono"
-                  value={baseBranch}
-                  onInput={(e) => setBaseBranch((e.target as HTMLInputElement).value)}
-                  placeholder="默认当前分支"
-                  autocapitalize="off"
-                  spellcheck={false}
-                />
-              </label>
             )}
           </div>
           {host && host.ok === false && <p class="error small">当前主机离线：{host.error || '无法连接'}</p>}
-          <div class={hosts && hosts.length > 1 ? 'row2' : ''}>
+          <DirField choice={where} onChange={setWhere} look={look} project={name} dirs={dirs} />
+          {where.use && (
             <label>
-              工作目录
+              基础分支（可选）
               <input
-                list="proj-dirs"
                 class="mono"
-                value={cwd}
-                onInput={(e) => setCwd((e.target as HTMLInputElement).value)}
-                placeholder="~/workspace/my-project"
+                value={baseBranch}
+                onInput={(e) => setBaseBranch((e.target as HTMLInputElement).value)}
+                placeholder="默认当前分支"
                 autocapitalize="off"
                 spellcheck={false}
-                required
               />
-              <datalist id="proj-dirs">
-                {dirs.map((d) => (
-                  <option key={d} value={d} />
-                ))}
-              </datalist>
             </label>
-            {hosts && hosts.length > 1 && (
-              <label>
-                基础分支
-                <input
-                  class="mono"
-                  value={baseBranch}
-                  onInput={(e) => setBaseBranch((e.target as HTMLInputElement).value)}
-                  placeholder="默认当前分支"
-                  autocapitalize="off"
-                  spellcheck={false}
-                />
-              </label>
-            )}
-          </div>
+          )}
           <label>
             项目目标与验收标准（可选）
             <textarea
@@ -984,9 +955,16 @@ export function NewProjectModal({
           {selectedTpl !== 'custom' && (
             <p class="dim small proj-tpl-desc">
               {templates.find((t) => t.id === selectedTpl)?.desc}
-              {members.some((m) => m.useWorktree && m.sessionId === null) && '。开发成员各用独立分支，工作目录要是 Git 仓库'}
             </p>
           )}
+          {members.some((m) => m.useWorktree && m.sessionId === null) &&
+            (!where.use ? (
+              <p class="dim small proj-tpl-desc">新目录还不是 Git 仓库，成员先在同一个目录里干活，不开独立分支。建好仓库并提交后，新加的成员可以用独立分支。</p>
+            ) : look?.git === false ? (
+              <p class="warn small proj-tpl-desc">这个目录不是 Git 仓库（或还没有提交），开不了独立分支。请先关掉成员的「分支」。</p>
+            ) : (
+              <p class="dim small proj-tpl-desc">开了「分支」的成员各用独立分支，工作目录要是 Git 仓库。</p>
+            ))}
 
           <div class="proj-everyone" role="group" aria-label="全员使用">
             <span class="dim small">全员使用</span>
@@ -1048,7 +1026,7 @@ export function NewProjectModal({
                         </option>
                       ))}
                     </select>
-                    <button
+                    {where.use && <button
                       type="button"
                       class={`proj-mini-toggle${m.useWorktree ? ' on' : ''}`}
                       onClick={() => updateMember(m.uid, { useWorktree: !m.useWorktree })}
@@ -1057,7 +1035,7 @@ export function NewProjectModal({
                     >
                       <Svg.branch />
                       <span>分支</span>
-                    </button>
+                    </button>}
                     <button
                       type="button"
                       class={`proj-mini-toggle proj-spawn${m.subagents ? ' on' : ''}`}
@@ -1090,6 +1068,32 @@ export function NewProjectModal({
                   </button>
                 </div>
 
+                {((s) =>
+                  s && (
+                    <p class="dim small proj-roster-dir">
+                      <span>
+                        它自己的目录不变：<span class="mono">{s.cwd}</span>
+                      </span>
+                      {m.lead &&
+                        (where.use && where.dir.trim() === s.cwd && hostId === s.hostId ? (
+                          <span>项目也用这个目录</span>
+                        ) : (
+                          hosts?.some((h) => h.id === s.hostId) && (
+                            <button
+                              type="button"
+                              class="small-btn"
+                              onClick={() => {
+                                setHostId(s.hostId);
+                                setWhere({ ...where, use: true, dir: s.cwd });
+                              }}
+                            >
+                              用这个会话的目录{s.hostId !== hostId && `（在「${s.host}」）`}
+                            </button>
+                          )
+                        ))}
+                    </p>
+                  ))(m.sessionId !== null && free.list.find((x) => x.id === m.sessionId))}
+
                 {m.expanded && (
                   <div class="proj-roster-detail">
                     <DutyFields keys={m.roleKeys} duty={m.duty} roles={roles} onChange={(roleKeys, duty) => updateMember(m.uid, { roleKeys, duty })} />
@@ -1106,7 +1110,7 @@ export function NewProjectModal({
                           <span>跳过确认</span>
                         </label>
                       </div>
-                      {m.useWorktree && (
+                      {where.use && m.useWorktree && (
                         <label>
                           Worktree 分支名（留空自动生成）
                           <input
@@ -1203,6 +1207,7 @@ function AddMemberModal({
   existingMembers,
   sessions,
   projectHostId,
+  projectDir,
   roles,
   onClose,
   onAdded,
@@ -1211,6 +1216,7 @@ function AddMemberModal({
   existingMembers: ProjectMemberInfo[];
   sessions: SessionInfo[];
   projectHostId: number;
+  projectDir: string;
   roles: ProjectRolePreset[];
   onClose: () => void;
   onAdded: (detail: ProjectDetail) => void;
@@ -1227,7 +1233,9 @@ function AddMemberModal({
   const [agent, setAgent] = useState<ProjectAgent>('codex');
   const [skipConfirm, setSkipConfirm] = useState(true);
   const [extraArgs, setExtraArgs] = useState('');
-  const [useWorktree, setUseWorktree] = useState(true);
+  const [wantsWorktree, setUseWorktree] = useState(true);
+  const noRepo = useDirLook(projectHostId, { dir: projectDir })?.git === false;
+  const useWorktree = wantsWorktree && !noRepo;
   const [worktreeBranch, setWorktreeBranch] = useState('');
   const [duty, setDuty] = useState(() => (roles.find((r) => r.key === 'dev') ?? FALLBACK_ROLES[2]).duty);
 
@@ -1294,7 +1302,7 @@ function AddMemberModal({
           duty: duty.trim(),
           agent,
           args: buildMemberArgs(agent, skipConfirm, extraArgs),
-          useWorktree: useWorktree || undefined,
+          useWorktree,
           worktreeBranch: useWorktree && worktreeBranch.trim() ? worktreeBranch.trim() : undefined,
         };
       }
@@ -1358,10 +1366,11 @@ function AddMemberModal({
                 <span>跳过确认</span>
               </label>
               <label class="proj-check">
-                <input type="checkbox" checked={useWorktree} onChange={(e) => setUseWorktree((e.target as HTMLInputElement).checked)} />
+                <input type="checkbox" checked={useWorktree} disabled={noRepo} onChange={(e) => setUseWorktree((e.target as HTMLInputElement).checked)} />
                 <span>独立 Worktree 分支</span>
               </label>
             </div>
+            {noRepo && <p class="dim small">项目目录还不是 Git 仓库（或还没有提交），暂时开不了独立分支。</p>}
             {useWorktree && (
               <label>
                 Worktree 分支名（可选）
@@ -2843,6 +2852,7 @@ const missed = tell.length - res.sent - res.same;
           existingMembers={detail.members}
           sessions={sessions}
           projectHostId={detail.hostId}
+          projectDir={detail.cwd}
           roles={roles}
           onClose={() => setAddMemberOpen(false)}
           onAdded={(next) => {
