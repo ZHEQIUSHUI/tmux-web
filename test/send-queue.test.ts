@@ -1,7 +1,9 @@
+import './helpers.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError } from '../src/web/api.js';
 import { SendQueue, type SendPhase } from '../src/web/send-queue.js';
+import { db } from '../src/server/db.js';
 import { LiveSession } from '../src/server/sessions.js';
 import type { SessionRow } from '../src/server/db.js';
 
@@ -132,6 +134,9 @@ test('server LiveSession.serializeInput: serializes overlapping calls and dedupl
     note: '',
     created_at: 0,
   } as SessionRow;
+  // what was sent is noted with the session, so it has to be there
+  db.exec("insert into users (id, username, password_hash, created_at) values (1, 'q', 'x', 1); insert into hosts (id, name, kind, address, ssh_user, created_at) values (1, 'q', 'local', '', '', 1)");
+  db.prepare("insert into sessions (id, name, owner_id, share, agent, cwd, args, host_id, created_at) values (99, 'test', 1, 'none', 'agy', '/tmp', '', 1, 0)").run();
   const live = new LiveSession(dummyRow);
   const events: string[] = [];
 
@@ -156,4 +161,21 @@ test('server LiveSession.serializeInput: serializes overlapping calls and dedupl
   assert.deepEqual(r2, { dedup: true });
   assert.deepEqual(r3, { dedup: false });
   assert.deepEqual(events, ['start-1', 'end-1', 'start-2', 'end-2']);
+});
+
+test('send-queue: not certain it got there: no retry by itself, and the page is told so', async () => {
+  let tries = 0;
+  const q = new SendQueue({
+    retryDelaysMs: [5, 5],
+    transport: async () => {
+      if (++tries === 1) throw new TypeError('Failed to fetch'); // the server goes away
+      throw new ApiError(409, '不确定有没有发出', 'unsure');
+    },
+  });
+  const seen: unknown[] = [];
+  q.enqueue({ sessionId: 7, key: 1, clientMsgId: 'u', text: '一', onPhase: (...a) => seen.push(a) });
+  q.enqueue({ sessionId: 7, key: 2, clientMsgId: 'v', text: '二', onPhase: (p, e, unsure) => p === 'failed' && seen.push([p, unsure]) });
+  await tick(60);
+  assert.equal(tries, 2);
+  assert.deepEqual(seen.slice(-2), [['failed', '不确定有没有发出', true], ['failed', false]]);
 });

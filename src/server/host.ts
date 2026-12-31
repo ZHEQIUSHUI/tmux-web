@@ -60,6 +60,12 @@ class Semaphore {
   }
 }
 
+/** A command failed: may it have done its work all the same? Not if the machine was never reached, or the command said no. */
+export function mayHaveRun(e: { message?: string; code?: unknown; ssh?: boolean }): boolean {
+  if (e.ssh) return !/ssh: connect to host|Could not resolve hostname|Permission denied \(|Host key verification failed|kex_exchange_identification|banner exchange/i.test(e.message ?? '');
+  return e.code === -1; // it was stopped after taking too long
+}
+
 /**
  * A machine sessions run on. Everything — tmux, mkdir, reading agent logs — goes through
  * exec()/spawn(), so a local host and a remote one behave the same.

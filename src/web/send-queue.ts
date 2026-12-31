@@ -8,7 +8,8 @@ export interface SendJob {
   clientMsgId: string;
   text: string;
   now?: boolean;
-  onPhase?: (phase: SendPhase, error?: string) => void;
+  /** unsure: it may have got there; only the person can tell, and it must not be sent again under the same id */
+  onPhase?: (phase: SendPhase, error?: string, unsure?: boolean) => void;
 }
 
 export type SendTransport = (
@@ -46,6 +47,9 @@ export function isRetryableSendError(err: unknown): boolean {
   // fetch network failures are TypeError; our request timeout aborts with TimeoutError / AbortError
   return err instanceof TypeError || name === 'TimeoutError' || name === 'AbortError';
 }
+
+/** The server can't tell whether the message got there (see serializeInput). */
+export const isUnsure = (err: unknown): boolean => err instanceof ApiError && err.code === 'unsure';
 
 interface InternalJob extends SendJob {
   cancelled: boolean;
@@ -193,7 +197,7 @@ export class SendQueue {
           for (let i = 0; i < rest.length; i++) {
             const j = rest[i];
             if (j.cancelled) continue;
-            j.onPhase?.('failed', i === 0 ? msg : '前一条消息未发出，请按顺序重发');
+            j.onPhase?.('failed', i === 0 ? msg : '前一条消息未发出，请按顺序重发', i === 0 && isUnsure(err));
           }
         }
       }

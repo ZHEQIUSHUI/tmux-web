@@ -4,7 +4,8 @@ import { config } from './config.js';
 import { db, groupIdsOf, q, type Agent, type HostRow, type SessionRow, type Share, type UserRow, freeName } from './db.js';
 import { TmuxBackend } from './backend/tmux.js';
 import type { PaneStream, PaneTarget, SessionBackend } from './backend/types.js';
-import { getHost, shq, type Host } from './host.js';
+import { getHost, mayHaveRun, shq, type Host } from './host.js';
+import { HttpError } from './http.js';
 import { SCROLLBACK, Screen, type AgentStatus, type Choices } from './screen.js';
 import { agyTranscript, claudeTranscript, codexThreadOf, codexTranscript, codexUserText, findAgyConversation, findCodexRollout } from './transcript.js';
 
@@ -148,6 +149,15 @@ export function parseAutoContinue(raw?: string | null): AutoContinueConfig {
   }
 }
 
+/** Does the typing of a message, and notes how it went. */
+export type Typing = (op: () => Promise<void>) => Promise<void>;
+/** the page may come back with a message days later */
+const SENT_KEEP_MS = 7 * 24 * 3600_000;
+const unsure = () => new HttpError(409, '发送中途断了，不确定有没有发出。先看看对话里有没有，没有再发一次', 'unsure');
+const typingNow = new Set<Promise<void>>();
+/** What is being typed in at this moment has got in, or `ms` have passed. */
+export const typedOut = (ms: number) => Promise.race([Promise.all(typingNow), new Promise((r) => setTimeout(r, ms))]);
+
 /** Runtime state of one session: control-mode stream, mirrored screen, derived status. */
 export class LiveSession extends EventEmitter {
   status: AgentStatus = 'starting';
@@ -184,8 +194,6 @@ export class LiveSession extends EventEmitter {
   private stopped = false;
   /** Per-session FIFO chain so concurrent /input calls never interleave paste-buffer and Enter. */
   private inputTail: Promise<void> = Promise.resolve();
-  /** Recently submitted clientMsgIds (clientMsgId -> timestamp) to deduplicate network retries. */
-  private seenClientIds = new Map<string, number>();
   /** Detected API error line at the bottom of an idle turn ('' when healthy). */
   apiError = '';
   private acTimer: NodeJS.Timeout | null = null;
@@ -769,30 +777,44 @@ export class LiveSession extends EventEmitter {
   /**
    * Run one input operation strictly sequentially for this session so two overlapping requests
    * (e.g. mobile network retries or multiple tabs) can never interleave paste-buffer and Enter.
-   * Optional clientMsgId deduplicates retries whose earlier attempt already reached tmux.
+   *
+   * With a clientMsgId, a retry of what already got in is not typed again, also after a restart. `fn` does its
+   * typing inside `typing`: if that breaks off with no telling whether it got there, neither this attempt nor a
+   * retry types it again. It says so, and the person decides (the page then sends with a new id).
    */
-  serializeInput(clientMsgId: string | undefined, fn: (markSent: () => void) => Promise<void>): Promise<{ dedup: boolean }> {
+  serializeInput(clientMsgId: string | undefined, fn: (markSent: () => void, typing: Typing) => Promise<void>): Promise<{ dedup: boolean }> {
     const id = clientMsgId?.trim() || '';
-    const TTL = 10 * 60_000;
+    const note = (state: 'typing' | 'sent') => void (id && q.noteSentMsg.run(this.row.id, id, state, Date.now()));
     const run = async (): Promise<{ dedup: boolean }> => {
-      const now = Date.now();
-      if (this.seenClientIds.size > 200) {
-        for (const [k, t] of this.seenClientIds) {
-          if (now - t > TTL) this.seenClientIds.delete(k);
-        }
-      }
       if (id) {
-        const prev = this.seenClientIds.get(id);
-        if (prev && now - prev < TTL) return { dedup: true };
+        const since = Date.now() - SENT_KEEP_MS;
+        q.purgeSentMsgs.run(since);
+        const prev = q.sentMsg.get(this.row.id, id, since);
+        if (prev?.state === 'sent') return { dedup: true };
+        if (prev) throw unsure();
       }
       let marked = false;
       const markSent = () => {
-        if (id && !marked) {
-          marked = true;
-          this.seenClientIds.set(id, Date.now());
+        if (!marked) note('sent');
+        marked = true;
+      };
+      const typing: Typing = async (op) => {
+        note('typing');
+        const going = op();
+        const done = going.then(() => {}, () => {});
+        typingNow.add(done);
+        try {
+          await going;
+          markSent();
+        } catch (e: any) {
+          if (id && mayHaveRun(e)) throw unsure();
+          if (id) q.dropSentMsg.run(this.row.id, id);
+          throw e;
+        } finally {
+          typingNow.delete(done);
         }
       };
-      await fn(markSent);
+      await fn(markSent, typing);
       markSent();
       return { dedup: false };
     };
@@ -822,12 +844,11 @@ export class LiveSession extends EventEmitter {
   }
 
   /** Type a message in and send it (inside serializeInput). `now`: into the turn that is running, not behind it. */
-  async submitText(text: string, now: boolean, markSent: () => void): Promise<void> {
+  async submitText(text: string, now: boolean, typing: Typing): Promise<void> {
     // Claude Code's Ctrl+X Ctrl+S: into the conversation right away, not queued behind the current turn.
     // AGY: Enter queues the prompt, then Alt+M ("alt+m to send immediately") dispatches it immediately.
     const keys = now && this.row.agent === 'claude' ? ['C-x', 'C-s'] : ['Enter'];
-    await backend.submit(this.target, text, keys);
-    markSent();
+    await typing(() => backend.submit(this.target, text, keys));
     await this.confirmSubmitted(keys);
     if (now && this.row.agent === 'agy') {
       await new Promise((r) => setTimeout(r, 140));

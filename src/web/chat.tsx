@@ -960,7 +960,7 @@ function clearPending(id: number) {
   updatePending(id, (ps) => (ps.length ? [] : ps));
 }
 
-function applySendPhase(sessionId: number, key: number, phase: SendPhase, error?: string) {
+function applySendPhase(sessionId: number, key: number, phase: SendPhase, error?: string, unsure?: boolean) {
   updatePending(sessionId, (ps) =>
     ps.map((p) => {
       if (p.key !== key) return p;
@@ -968,7 +968,7 @@ function applySendPhase(sessionId: number, key: number, phase: SendPhase, error?
       if (phase === 'sending') return { ...p, queued: false, retrying: false, sent: false, lost: false, error: undefined };
       if (phase === 'retrying') return { ...p, queued: false, retrying: true, sent: false, lost: false, error };
       if (phase === 'sent') return { ...p, queued: false, retrying: false, sent: true, lost: false, error: undefined, at: Date.now() };
-      return { ...p, queued: false, retrying: false, sent: false, lost: true, error };
+      return { ...p, queued: false, retrying: false, sent: false, lost: true, error, unsure };
     }),
   );
 }
@@ -1510,11 +1510,11 @@ export function ChatView({
     stick.current = true;
     // Reuse clientMsgId only if earlier attempt never got HTTP 200 (safe server dedup);
     // if earlier attempt succeeded (agent interrupted/dropped it), use a fresh ID to resend.
-    const clientMsgId = !p.sent && p.clientMsgId ? p.clientMsgId : newClientMsgId();
+    const clientMsgId = !p.sent && !p.unsure && p.clientMsgId ? p.clientMsgId : newClientMsgId();
     updatePending(id, (ps) =>
       ps.map((q) =>
         q.key === p.key
-          ? { ...q, clientMsgId, sent: false, lost: false, queued: false, retrying: false, error: undefined, at: Date.now(), afterOffset: endRef.current, log: logRef.current }
+          ? { ...q, clientMsgId, unsure: undefined, sent: false, lost: false, queued: false, retrying: false, error: undefined, at: Date.now(), afterOffset: endRef.current, log: logRef.current }
           : q,
       ),
     );
@@ -1524,7 +1524,7 @@ export function ChatView({
       clientMsgId,
       text: p.text,
       now: p.now,
-      onPhase: (phase, err) => applySendPhase(id, p.key, phase, err),
+      onPhase: (phase, err, unsure) => applySendPhase(id, p.key, phase, err, unsure),
     });
   };
   const forget = (p: Pending) => {
@@ -2165,8 +2165,8 @@ export function ChatView({
                 <ChatContent sid={id} text={p.text} />
                 {p.lost ? (
                   <span class="pending-tag lost">
-                    {p.error ? `发送失败：${p.error}` : `${AGENT_LABEL[session.agent]} 好像没收到这条`}
-                    <button onClick={() => resend(p)}>重发</button>
+                    {p.unsure ? p.error : p.error ? `发送失败：${p.error}` : `${AGENT_LABEL[session.agent]} 好像没收到这条`}
+                    <button onClick={() => resend(p)}>{p.unsure ? '再发一次' : '重发'}</button>
                     <button onClick={() => forget(p)}>不要了</button>
                   </span>
                 ) : p.retrying ? (
@@ -2566,9 +2566,9 @@ export function Composer(props: {
       clientMsgId,
       text: msg,
       now,
-      onPhase: (phase, error) => {
+      onPhase: (phase, error, unsure) => {
         if (pendingMeta) {
-          applySendPhase(sessionId, key, phase, error);
+          applySendPhase(sessionId, key, phase, error, unsure);
         } else if (phase === 'failed') {
           setErr(error || '发送失败');
           if (given !== undefined) return;

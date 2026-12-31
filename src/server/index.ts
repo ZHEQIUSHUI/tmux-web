@@ -30,6 +30,7 @@ import {
   restartSession,
   restoreAll,
   sessionView,
+  typedOut,
   suggestDirs,
   updateSession,
   updateSessionAutoContinue,
@@ -820,17 +821,15 @@ route('POST', '/_tw/api/sessions/:id/input', async (req, res, [id]) => {
   if (clientMsgId !== undefined && (typeof clientMsgId !== 'string' || clientMsgId.length > 128)) throw new HttpError(400, 'invalid clientMsgId');
   if (!live.alive) throw new HttpError(409, 'session 已停止');
   live.onUserInput();
-  const { dedup } = await live.serializeInput(clientMsgId, async (markSent) => {
+  const { dedup } = await live.serializeInput(clientMsgId, async (_, typing) => {
     if (!live.alive) throw new HttpError(409, 'session 已停止');
     if (text) await live.clearPromptInput();
     if (text && submit) {
-      await live.submitText(text, now, markSent);
+      await live.submitText(text, now, typing);
     } else if (text) {
-      await backend.paste(live.target, text);
-      markSent();
+      await typing(() => backend.paste(live.target, text));
     } else if (submit) {
-      await backend.keys(live.target, ['Enter']);
-      markSent();
+      await typing(() => backend.keys(live.target, ['Enter']));
     }
   });
   sendJson(req, res, 200, dedup ? { ok: true, dedup: true } : { ok: true });
@@ -1839,7 +1838,7 @@ const server = http.createServer(async (req, res) => {
   } catch (e: any) {
     const status = e instanceof HttpError ? e.status : 500;
     if (status === 500) console.error(e);
-    if (!res.headersSent) sendJson(req, res, status, { error: e.message || 'error' });
+    if (!res.headersSent) sendJson(req, res, status, { error: e.message || 'error', ...(e instanceof HttpError && e.code ? { code: e.code } : {}) });
     else res.end();
   }
 });
@@ -1967,7 +1966,8 @@ server.listen(config.port, config.host, () => {
 const shutdown = () => {
   // tmux sessions keep running; only our control clients go away
   server.close();
-  process.exit(0);
+  // what is being typed in right now is let in whole, and noted as sent
+  void typedOut(1500).then(() => process.exit(0));
 };
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

@@ -467,12 +467,12 @@ async function typeInto(sess: SessionRow, text: string, urgent: boolean, clientM
     return live;
   };
   const l = await ready();
-  const res = await l.serializeInput(clientMsgId, async (markSent) => {
+  const res = await l.serializeInput(clientMsgId, async (_, typing) => {
     await ready();
     l.onUserInput();
     await l.clearPromptInput();
     // AGY reads what is typed while it works only when told to; the others do at their next step
-    await l.submitText(text, l.status === 'busy' && (urgent || sess.agent === 'agy'), markSent);
+    await l.submitText(text, l.status === 'busy' && (urgent || sess.agent === 'agy'), typing);
   });
   return res;
 }

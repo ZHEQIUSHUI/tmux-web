@@ -8,6 +8,8 @@ export class HttpError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** for the page to act on, beyond the words */
+    public code?: string,
   ) {
     super(message);
   }

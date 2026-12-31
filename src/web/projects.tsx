@@ -22,7 +22,7 @@ import {
 } from './api';
 import { useHosts } from './dialogs';
 import { pastedFiles } from './paste';
-import { newClientMsgId } from './send-queue';
+import { isUnsure, newClientMsgId } from './send-queue';
 import { onFileDrop } from './upload';
 import { UploadChips, useUploads } from './uploads';
 import { Quota } from './quota';
@@ -1904,6 +1904,7 @@ export function ProjectView({
       onChanged?.();
       requestAnimationFrame(() => tlEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }));
     } catch (e: any) {
+      if (isUnsure(e)) sayId.current = { text: '', id: '' }; // sent again, it is meant
       setSendErr(e?.message || '发送失败');
     } finally {
       setSending(false);

@@ -23,6 +23,8 @@ export interface Pending {
   log?: string;
   /** Sent but never reached the log (or failed to send): shown with 重发 instead of dropped. */
   lost?: boolean;
+  /** Broke off while being typed in: it may be there. Sending it again takes a new id. */
+  unsure?: boolean;
 }
 
 export const PENDING_MS = 30 * 60 * 1000;
@@ -62,6 +64,7 @@ export function parsePending(raw: string | null, now = Date.now()): Pending[] {
         at: p.at,
         ...(typeof p.clientMsgId === 'string' ? { clientMsgId: p.clientMsgId } : {}),
         ...(p.now ? { now: true } : {}),
+        ...(p.unsure ? { unsure: true } : {}),
         ...(typeof p.afterOffset === 'number' ? { afterOffset: p.afterOffset } : {}),
         ...(typeof p.log === 'string' ? { log: p.log } : {}),
         ...(p.lost || neverSent ? { lost: true } : {}),

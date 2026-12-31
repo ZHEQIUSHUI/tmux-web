@@ -8,7 +8,7 @@ import { BoardCard } from './project-board';
 import { type DocView } from './doc-kind';
 import { PinchZoom } from './pinch';
 import { downloadHref, RichFile } from './rich-file';
-import { newClientMsgId } from './send-queue';
+import { isUnsure, newClientMsgId } from './send-queue';
 import { CopyBtn, Icon, Modal } from './ui';
 import { mb, onFileDrop, sendFile, UPLOAD_MAX } from './upload';
 
@@ -381,6 +381,7 @@ function TellMember({ detail, doc, onClose }: { detail: ProjectDetail; doc: Proj
       setState('done');
       setTimeout(onClose, 900);
     } catch (e: any) {
+      if (isUnsure(e)) clientMsgId.current = newClientMsgId(); // sent again, it is meant
       setState('');
       setErr(e?.message || '没有发出去');
     }

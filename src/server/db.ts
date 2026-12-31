@@ -527,6 +527,15 @@ db.transaction(() => {
     db.exec(`insert into agent_mail (uid, owner_id, from_id, from_name, to_id, to_name, text, urgent, status, error, created_at, sent_at)
       select uid, owner_id, from_id, from_name, to_id, to_name, text, urgent, status, error, created_at, sent_at from agent_mail_1; drop table agent_mail_1`);
 })();
+// What the page sent, by the id it gave it, so that a retry after a restart isn't typed in twice.
+// typing: begun, and unknown whether it got there (the server went away, or the machine did)
+db.exec(`create table if not exists sent_msgs (
+  session_id integer not null references sessions(id) on delete cascade,
+  client_id text not null,
+  state text not null,
+  at integer not null,
+  primary key (session_id, client_id)
+)`);
 addColumn('agent_mail', 'batch', 'alter table agent_mail add column batch text');
 addColumn('project_members', 'subagents', 'alter table project_members add column subagents integer not null default 1');
 addColumn('project_members', 'by_pm', 'alter table project_members add column by_pm integer not null default 0');
@@ -633,6 +642,10 @@ export const q = {
      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ),
   deleteSession: db.prepare('delete from sessions where id = ?'),
+  sentMsg: db.prepare<[number, string, number], { state: 'typing' | 'sent' }>('select state from sent_msgs where session_id = ? and client_id = ? and at > ?'),
+  noteSentMsg: db.prepare('insert into sent_msgs (session_id, client_id, state, at) values (?, ?, ?, ?) on conflict (session_id, client_id) do update set state = excluded.state, at = excluded.at'),
+  dropSentMsg: db.prepare('delete from sent_msgs where session_id = ? and client_id = ?'),
+  purgeSentMsgs: db.prepare('delete from sent_msgs where at <= ?'),
   setCwd: db.prepare('update sessions set cwd = ? where id = ?'),
   insertAdopted: db.prepare(
     `insert into sessions (name, owner_id, group_id, share, agent, agent_session_id, cwd, args, host_id, tmux_socket, tmux_name, adopted, created_at)
