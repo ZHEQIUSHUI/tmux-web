@@ -19,10 +19,11 @@ export function ShareFields({ groups, groupId, share }: { groups: Group[]; group
     <div class="row2">
       <label>
         共享给分组
-        <select name="groupId" defaultValue={groupId ? String(groupId) : ''}>
+        {/* the options say which: Preact knows no defaultValue on a select, and would show (and save) the first */}
+        <select name="groupId">
           <option value="">不共享</option>
           {groups.map((g) => (
-            <option key={g.id} value={g.id}>
+            <option key={g.id} value={g.id} selected={g.id === groupId}>
               {g.name}
             </option>
           ))}
@@ -30,9 +31,11 @@ export function ShareFields({ groups, groupId, share }: { groups: Group[]; group
       </label>
       <label>
         分组权限
-        <select name="share" defaultValue={share || 'view'}>
+        <select name="share">
           <option value="view">只读</option>
-          <option value="control">可操作</option>
+          <option value="control" selected={share === 'control'}>
+            可操作
+          </option>
         </select>
       </label>
     </div>
@@ -609,10 +612,10 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
         )}
         <label>
           文件夹
-          <select name="folderId" defaultValue={session.folderId ? String(session.folderId) : ''}>
+          <select name="folderId">
             <option value="">未分组</option>
             {folders.map((f) => (
-              <option key={f.id} value={f.id}>
+              <option key={f.id} value={f.id} selected={f.id === session.folderId}>
                 {f.name}
               </option>
             ))}
