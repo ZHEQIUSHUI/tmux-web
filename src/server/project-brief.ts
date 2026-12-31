@@ -1,6 +1,7 @@
 // What a member is told about its place in the team: all of it when it joins, later only what changed.
 // Other words alone are not sent again; for that a thing's version goes up (FEATURES).
 import { db, type ProjectMemberRow, type ProjectRow, q } from './db.js';
+import { FIRST, folderOf } from './project-folder.js';
 import { type OwnRole, ownRoles } from './roles.js';
 import { devLimitOf, dutiesOf, DUTY_ZH, HIREABLE, keeperOf, leadOf, rolesOf, SUBAGENT_RULE } from './project-roles.js';
 
@@ -36,7 +37,7 @@ function permsOf(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRo
         : !lead || lead.id === m.id
           ? [['info', '- 现在没有信息管理员：重要的地址、账号、约定由你用 tw info set 记进信息看板'] as [string, string]]
           : []),
-    ...((keeper ?? lead)?.id === m.id ? [['docs', KEEPS_DOCS] as [string, string]] : []),
+    ...((keeper ?? lead)?.id === m.id ? [['docs', keepsDocs(folderOf(proj))] as [string, string]] : []),
     ...(releaser?.id === m.id || rolesOf(m).includes('release')
       ? [['release', RELEASES] as [string, string]]
       : releaser && lead?.id === m.id
@@ -61,12 +62,16 @@ export const versionsOf = (parts: string[]) => Object.fromEntries(parts.filter((
 /** Has it been told of this, as it is now? Noted without a version: that was the first. */
 export const knows = (was: Record<string, string>, k: string) => (was[k] || was[`${k}#v`] ? Number(was[`${k}#v`] ?? 1) >= FEATURES[k] : false);
 
+/** For those in a directory with other projects. */
+export const ownFolder = (folder: string) => `- 本项目的文件夹是项目目录下的 \`${folder}/\`，给用户看的文档写在这里；同一目录里还有别的项目，不要往它们的 \`.tw-project\` 文件夹里写`;
+
 /** All a member is told about its place, by part: noted as `told`, so that later only what changed is sent. */
 export const briefOf = (proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]): Record<string, string> => ({
   goal: proj.goal,
   name: `${m.role_title}（${dutiesOf(m)}）`,
   duty: m.duty,
   ...(m.worktree_branch ? { branch: `- 你的专属 Git Worktree 分支：${m.worktree_branch}` } : {}),
+  ...(folderOf(proj) === FIRST ? {} : { files: ownFolder(folderOf(proj)) }),
   ...(m.subagents ? {} : { alone: `- 限制：${SUBAGENT_RULE}` }),
   ...Object.fromEntries(permsOf(proj, m, members)),
 });
@@ -139,8 +144,8 @@ export const ON_COND =
 /** What goes with a duty, told to whoever has it. */
 const KEEPS_INFO =
   '- 信息看板由你维护，用户随时会看：把地址、端口、账号、路径、接口约定、踩过的坑用 `~/.local/bin/tw info set <名称> <内容> --category 类别 --note 用途` 记进去，密钥加 --secret；归好类、写清用途，合并重复的，过期的改掉或删掉。只记查证过的，不清楚就在备注里写明';
-const KEEPS_DOCS =
-  '- 文档看板由你维护，是给用户看的：写在项目目录 `.tw-project/` 里的文档会自动列出；别处值得看的（方案、报告、使用说明、测试结果）用 `~/.local/bin/tw doc add <文件> --title 标题 --note 用途` 放上去，过时的用 `tw doc del <文件>` 拿掉（不会删文件）。只放用户会看的，不要把所有文件都列上';
+const keepsDocs = (folder: string) =>
+  `- 文档看板由你维护，是给用户看的：写在项目目录 \`${folder}/\` 里的文档会自动列出；别处值得看的（方案、报告、使用说明、测试结果）用 \`~/.local/bin/tw doc add <文件> --title 标题 --note 用途\` 放上去，过时的用 \`tw doc del <文件>\` 拿掉（不会删文件）。只放用户会看的，不要把所有文件都列上`;
 const RELEASES = '- 发布由你负责：测试通过才能发；写清版本号和更新说明；发完确认真的能用，并记下怎么退回上一版。对外公开发布、更新正在使用的服务之前，先用 tw report 征得用户同意';
 
 /** What a member is told when it may size the team. */
@@ -158,6 +163,7 @@ export function buildOnboardingPrompt(
   handover: string[] = [],
 ): string {
   noteTold(proj, me, roster);
+  const folder = folderOf(proj);
   const lead = leadOf(roster);
   const rosterLines = roster
     .map((r) => {
@@ -188,9 +194,10 @@ export function buildOnboardingPrompt(
     proj.goal || '（暂未填写具体目标，请先听取主联系人或用户的进一步指示）',
     '',
     `【共享项目文档】`,
-    `- .tw-project/PROJECT.md（项目目标与团队分工）`,
-    `- .tw-project/BOARD.md（实时任务看板）`,
-    `- .tw-project/VAULT.md（项目持久信息库，已自动排除在 Git 外，严禁提交密钥到 Git）`,
+    `- ${folder}/PROJECT.md（项目目标与团队分工）`,
+    `- ${folder}/BOARD.md（实时任务看板）`,
+    `- ${folder}/VAULT.md（项目持久信息库，已自动排除在 Git 外，严禁提交密钥到 Git）`,
+    ...(folder === FIRST ? [] : [ownFolder(folder)]),
     '',
     `【你的职责与权限】`,
     `- 你的名字：${me.role_title}（${dutiesOf(me)}）`,

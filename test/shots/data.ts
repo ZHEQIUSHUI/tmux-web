@@ -69,7 +69,7 @@ const tasks = [
   task(5, '整理接口清单', 'done', 1, '2026-03-12', '2026-03-13'),
 ];
 const summary: ProjectSummary = {
-  id: 1, name: '商城改版', goal: '两周内上线新的结算流程', hostId: 1, hostName: '本机', cwd: '/home/demo/shop', baseBranch: 'main', folderId: null, status: 'active', maxRounds: 0, devLimit: 3,
+  id: 1, name: '商城改版', goal: '两周内上线新的结算流程', hostId: 1, hostName: '本机', cwd: '/home/demo/shop', docDir: '.tw-project', baseBranch: 'main', folderId: null, status: 'active', maxRounds: 0, devLimit: 3,
   createdAt: ago(9000), updatedAt: ago(1), memberCount: 3, busyCount: 1, waitingCount: 1, openTasks: 4, doneTasks: 1, taskCounts: { todo: 1, doing: 1, review: 1, blocked: 1, done: 1 }, stage: '开发和联调',
   members: members.map(({ id, sessionId, roleKey, roleTitle, lead, status, agent }) => ({ id, sessionId, roleKey, roleTitle, lead, status, agent, task: id === 2 ? '结算页分成两步' : '' })),
 };

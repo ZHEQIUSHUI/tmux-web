@@ -259,7 +259,7 @@ export function DocBoard({ detail, back, ops }: { detail: ProjectDetail; back?: 
         )}
         {err && <p class="error small">{err}</p>}
         {!docs && !err && <p class="board-none">读取中…</p>}
-        {docs && !docs.length && !form && <p class="board-none">还没有文档。成员写在 .tw-project 文件夹里的会自动出现，也可以上传，单个文件不超过 25MB。</p>}
+        {docs && !docs.length && !form && <p class="board-none">还没有文档。成员写在 {detail.docDir} 文件夹里的会自动出现，也可以上传，单个文件不超过 25MB。</p>}
         {!!shown?.length && (
           <div class="doc-list">
             {shown.map((d) => (

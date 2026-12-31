@@ -16,7 +16,9 @@ import { notices, type Notice } from '../src/server/notify.js';
 import {
   addProjectMember,
   setBoardParts,
+  settleFolders,
   tellAlarms,
+  tellFolders,
   tellTidying,
   formerMate,
   recallMember,
@@ -46,6 +48,7 @@ import {
   updateTask,
   upsertProjectKv,
 } from '../src/server/projects.js';
+import { FIRST, settleFolder } from '../src/server/project-folder.js';
 import { docsSettled, renderBoardMd, renderProjectMd, renderVaultMd, syncProjectDocs } from '../src/server/project-md.js';
 import {
   agentBoard,
@@ -1772,5 +1775,170 @@ test("自动继续 of a session's own rests while it is in a project, and is as 
   } finally {
     for (const l of [lead, dev, next]) l.stop();
     setProjectSessionOpsForTest();
+  }
+});
+
+test('several projects in one directory: each has a folder of its own, decided once, and sees and writes only that', async () => {
+  installMockSessions();
+  const user = makeUser();
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), 'tw same-')));
+  const workDir = path.join(base, 'work');
+  fs.mkdirSync(workDir);
+  fs.symlinkSync(workDir, path.join(base, 'link'));
+  spawnSync('git', ['init', '-q', workDir]);
+  const make = (name: string, cwd: string, hostId = localHostId) => createProject(user, { name, goal: `${name}的目标`, hostId, cwd, members: [{ roleKey: 'pm', roleTitle: '经理', agent: 'claude' }] });
+  const at = (...f: string[]) => path.join(workDir, ...f);
+  const text = (...f: string[]) => fs.readFileSync(at(...f), 'utf8');
+  const dirOf = (id: number) => q.projectById.get(id)!.doc_dir;
+  const where = async (id: number) => (await listProjectDocs(user, id)).map((d) => d.where).sort();
+  const mails = (sid: number) => (db.prepare('select text from agent_mail where to_id = ? order by rowid').all(sid) as { text: string }[]).map((m) => m.text);
+  try {
+    // the same place, however it is written; the same machine, whatever it is called
+    const again = Number(db.prepare("insert into hosts (name, kind, address, ssh_user, created_at) values ('也是本机', 'local', '127.0.0.1', '', 1)").run().lastInsertRowid);
+    const a = await make('甲', workDir);
+    const b = await make('乙', `~/${path.relative(os.homedir(), workDir)}`);
+    const c = await make('丙', path.join(base, 'link'));
+    const other = await make('别处', base);
+    const e = await make('戊', `${workDir}/`);
+    assert.deepEqual([a, b, c, other, e].map((p) => dirOf(p.id)), [FIRST, `${FIRST}-${b.id}`, `${FIRST}-${c.id}`, FIRST, `${FIRST}-${e.id}`]);
+    db.prepare('update projects set host_id = ? where id = ?').run(again, a.id);
+    const f = await make('己', workDir);
+    assert.equal(dirOf(f.id), `${FIRST}-${f.id}`);
+    db.prepare('update projects set host_id = ? where id = ?').run(localHostId, a.id);
+    const [B, C] = [dirOf(b.id), dirOf(c.id)];
+
+    // the three files
+    await docsSettled();
+    for (const [p, dir] of [[a, FIRST], [b, B], [c, C]] as const) {
+      await syncProjectDocs(p.id);
+      for (const file of ['PROJECT.md', 'BOARD.md', 'VAULT.md']) assert.ok(text(dir, file).includes(p.name), `${dir}/${file}`);
+      assert.ok(text(dir, 'PROJECT.md').includes(`\`${dir}/BOARD.md\``));
+      assert.equal(fs.statSync(at(dir, 'VAULT.md')).mode & 0o777, 0o600);
+    }
+    assert.equal(spawnSync('git', ['-C', workDir, 'status', '--porcelain'], { encoding: 'utf8' }).stdout, '', '都不进 Git');
+
+    // documents: written there, put on the list, uploaded
+    fs.writeFileSync(at(FIRST, 'a.md'), '# 甲的');
+    fs.writeFileSync(at(B, 'b.md'), '# 乙的');
+    fs.writeFileSync(at('plan.md'), '# 方案');
+    await addProjectDoc(user, b.id, { path: 'plan.md' });
+    const up = await uploadProjectDoc(user, b.id, '图.png', Buffer.from('b'), '');
+    await uploadProjectDoc(user, a.id, '图.png', Buffer.from('a'), '');
+    assert.equal(up.path, at(B, 'docs/图.png'));
+    assert.deepEqual([text(FIRST, 'docs/图.png'), text(B, 'docs/图.png')], ['a', 'b'], '同名也不互相覆盖');
+    assert.deepEqual(await where(a.id), [`${FIRST}/a.md`, `${FIRST}/docs/图.png`]);
+    assert.deepEqual(await where(b.id), [`${B}/b.md`, `${B}/docs/图.png`, 'plan.md']);
+    assert.deepEqual(await where(c.id), []);
+    await assert.rejects(() => projectDocScope(user, c.id, at(B, 'b.md')), /不在看板上/);
+    for (const dir of [FIRST, B]) await assert.rejects(() => addProjectDoc(user, c.id, { path: `${dir}/VAULT.md` }), /别的看板/);
+    const row = (id: number) => q.projectDocs.all(id).find((d) => d.path.endsWith('图.png'))!;
+    await removeProjectDoc(user, b.id, row(b.id).id, true);
+    assert.deepEqual([fs.existsSync(at(B, 'docs/图.png')), fs.existsSync(at(FIRST, 'docs/图.png'))], [false, true]);
+
+    // what members are told
+    const lead = (p: { members: { sessionId: number | null }[] }) => q.sessionById.get(p.members[0].sessionId!)!;
+    assert.ok(mails(lead(b).id)[0].includes(`${B}/PROJECT.md`) && !mails(lead(b).id)[0].includes(`- ${FIRST}/`));
+    assert.ok(mails(lead(a).id)[0].includes(`${FIRST}/PROJECT.md`) && !mails(lead(a).id)[0].includes('同一目录里还有别的项目'));
+    assert.ok((await agentDoc(lead(b), 'list')).text.includes(`写在 ${B}/ 里的`));
+    tellFolders();
+    assert.equal(mails(lead(b).id).length, 1, '进队时已经说过');
+
+    // the first one goes: the others stay where they are, its files stay, and nobody takes them over
+    await deleteProject(user, a.id);
+    await settleFolders(true);
+    assert.deepEqual([dirOf(b.id), dirOf(c.id)], [B, C]);
+    const g = await make('庚', workDir);
+    assert.equal(dirOf(g.id), `${FIRST}-${g.id}`);
+    assert.equal(text(FIRST, 'a.md'), '# 甲的');
+    // an id that is used again does not get what the one before left
+    await docsSettled();
+    fs.writeFileSync(at(dirOf(g.id), 'g.md'), '# 庚的');
+    await deleteProject(user, g.id);
+    const h = await make('辛', workDir);
+    assert.equal(h.id, g.id);
+    assert.equal(dirOf(h.id), `${FIRST}-${h.id}-2`);
+    assert.deepEqual(await where(h.id), []);
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('projects that shared a folder: the oldest keeps it and has its files written anew, the others move, and hear of it once', async () => {
+  installMockSessions();
+  const user = makeUser();
+  const workDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tw-shared-')));
+  const members = [{ roleKey: 'pm' as const, roleTitle: '经理', agent: 'claude' as const }, { roleKey: 'dev' as const, roleTitle: '开发', agent: 'claude' as const, useWorktree: false }];
+  const make = (name: string) => createProject(user, { name, hostId: localHostId, cwd: workDir, members });
+  const at = (...f: string[]) => path.join(workDir, ...f);
+  const count = (sid: number | null) => (db.prepare("select count(*) n from agent_mail where to_id = ? and text like '本项目的文件夹换了%'").get(sid) as { n: number }).n;
+  try {
+    const [a, b, c] = [await make('一号'), await make('二号'), await make('三号')];
+    await docsSettled();
+    // as it was before: one folder, last written by the third
+    const docs = at(FIRST, 'docs');
+    fs.mkdirSync(docs);
+    for (const p of [b, c]) fs.rmSync(at(q.projectById.get(p.id)!.doc_dir), { recursive: true });
+    for (const f of ['PROJECT.md', 'BOARD.md', 'VAULT.md']) fs.writeFileSync(at(FIRST, f), '三号');
+    fs.writeFileSync(at(FIRST, '谁写的.md'), '# 不知道');
+    fs.writeFileSync(path.join(docs, '二号传的.png'), 'x');
+    fs.writeFileSync(path.join(docs, '都登记了.png'), 'x');
+    const put = (id: number, f: string) => q.saveProjectDoc.run({ project_id: id, path: path.join(docs, f), title: '', note: '', added_by: '用户上传', created_at: 1 });
+    put(b.id, '二号传的.png');
+    put(b.id, '都登记了.png');
+    put(c.id, '都登记了.png');
+    db.prepare("update projects set doc_dir = '' where id in (?, ?, ?)").run(a.id, b.id, c.id);
+    // told of the old one: noted, and (the third's) only by what it was sent
+    for (const p of [b, c]) for (const m of p.members) {
+      const told = JSON.parse(q.projectMemberById.get(m.id)!.told);
+      delete told.files;
+      q.setMemberTold.run(p === b ? JSON.stringify(told) : '', m.id);
+      db.prepare("update agent_mail set status = 'sent', text = replace(text, ?, ?) where to_id = ?").run(`.tw-project-${p.id}`, FIRST, m.sessionId);
+    }
+    const before = fs.readdirSync(at(FIRST), { recursive: true }).sort();
+
+    // its machine is away: nothing is decided, and nothing written over
+    const away = Number(db.prepare("insert into hosts (name, kind, address, ssh_user, created_at) values ('连不上', 'ssh', '127.0.0.1', '', 1)").run().lastInsertRowid);
+    db.prepare('update projects set host_id = ? where id in (?, ?)').run(away, b.id, c.id);
+    await assert.rejects(() => settleFolder(b.id));
+    await syncProjectDocs(b.id);
+    assert.equal(q.projectById.get(b.id)!.doc_dir, '');
+    assert.equal(fs.readFileSync(at(FIRST, 'PROJECT.md'), 'utf8'), '三号');
+    db.prepare('update projects set host_id = ? where id in (?, ?)').run(localHostId, b.id, c.id);
+
+    await settleFolders(true);
+    assert.deepEqual([a, b, c].map((p) => q.projectById.get(p.id)!.doc_dir), [FIRST, `${FIRST}-${b.id}`, `${FIRST}-${c.id}`]);
+    for (const p of [a, b, c]) for (const f of ['PROJECT.md', 'BOARD.md', 'VAULT.md']) assert.ok(fs.readFileSync(at(q.projectById.get(p.id)!.doc_dir, f), 'utf8').includes(p.name), `${p.name} ${f}`);
+    assert.deepEqual(fs.readdirSync(at(FIRST), { recursive: true }).sort(), before, '旧文件夹里一个没少也没多');
+
+    // whose is not known: the first one's. What another uploaded is still that one's
+    const list = async (id: number) => (await listProjectDocs(user, id)).map((d) => [path.basename(d.path), d.uploaded]).sort();
+    assert.deepEqual(await list(a.id), [['谁写的.md', false]]);
+    assert.deepEqual(await list(b.id), [['二号传的.png', true], ['都登记了.png', true]]);
+    const mine = (f: string) => q.projectDocs.all(b.id).find((d) => d.path.endsWith(f))!.id;
+    await assert.rejects(() => removeProjectDoc(user, b.id, mine('都登记了.png'), true), /另一个项目/);
+    assert.ok(fs.existsSync(path.join(docs, '都登记了.png')));
+    await removeProjectDoc(user, b.id, mine('二号传的.png'), true);
+    assert.ok(!fs.existsSync(path.join(docs, '二号传的.png')));
+
+    // each member of the two that moved hears of it, once
+    tellFolders();
+    tellFolders();
+    assert.deepEqual([a, b, c].map((p) => p.members.map((m) => count(m.sessionId))), [[0, 0], [1, 1], [1, 1]]);
+    // one that had left before, and comes back, too
+    await removeProjectMember(user, b.id, b.members[1].id);
+    db.prepare("delete from agent_mail where to_id = ? and text like '本项目的文件夹换了%'").run(b.members[1].sessionId);
+    await addProjectMember(user, b.id, { sessionId: b.members[1].sessionId!, roleKeys: ['dev'], roleTitle: '开发' }, undefined, true);
+    tellFolders();
+    tellFolders();
+    assert.equal(count(b.members[1].sessionId), 1);
+    // decided: not again
+    await settleFolders(true);
+    assert.equal(q.projectById.get(c.id)!.doc_dir, `${FIRST}-${c.id}`);
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(workDir, { recursive: true, force: true });
   }
 });

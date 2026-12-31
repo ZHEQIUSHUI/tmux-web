@@ -1371,7 +1371,7 @@ export async function createGitWorktree(host: Host, repoDir: string, rawBranch: 
   const slug = branch.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'wt';
   const script = [
     'p=$1; branch=$2; slug=$3; base=$4',
-    'case $p in "~") p=$HOME;; "~/"*) p="$HOME/${p#~/}";; esac',
+    'case $p in "~") p=$HOME;; "~/"*) p="$HOME/${p#??}";; esac',
     'cd "$HOME" && cd -- "$p" 2>/dev/null || { echo "ERR:工作目录不存在：$1"; exit 0; }',
     'top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "ERR:目录不是 Git 仓库，无法创建 Worktree"; exit 0; }',
     'repo=$(basename "$top"); parent=$(dirname "$top")',

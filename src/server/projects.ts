@@ -64,6 +64,7 @@ import type {
   ProjectTask,
   ProjectTimelineEntry,
 } from './project-types.js';
+import { FIRST, folderOf, newFolder, settleFolder } from './project-folder.js';
 import { BOARD_PARTS, boardOf, syncProjectDocs } from './project-md.js';
 import {
   ALARMS,
@@ -74,6 +75,7 @@ import {
   FEATURES,
   knows,
   noteTold,
+  ownFolder,
   ON_COND,
   shq,
   TIDYING,
@@ -96,7 +98,7 @@ export const PROGRAMS = ['claude', 'codex', 'agy'] as const;
 /** What a new member could work with there: which agents are installed, and whether it can have a branch of its own. */
 async function lookAround(host: Host, cwd: string): Promise<{ git: boolean; agents: string[] }> {
   const script = [
-    'p=$1; case $p in "~") p=$HOME;; "~/"*) p="$HOME/${p#~/}";; esac',
+    'p=$1; case $p in "~") p=$HOME;; "~/"*) p="$HOME/${p#??}";; esac',
     'git -C "$p" rev-parse --verify -q HEAD >/dev/null 2>&1 && echo HAS:git',
     // the way their sessions start: a login shell, and for agy also ~/.local/bin
     `bash -lc 'for a in claude codex; do command -v $a >/dev/null && echo HAS:$a; done; PATH="$HOME/.local/bin:$PATH"; command -v agy >/dev/null && echo HAS:agy; true' 2>/dev/null`,
@@ -379,6 +381,7 @@ function buildSummary(proj: ProjectRow, hostNames: Map<number, string>): Project
     hostId: proj.host_id,
     hostName: hostNames.get(proj.host_id) ?? '?',
     cwd: proj.cwd,
+    docDir: folderOf(proj),
     baseBranch: proj.base_branch,
     folderId: proj.folder_id,
     status: proj.status,
@@ -623,6 +626,8 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
     }).lastInsertRowid,
   );
 
+  await newFolder(projId);
+
   const shortProj = sanitizeShortProj(name);
   const createdSessions: { sessionId: number; removeWorktree: boolean }[] = [];
   const roster: (ProjectMemberRow & { sessionName: string })[] = [];
@@ -812,6 +817,7 @@ export async function deleteProject(user: UserRow, projectId: number, deleteSess
 /** `hired`: a member takes it on, for this reason. `back`: it was in the team before and knows its way around. */
 export async function addProjectMember(user: UserRow, projectId: number, input: CreateProjectMemberInput, hired?: { by: ProjectMemberRow; why: string }, back = false): Promise<ProjectDetail> {
   const proj = projectFor(user, projectId);
+  await settleFolder(proj.id).catch(() => {}); // it is told of it
   const existingMembers = q.projectMembers.all(proj.id);
   if (existingMembers.length >= 20) throw new HttpError(400, '团队成员已达上限（20 人）');
   const nextPos = existingMembers.length ? Math.max(...existingMembers.map((m) => m.position)) + 1 : 0;
@@ -921,7 +927,11 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
     sessionName: r.session_id ? (q.sessionById.get(r.session_id)?.name ?? '') : '',
   }));
   const added = allRoster.find((r) => r.id === memberId);
-  if (added && back) noteTold(proj, added, allRoster); // nothing new to it, so it isn't woken
+  if (added && back) {
+    const knew = toldTo(added, briefOf(proj, added, allRoster));
+    noteTold(proj, added, allRoster); // nothing new to it, so it isn't woken
+    if (!knew.files) noteFolder(added.id, ''); // (but for this: see tellFolders)
+  }
   else if (added) {
     try {
       const mail = sendMail(
@@ -1233,6 +1243,62 @@ export function tellAlarms() {
   }
 }
 
+const noteFolder = (memberId: number, files: string) => {
+  const m = q.projectMemberById.get(memberId);
+  if (m?.told) q.setMemberTold.run(JSON.stringify({ ...JSON.parse(m.told), files }), m.id);
+};
+/** Those whose project got a folder of its own after they had been told of the common one. */
+export function tellFolders() {
+  for (const proj of q.projectsAll.all()) {
+    if (proj.status !== 'active' || !proj.doc_dir || proj.doc_dir === FIRST) continue;
+    const members = q.projectMembers.all(proj.id);
+    for (const m of members) {
+      const sess = m.session_id ? q.sessionById.get(m.session_id) : undefined;
+      if (!sess?.agent_mail) continue;
+      const files = ownFolder(proj.doc_dir);
+      const was = toldTo(m, briefOf(proj, m, members));
+      if (was.files?.includes(`${proj.doc_dir}/`)) continue; // (in whatever words)
+      try {
+        const dir = proj.cwd.replace(/\/$/, '');
+        void dispatch(
+          sendMail(
+            { ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` },
+            sess.name,
+            [
+              `本项目的文件夹换了：以后用 \`${dir}/${proj.doc_dir}/\`，不再用 \`${dir}/${FIRST}/\`。同一目录里有几个项目，以前共用一个文件夹，会互相覆盖。`,
+              `- PROJECT.md、BOARD.md、VAULT.md 现在在新文件夹里；给用户看的文档也写在这里，会自动列出`,
+              `- 旧文件夹归另一个项目，不要再往里写；里面的文件都没动，也不要移动或删除`,
+              `- 旧文件夹里属于本项目、还要给用户看的文档：用 \`~/.local/bin/tw doc add <文件>\` 登记，或复制一份到新文件夹`,
+              '知道就行，不用回复。',
+            ].join('\n'),
+          ),
+        );
+        q.setMemberTold.run(JSON.stringify({ ...was, files }), m.id);
+      } catch {
+        /* it takes no messages just now */
+      }
+    }
+  }
+}
+
+let folderTimer: NodeJS.Timeout | null = null;
+/** Projects from before each had a folder of its own get it; those whose machine is away, when it is back. */
+export async function settleFolders(atStart = false): Promise<void> {
+  const all = q.projectsAll.all();
+  const write = new Set<number>();
+  for (const p of all) {
+    if (p.doc_dir) continue;
+    await settleFolder(p.id).then(() => write.add(p.id), () => {});
+  }
+  // the first one's files may have been written over by another
+  if (atStart && q.projectsAll.all().some((p) => p.doc_dir && p.doc_dir !== FIRST)) for (const p of all) write.add(p.id);
+  await Promise.all([...write].map((id) => syncProjectDocs(id)));
+}
+export function startFolders() {
+  void settleFolders(true);
+  folderTimer ??= setInterval(() => void settleFolders().then(tellFolders), 60_000).unref();
+}
+
 // ---------- broadcast / meeting / status / sync-pm ----------
 
 /** Each gets its own copy, on its machine and in its working directory. All or nothing: a member without the picture can't follow. */
@@ -1350,7 +1416,7 @@ export async function broadcastProject(
         ...(words ? [`说明：${words}`] : []),
         ...news.get(t.member.id)!,
         '',
-        `（其他安排不变，完整内容在 ${proj.cwd.replace(/\/$/, '')}/.tw-project/PROJECT.md。按新的继续做，不用回复确认，也不用转告别人。）`,
+        `（其他安排不变，完整内容在 ${proj.cwd.replace(/\/$/, '')}/${folderOf(proj)}/PROJECT.md。按新的继续做，不用回复确认，也不用转告别人。）`,
       ].join('\n');
     if (wantReport)
       return [

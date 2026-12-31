@@ -63,6 +63,12 @@ test('a database from before: opened by this version, every table there is as it
   const before = contents(dir);
   await open('new', dir, '');
   const { sent_msgs, session_deletes, ...rest } = contents(dir);
+  // columns that came later: empty, and the rest as it was
+  for (const r of rest.projects.rows as { doc_dir?: string }[]) {
+    assert.equal(r.doc_dir, '');
+    delete r.doc_dir;
+  }
+  rest.projects.sql = rest.projects.sql.replace(/, doc_dir text not null default ''/, '');
   assert.deepEqual(rest, before);
   assert.deepEqual([sent_msgs.rows, session_deletes.rows], [[], []]);
 });
@@ -72,13 +78,14 @@ test('back to the version before: it opens and uses a database this one has work
   await open('old', dir, FILL);
   await open('new', dir, `
     q.noteSentMsg.run(1, 'a', 'typing', Date.now()); q.noteSentMsg.run(2, 'b', 'sent', Date.now());
-    q.notePendingDelete.run(1, 'clean', '连不上', 1); q.notePendingDelete.run(2, '', '连不上', 1);`);
+    q.notePendingDelete.run(1, 'clean', '连不上', 1); q.notePendingDelete.run(2, '', '连不上', 1); q.setDocDir.run('.tw-project-1', 1);`);
   const left = await open('old', dir, `
     const had = q.sessions.all().length;
     q.deleteSession.run(1);
     q.setNote.run('改过', 2);
     return [had, q.sessions.all().map((s) => [s.id, s.note]), db.pragma('integrity_check', { simple: true }), db.pragma('foreign_key_check').length];`);
   assert.deepEqual(left, [2, [[2, '改过']], 'ok', 0]);
+  assert.equal((contents(dir).projects.rows[0] as any).doc_dir, '.tw-project-1', '旧程序不认识它，也不动它');
   // what the old one deleted took its entries along
   assert.deepEqual(NEW_TABLES.map((t) => contents(dir)[t].rows.map((r: any) => r.session_id)), [[2], [2]]);
   // and they can be dropped, and come back empty

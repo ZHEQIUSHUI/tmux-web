@@ -228,6 +228,8 @@ export interface ProjectSummary {
   hostId: number;
   hostName: string;
   cwd: string;
+  /** the folder in it with the project's files */
+  docDir: string;
   baseBranch: string;
   folderId: number | null;
   status: ProjectStatus;
@@ -324,7 +326,7 @@ export interface ProjectAlarms {
 }
 
 /** A message from another agent that waits to be typed into a session. */
-/** A document on a project's board. id null: found in .tw-project/, not put there by anyone. */
+/** A document on a project's board. id null: found in the project's folder, not put there by anyone. */
 export interface ProjectDoc {
   id: number | null;
   path: string;

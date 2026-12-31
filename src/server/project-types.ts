@@ -121,6 +121,7 @@ export interface ProjectSummary {
   hostId: number;
   hostName: string;
   cwd: string;
+  docDir: string;
   baseBranch: string;
   folderId: number | null;
   status: ProjectStatus;

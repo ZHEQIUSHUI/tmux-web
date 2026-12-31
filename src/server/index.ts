@@ -54,6 +54,7 @@ import {
   addProjectMember,
   formerMate,
   recallMember,
+  startFolders,
   tellAlarms,
   tellTidying,
   setBoardParts,
@@ -1173,7 +1174,7 @@ route('GET', '/_tw/api/projects/:id/docs', async (req, res, [id]) => {
 route('GET', '/_tw/api/projects/:id/docs/upload', async (req, res, [id], url) => {
   sendJson(req, res, 200, await checkUpload(requireUser(req), Number(id), url.searchParams.get('name') ?? ''));
 });
-/** A file from this device into the project's .tw-project/docs/. Raw body, name in X-File-Name; ?same=replace|keep when it exists. */
+/** A file from this device into docs/ in the project's folder. Raw body, name in X-File-Name; ?same=replace|keep when it exists. */
 route('POST', '/_tw/api/projects/:id/docs/upload', async (req, res, [id], url) => {
   const user = requireUser(req);
   projectFor(user, Number(id)); // before taking the file in
@@ -1977,6 +1978,7 @@ for (const h of q.hosts.all()) {
 }
 await restoreAll();
 startAlarms();
+startFolders();
 setTimeout(() => (tellTidying(), tellAlarms()), 30_000).unref(); // the sessions are connected by then
 server.listen(config.port, config.host, () => {
   console.log(`Banyan listening on http://${config.host}:${config.port}`);

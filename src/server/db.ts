@@ -143,6 +143,8 @@ export interface ProjectRow {
   /** what the lead says of the state of the project (ProjectBoard as JSON), '' before it has */
   board: string;
   pm_last_ping_at: number;
+  /** the folder in its directory with its files (project-folder.ts); '' not decided yet */
+  doc_dir: string;
   created_at: number;
   updated_at: number;
 }
@@ -553,6 +555,7 @@ addColumn('project_tasks', 'due_on', "alter table project_tasks add column due_o
 addColumn('project_tasks', 'done_at', 'alter table project_tasks add column done_at integer not null default 0');
 db.exec("update project_tasks set done_at = updated_at where status = 'done' and done_at = 0");
 addColumn('projects', 'dev_limit', 'alter table projects add column dev_limit integer not null default 0');
+addColumn('projects', 'doc_dir', "alter table projects add column doc_dir text not null default ''");
 addColumn('projects', 'board', "alter table projects add column board text not null default ''");
 addColumn('project_members', 'role_keys', "alter table project_members add column role_keys text not null default ''");
 addColumn('project_members', 'hired_by', 'alter table project_members add column hired_by integer not null default 0');
@@ -751,6 +754,7 @@ export const q = {
   projectsOf: db.prepare<[number], ProjectRow>('select * from projects where owner_id = ? order by updated_at desc, id desc'),
   projectsAll: db.prepare<[], ProjectRow>('select * from projects order by updated_at desc, id desc'),
   projectById: db.prepare<[number], ProjectRow>('select * from projects where id = ?'),
+  setDocDir: db.prepare("update projects set doc_dir = ? where id = ? and doc_dir = ''"),
   insertProject: db.prepare(
     `insert into projects (owner_id, name, goal, host_id, cwd, base_branch, folder_id, status, max_rounds, dev_limit, created_at, updated_at)
      values (@owner_id, @name, @goal, @host_id, @cwd, @base_branch, @folder_id, @status, @max_rounds, @dev_limit, @created_at, @updated_at)`,

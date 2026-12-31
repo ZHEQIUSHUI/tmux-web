@@ -47,7 +47,7 @@ tw：和 Banyan 里的其他 agent 会话互相发消息与团队协作
                                                         cpu 占用%、gpuidle 显卡空闲分钟、gpufree 空闲显存GB、cputemp gputemp disktemp ddrtemp 温度
   循环的（--daily、--every、--on-error 等）可加 --times 次数，发够就停
   tw alarm del|off|on <编号>                            删掉、停用、启用
-  tw doc [list]                                         查看文档看板（给用户看的文档；.tw-project/ 里的自动列出）
+  tw doc [list]                                         查看文档看板（给用户看的文档；项目文件夹里的自动列出）
   tw doc add <文件> [--title 标题] [--note 用途]        把文件放上文档看板，或更新它的标题和用途
   tw doc del <文件>                                     从看板拿掉，文件不会删
 
