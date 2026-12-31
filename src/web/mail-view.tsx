@@ -192,7 +192,7 @@ function Peers() {
             </button>
           </div>
         ))}
-        {!list.length && <p class="dim small">和另一台装了 tmux-web 的机器配对一次，两边的 agent 就能互相发消息。只在其中一边操作就行，两台要能互相访问。</p>}
+        {!list.length && <p class="dim small">和另一台装了 Banyan 的机器配对一次，两边的 agent 就能互相发消息。只在其中一边操作就行，两台要能互相访问。</p>}
       </div>
       {err && <p class="error">{err}</p>}
       <form class="form" onSubmit={add}>

@@ -1,5 +1,5 @@
 [Unit]
-Description=tmux-web (web UI for agent sessions in tmux)
+Description=Banyan (web UI for agent sessions in tmux)
 After=network-online.target
 
 [Service]

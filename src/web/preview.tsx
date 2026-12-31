@@ -214,7 +214,7 @@ export function PreviewView({ session, onInsert }: { session: SessionInfo; onIns
         </div>
       ) : (
         <div class="pv-empty">
-          <p class="dim">输入 agent 启动的网页端口（可以带路径），会通过 tmux-web 转发显示在这里，不需要另外开放端口。</p>
+          <p class="dim">输入 agent 启动的网页端口（可以带路径），会通过 Banyan 转发显示在这里，不需要另外开放端口。</p>
           <div class="pv-ports">
             <span class="dim small">{session.host} 上正在监听的端口：</span>
             {ports === null && <span class="dim small">读取中…</span>}

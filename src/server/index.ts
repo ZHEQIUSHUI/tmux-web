@@ -835,7 +835,7 @@ async function mailSender(req: IncomingMessage) {
   const token = req.headers['x-tw-session'];
   if (typeof token === 'string') {
     let row = sessionOfToken(token);
-    if (!row) throw new HttpError(401, '这个会话已经不在 tmux-web 里了');
+    if (!row) throw new HttpError(401, '这个会话已经不在 Banyan 里了');
     const thread = req.headers['x-tw-thread'];
     if (typeof thread === 'string') row = await sessionOfThread(row, thread);
     if (!row) throw new HttpError(404, '没有认出这是哪个会话');
@@ -1700,7 +1700,7 @@ route('POST', '/_tw/api/hosts/:id/adopt', async (req, res, [id]) => {
   const name = String(b.name || '');
   const socket = String(b.socket || 'default');
   if (!/^[\w.@-]+$/.test(name) || !/^[\w.-]+$/.test(socket)) throw new HttpError(400, '名称无效');
-  if (socket === config.tmuxSocket) throw new HttpError(400, '这是 tmux-web 自己的会话');
+  if (socket === config.tmuxSocket) throw new HttpError(400, '这是 Banyan 自己的会话');
   try {
     const row = await adoptSession(user, getHost(h.id)!, socket, name);
     sendJson(req, res, 200, { id: row.id });
@@ -1937,7 +1937,7 @@ await restoreAll();
 startAlarms();
 setTimeout(() => (tellTidying(), tellAlarms()), 30_000).unref(); // the sessions are connected by then
 server.listen(config.port, config.host, () => {
-  console.log(`tmux-web listening on http://${config.host}:${config.port}`);
+  console.log(`Banyan listening on http://${config.host}:${config.port}`);
 });
 
 const shutdown = () => {

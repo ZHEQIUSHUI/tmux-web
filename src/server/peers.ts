@@ -69,7 +69,7 @@ export async function pair(user: UserRow, b: { url?: unknown; name?: unknown; my
   const myName = checkName(b.myName, '这台设备的名字');
   const url = normalizeUrl(String(b.url ?? ''));
   const instance = await instanceAt(url);
-  if (!instance) throw new MailError(502, '那个地址连不上，或者那边的 tmux-web 还没有更新');
+  if (!instance) throw new MailError(502, '那个地址连不上，或者那边的 Banyan 还没有更新');
   if (instance === instanceId) throw new MailError(400, '这就是本机');
   freeDevice(user.id, name, instance);
   const token = await tokenFrom(url, String(b.username ?? ''), String(b.password ?? ''), `设备配对：${myName}`);

@@ -39,7 +39,7 @@ function Login({ onLogin }: { onLogin: (m: Me) => void }) {
     <div class="login">
       <LoginScene moment={moment} />
       <div class="login-box">
-        <h1>tmux-web</h1>
+        <h1>Banyan</h1>
         <p class="login-sub">登录后管理你的 agent 会话</p>
         <form onSubmit={submit} class={`login-form ${shake ? 'shake' : ''}`} key={shake}>
           <input name="username" class="login-input" placeholder="账号" autocomplete="username" autocapitalize="off" spellcheck={false} required autoFocus={!coarsePointer} />

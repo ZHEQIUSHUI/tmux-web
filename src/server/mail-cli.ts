@@ -1,9 +1,9 @@
 /** The `tw` command put on every host, for the agents (and anyone) in a tmux-web session. */
 export const TW_SCRIPT = String.raw`#!/usr/bin/env bash
-# tmux-web: messages between the agents in tmux-web sessions. Written by tmux-web; changes are overwritten.
+# tmux-web: messages between the agents in Banyan sessions. Written by Banyan; changes are overwritten.
 usage() {
   cat <<'END'
-tw：和 tmux-web 里的其他 agent 会话互相发消息与团队协作
+tw：和 Banyan 里的其他 agent 会话互相发消息与团队协作
 
   tw list                      能联系哪些会话，是否空闲
   tw send <会话名> "内容"        发一条消息（对方在忙也会送到，它做完手头这一步就看到）
@@ -55,7 +55,7 @@ tw：和 tmux-web 里的其他 agent 会话互相发消息与团队协作
 send 的回复会作为新消息出现在你的对话里，不用等待或反复查询。
 END
 }
-no() { echo "tw 只能在 tmux-web 的会话里使用" >&2; exit 2; }
+no() { echo "tw 只能在 Banyan 的会话里使用" >&2; exit 2; }
 # is this command running in that pane? (its variables can be another session's: Codex runs the
 # commands of all its sessions from one background process, started from whichever came first)
 inside() {
@@ -89,7 +89,7 @@ if [ -z "$url" ] || [ -z "$me" ]; then no; fi
 call() {
   local path=$1 out code; shift
   # the token goes in through a file descriptor, not the command line others can see
-  out=$(curl -sS --noproxy '*' -m 40 -K <(printf 'header = "X-TW-Session: %s"\n' "$me"; [ -z "$thread" ] || printf 'header = "X-TW-Thread: %s"\n' "$thread") -w '\n%{http_code}' "$@" "$url/_tw/api/agent/$path") || { echo "连不上 tmux-web" >&2; exit 1; }
+  out=$(curl -sS --noproxy '*' -m 40 -K <(printf 'header = "X-TW-Session: %s"\n' "$me"; [ -z "$thread" ] || printf 'header = "X-TW-Thread: %s"\n' "$thread") -w '\n%{http_code}' "$@" "$url/_tw/api/agent/$path") || { echo "连不上 Banyan" >&2; exit 1; }
   code=\${out##*$'\n'}; out=\${out%$'\n'*}
   if [ "$code" = 200 ]; then printf '%s\n' "$out"; else printf '%s\n' "$out" >&2; exit 1; fi
 }

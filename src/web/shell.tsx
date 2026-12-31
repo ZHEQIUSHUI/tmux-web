@@ -468,12 +468,12 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const activeProject = currentProject !== null ? (projects.find((p) => p.id === currentProject) ?? null) : null;
   useEffect(() => {
     const base = filePreview
-      ? `${filePreview.path.split('/').pop() || '文件'} · tmux-web`
+      ? `${filePreview.path.split('/').pop() || '文件'} · Banyan`
       : activeProject
-        ? `${activeProject.name} · 项目 · tmux-web`
+        ? `${activeProject.name} · 项目 · Banyan`
         : session
-          ? `${session.status === 'waiting' ? '⚠ ' : ''}${session.name} · tmux-web`
-          : 'tmux-web';
+          ? `${session.status === 'waiting' ? '⚠ ' : ''}${session.name} · Banyan`
+          : 'Banyan';
     document.title = missed ? `(${missed}) ${base}` : base;
   }, [session?.name, session?.status, activeProject?.name, filePreview?.path, missed]);
 
@@ -487,7 +487,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     );
 
   return (
-    <div class="app" style={narrow ? undefined : { '--side-w': `${sideW}px` }}>
+    <div class={`app ${sideW < 310 ? 'side-tight' : ''} ${sideW < 250 ? 'side-tiny' : ''}`} style={narrow ? undefined : { '--side-w': `${sideW}px` }}>
       {narrow ? (
         <>
           {/* the list stays mounted under the session view: going back keeps its scroll and state */}
@@ -669,7 +669,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
               ) : (
                 <div class="empty-card">
                   <img class="empty-logo" src="/_tw/icon-192.png" alt="" width="52" height="52" />
-                  <h2>tmux-web</h2>
+                  <h2>Banyan</h2>
                   <p class="dim">
                     {sessions.length
                       ? `共 ${sessions.length} 个会话${sessions.some((s) => s.status === 'busy') ? ` · ${sessions.filter((s) => s.status === 'busy').length} 个运行中` : ''}${sessions.some((s) => s.status === 'waiting') ? ` · ${sessions.filter((s) => s.status === 'waiting').length} 个等待确认` : ''}`

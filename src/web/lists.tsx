@@ -461,9 +461,11 @@ function NewMenu({
           type="button"
           class={`primary small-btn new-menu-btn${open ? ' open' : ''}`}
           onClick={() => setOpen((v) => !v)}
+          aria-label="新建"
+          title="新建"
           aria-expanded={open}
         >
-          ＋ 新建 <span class="new-menu-caret">▸</span>
+          ＋<span class="new-menu-label"> 新建</span> <span class="new-menu-caret">▸</span>
         </button>
       )}
       {open && (
@@ -715,7 +717,7 @@ export function Sidebar(props: {
   return (
     <aside class="sidebar">
       <div class="side-head">
-        <span class="brand">tmux-web</span>
+        <span class="brand">Banyan</span>
         <button class="icon-btn badge-btn" onClick={props.onFeed} aria-label="全局动态" title="全局动态 (Alt+A)">
           <Icon.bell />
           {!!props.feedCount && <span class="badge-num">{props.feedCount > 99 ? '99+' : props.feedCount}</span>}

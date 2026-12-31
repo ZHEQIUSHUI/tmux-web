@@ -1,6 +1,6 @@
 {
-  "name": "tmux-web",
-  "short_name": "tmux-web",
+  "name": "Banyan",
+  "short_name": "Banyan",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

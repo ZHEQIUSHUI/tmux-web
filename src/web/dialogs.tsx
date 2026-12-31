@@ -164,7 +164,7 @@ export function HistoryPicker({ agent, hostId, selected, onSelect }: { agent: 'c
             <span class="hist-title">
               {h.title || h.lastPrompt || h.id.slice(0, 8)}
               {h.running && <span class="tag warn">运行中{h.running.tmux ? ` · ${h.running.tmux}` : ''}</span>}
-              {h.openAs && <span class="tag">已在 tmux-web</span>}
+              {h.openAs && <span class="tag">已在 Banyan</span>}
             </span>
             {h.title && h.lastPrompt && <span class="hist-sub">最近：{h.lastPrompt}</span>}
             <span class="hist-sub mono">
@@ -318,7 +318,7 @@ export function NewSession({ me, at, onClose, onCreated }: { me: Me; at?: { host
                 {' '}
                 也可以
                 <button type="button" class="link" onClick={() => onCreated(resume.openAs!)}>
-                  直接打开 tmux-web 里的那个会话
+                  直接打开 Banyan 里的那个会话
                 </button>
                 。
               </>

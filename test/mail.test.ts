@@ -236,9 +236,33 @@ test('taken in: only once the log has it as a prompt, not while it is queued or 
   const put = (o: object) => fs.appendFileSync(file, JSON.stringify(o) + '\n');
   put({ type: 'queue-operation', operation: 'enqueue', content: text });
   put({ type: 'last-prompt', lastPrompt: text });
-  put({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `收到 [tmux-web 消息 #${m.uid} 来自…` }] } });
+  put({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `收到 [Banyan 消息 #${m.uid} 来自…` }] } });
   assert.deepEqual(await inLog(other.agent, local, file, [m.uid]), []);
   put({ type: 'attachment', attachment: { type: 'queued_command', prompt: text } });
   assert.deepEqual(await inLog(other.agent, local, file, [m.uid, 'aaaaaaaa']), [m.uid]);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('the head with the old name is still recognized, in the page and in the log', async () => {
+  const a = user();
+  const [me, other] = [session(a, 'me'), session(a, 'other')];
+  const m = q.mailByUid.get(send({ ownerId: a, row: me, label: 'me' }, 'other', '改名前发的').uid)!;
+  const now = envelope(m);
+  assert.match(now, /^\[Banyan 消息 #/);
+  const old = now.replace('[Banyan 消息', '[tmux-web 消息');
+  for (const text of [now, old]) {
+    const [it, ...more] = markMail(other.id, [{ id: '1', role: 'user', text } as any]);
+    assert.deepEqual([it.text, it.from?.name, more.length], ['改名前发的', 'me', 0]);
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-mail-'));
+  const file = path.join(dir, 'log.jsonl');
+  const local = new Host({ id: 1, name: 'l', kind: 'local', address: '', port: 22, ssh_user: '' } as any);
+  const put = (text: string) => fs.writeFileSync(file, JSON.stringify({ type: 'user', message: { role: 'user', content: text } }) + '\n');
+  put(`消息 #${m.uid} 是什么`);
+  assert.deepEqual(await inLog(other.agent, local, file, [m.uid]), []);
+  for (const text of [now, old]) {
+    put(text);
+    assert.deepEqual(await inLog(other.agent, local, file, [m.uid]), [m.uid]);
+  }
   fs.rmSync(dir, { recursive: true });
 });

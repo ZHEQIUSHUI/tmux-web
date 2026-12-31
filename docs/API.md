@@ -1,4 +1,4 @@
-# tmux-web 接口说明
+# Banyan 接口说明
 
 给网页以外的客户端用：手机 App、Mac App、脚本等。所有路径都在 `/_tw/api/` 下面。请求和响应都是 JSON（客户端带 `Accept-Encoding: gzip` 时，超过 1KB 的响应会用 gzip 压缩）。
 
@@ -20,7 +20,7 @@
 | PATCH | `sessions/:id` | 修改 `{name?, note?, groupId?, share?, agentMail?}`（有操作权限的人都能改 `note`） |
 | PUT | `sessions/:id/folder` | 放进你的某个文件夹：`{folderId \| null}` |
 | DELETE | `sessions/:id` | 删除（导入的 tmux 会话只是取消接管，原会话不会被关掉） |
-| POST | `sessions/:id/restart` | 重建整个 tmux 会话（导入的会话会迁移进 tmux-web） |
+| POST | `sessions/:id/restart` | 重建整个 tmux 会话（导入的会话会迁移进 Banyan） |
 | POST | `sessions/:id/restart-agent` | 只重启 claude 或 agy 进程并接着原来的对话。有后台任务在跑时返回 409，带 `{force: true}` 可以强制重启。进程重新起来后才返回 |
 
 会话字段：`id, name, agent, cwd, hostId, host, owner, note, folderId, groupId, share, adopted, tmux, access ("view"|"control"), status, activityAt, title`。
@@ -52,7 +52,7 @@
 
 同一个账号下的 Claude、Codex、AGY 会话可以互发消息。消息由服务端登记，像你自己发消息一样输入到它的对话里；网页按服务端的记录用另一种底色显示，并标出来自哪个会话。
 
-**在会话里（给 agent 用）**：tmux-web 会在每台主机上放一个命令 `~/.local/bin/tw`（已有同名的其他程序时不覆盖），不需要令牌，它自己知道是哪个会话在发：
+**在会话里（给 agent 用）**：Banyan 会在每台主机上放一个命令 `~/.local/bin/tw`（已有同名的其他程序时不覆盖），不需要令牌，它自己知道是哪个会话在发：
 
 ```
 tw list                       能联系哪些会话，是否空闲
@@ -64,7 +64,7 @@ echo 内容 | tw send <会话名> -  从标准输入读
 
 `tw ask` 的对方不用做任何事：它这一轮最后的回复会自动作为答案送回。
 
-**其他设备**：在网页「设置 → agent 互发消息 → 其他设备」里和另一台 tmux-web 配对一次（只在一边操作，两台要能互相访问），之后用 `设备名/会话名` 联系那边同一个账号下的会话。配对时两边各存对方的地址和一个 API 令牌，解除时一起吊销。对方设备连不上时消息先留在这边，恢复后送达。
+**其他设备**：在网页「设置 → agent 互发消息 → 其他设备」里和另一台 Banyan 配对一次（只在一边操作，两台要能互相访问），之后用 `设备名/会话名` 联系那边同一个账号下的会话。配对时两边各存对方的地址和一个 API 令牌，解除时一起吊销。对方设备连不上时消息先留在这边，恢复后送达。
 
 什么时候送达：
 - 对方在忙：照样输入，它做完手头这一步就看到，不会等到整个任务做完才收到过时的消息。只有它正在回答别人的 `tw ask` 时才等它答完（加急的除外）。
@@ -95,7 +95,7 @@ echo 内容 | tw send <会话名> -  从标准输入读
 
 ## 资料库
 
-常发给 agent 的信息，按账号存在这台 tmux-web 上（不同设备之间不同步）。网页上从输入框旁的回形针里选。
+常发给 agent 的信息，按账号存在这台 Banyan 上（不同设备之间不同步）。网页上从输入框旁的回形针里选。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|

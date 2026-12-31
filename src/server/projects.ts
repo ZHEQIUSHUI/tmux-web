@@ -1001,7 +1001,7 @@ export function renderVaultMd(proj: ProjectRow, kvRows: ProjectKvRow[]): string 
   const lines = [
     `# 信息看板 (VAULT)：${proj.name}`,
     '',
-    '> **安全提示**：本文件由 tmux-web 自动维护，包含项目共享的 IP、端口、路径、API Key/Token 等持久化信息。`.tw-project/` 已自动加入 `.git/info/exclude`，**严禁**强制提交或推送到 Git 仓库。',
+    '> **安全提示**：本文件由 Banyan 自动维护，包含项目共享的 IP、端口、路径、API Key/Token 等持久化信息。`.tw-project/` 已自动加入 `.git/info/exclude`，**严禁**强制提交或推送到 Git 仓库。',
     '',
   ];
   if (!kvRows.length) {
