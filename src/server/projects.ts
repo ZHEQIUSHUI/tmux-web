@@ -1132,7 +1132,7 @@ function permsOf(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRo
           ['parts', `- 看板放哪些内容由你按项目决定，挑用户最该看到的，不要什么都放：\`~/.local/bin/tw board set --show "概况,任务"\` 选择显示哪几块和先后，自带的有概况、任务、甘特图；还可以自己加一块：\`~/.local/bin/tw board add "测速结果" "内容"\`（可用 Markdown 的表格、列表，再次 add 就是更新，\`tw board del "测速结果"\` 拿掉）。甘特图不是必要的，有明确工期、多项任务并行时才放；放了就给任务排日期并跟着实际改：\`~/.local/bin/tw task update <id> --start 01-05 --due 01-08\``],
         ] as [string, string][])
       : []),
-    ...(!lead || lead.id === m.id ? ([['alarm', ALARMS], ['every', EVERY]] as [string, string][]) : []),
+    ...(!lead || lead.id === m.id ? ([['alarm', ALARMS], ['every', EVERY], ['cond', ON_COND]] as [string, string][]) : []),
     ...(keeper?.id === m.id
       ? [['info', KEEPS_INFO] as [string, string]]
       : keeper
@@ -1222,6 +1222,8 @@ const ALARMS =
   '- 可以定闹钟，到时间会自动发消息给你或指定的成员：`~/.local/bin/tw alarm add 07:00 "要做什么" [--to 成员名] [--daily|--weekdays]`，时间按你这台机器的钟；用户让你到某个时间再做、每天做，或要等限速、限额过去时就用它，不要自己等着或反复查看';
 const EVERY =
   '- 闹钟和定时巡查现在是同一种「定时任务」，都用 tw alarm，用户在「定时看板」里看。每隔一段时间重复：`~/.local/bin/tw alarm add --every 30m "要做什么"`；定时巡查进度：加 `--patrol`（`tw alarm add --every 30m --patrol`），会附上成员状态和未完成的任务，没有未完成的就不发。每次都花额度，间隔别太短，不需要了就删掉';
+const ON_COND =
+  '- 还可以定「条件触发」，某件事发生时才发一次，不用自己反复查看：成员遇到 API 错误时 `~/.local/bin/tw alarm add --on-error any "要做什么" [--to 成员名]`（any 是任何成员，也可以写成员名）；额度用到一定程度时 `tw alarm add --quota claude --below 20 "要做什么"`，恢复时把 --below 换成 --above，agent 可写 claude、codex、agy，可加 --window 5h 或 week。适合用来换人接手、先存好进度，或额度恢复后继续';
 
 /** What goes with a duty, told to whoever has it. */
 const KEEPS_INFO =
@@ -1264,7 +1266,7 @@ function buildOnboardingPrompt(
     '- `~/.local/bin/tw task list` / `add <标题> [--to 角色] [--priority high|medium|low] [--desc 说明] [--start 日期 --due 日期]` / `update <id> --status doing|review|blocked|done` / `done <id>` — 维护任务看板',
     '- `~/.local/bin/tw info list` / `get <key>` / `set <key> <value> [--category 类别] [--note 备注] [--secret]` / `del <key>` — 读写项目持久化信息库（IP、端口、密钥、路径等，/compact 或重启丢失上下文后随时查阅！）',
     '- `~/.local/bin/tw doc list` / `add <文件> [--title 标题] [--note 用途]` / `del <文件>` — 文档看板：写好了给用户看的文档就放上去',
-    '- `~/.local/bin/tw alarm` / `add <时间> "要做什么" [--daily|--weekdays|--days 1,3,5]` / `add --every 30m "要做什么"` / `del <编号>` — 定时任务：到时间自动给你发消息',
+    '- `~/.local/bin/tw alarm` / `add <时间> "要做什么" [--daily|--weekdays|--days 1,3,5]` / `add --every 30m "要做什么"` / `del <编号>` — 定时任务：到时间，或遇到 API 错误（--on-error）、额度变化（--quota）时自动给你发消息',
     '- `~/.local/bin/tw report --title "标题" "进展内容"` — 向用户发送重要阶段汇报或决策请求（会弹窗提醒用户）',
   ];
 
@@ -2203,7 +2205,7 @@ export function tellAlarms() {
     const sess = lead?.session_id ? q.sessionById.get(lead.session_id) : undefined;
     if (!lead || !sess) continue;
     const was = toldTo(lead, briefOf(proj, lead, members));
-    const news = Object.entries({ alarm: ALARMS, every: EVERY }).filter(([k, v]) => was[k] !== v);
+    const news = Object.entries({ alarm: ALARMS, every: EVERY, cond: ON_COND }).filter(([k, v]) => was[k] !== v);
     if (!news.length) continue;
     try {
       void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` }, sess.name, `新功能，知道就行，不用回复：\n${news.map(([, v]) => v).join('\n')}`));

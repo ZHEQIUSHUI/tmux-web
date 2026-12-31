@@ -219,6 +219,10 @@ export interface ProjectAlarmRow {
   every_min: number;
   /** 1: with the state of the team and its open tasks; not sent while there are none */
   patrol: number;
+  /** when something happens instead of at a time (JSON, AlarmCond in project-alarms.ts); empty: at a time */
+  cond: string;
+  /** what of it is so already, for it to go off only when it begins; '' not looked at yet */
+  cond_state: string;
   /** minutes ahead of UTC of the clock that is meant; null: this server's */
   utc_offset: number | null;
   next_at: number;
@@ -553,6 +557,8 @@ db.transaction(() => {
 })();
 addColumn('project_alarms', 'every_min', 'alter table project_alarms add column every_min integer not null default 0');
 addColumn('project_alarms', 'patrol', 'alter table project_alarms add column patrol integer not null default 0');
+addColumn('project_alarms', 'cond', "alter table project_alarms add column cond text not null default ''");
+addColumn('project_alarms', 'cond_state', "alter table project_alarms add column cond_state text not null default ''");
 // patrols were a setting of the member (patrol_min, no longer used): now they are on the board with the alarms
 db.transaction(() => {
   db.prepare(
@@ -766,18 +772,20 @@ export const q = {
   deleteProjectDoc: db.prepare('delete from project_docs where id = ? and project_id = ?'),
   projectAlarms: db.prepare<[number], ProjectAlarmRow>('select * from project_alarms where project_id = ? order by id'),
   projectAlarmById: db.prepare<[number, number], ProjectAlarmRow>('select * from project_alarms where id = ? and project_id = ?'),
-  dueAlarms: db.prepare<[number], ProjectAlarmRow>('select * from project_alarms where is_on = 1 and next_at <= ? order by next_at'),
+  dueAlarms: db.prepare<[number], ProjectAlarmRow>('select * from project_alarms where is_on = 1 and cond = \'\' and next_at <= ? order by next_at'),
+  condAlarms: db.prepare<[], ProjectAlarmRow>("select * from project_alarms where is_on = 1 and cond <> '' order by id"),
+  setCondState: db.prepare('update project_alarms set cond_state = ? where id = ?'),
   insertProjectAlarm: db.prepare(
-    `insert into project_alarms (project_id, member_id, text, time, days, every_min, patrol, utc_offset, next_at, set_by, created_at)
-     values (@project_id, @member_id, @text, @time, @days, @every_min, @patrol, @utc_offset, @next_at, @set_by, @created_at)`,
+    `insert into project_alarms (project_id, member_id, text, time, days, every_min, patrol, cond, utc_offset, next_at, set_by, created_at)
+     values (@project_id, @member_id, @text, @time, @days, @every_min, @patrol, @cond, @utc_offset, @next_at, @set_by, @created_at)`,
   ),
   updateProjectAlarm: db.prepare(
-    `update project_alarms set member_id = @member_id, text = @text, time = @time, days = @days, every_min = @every_min, patrol = @patrol, utc_offset = @utc_offset, next_at = @next_at,
+    `update project_alarms set member_id = @member_id, text = @text, time = @time, days = @days, every_min = @every_min, patrol = @patrol, cond = @cond, cond_state = @cond_state, utc_offset = @utc_offset, next_at = @next_at,
      is_on = @is_on, last_at = @last_at, last_err = @last_err where id = @id`,
   ),
   deleteProjectAlarm: db.prepare('delete from project_alarms where id = ? and project_id = ?'),
   /** once, and went off long ago */
-  dropOldAlarms: db.prepare("delete from project_alarms where is_on = 0 and days = '' and every_min = 0 and last_at > 0 and last_at < ?"),
+  dropOldAlarms: db.prepare("delete from project_alarms where is_on = 0 and days = '' and every_min = 0 and cond = '' and last_at > 0 and last_at < ?"),
   projectKv: db.prepare<[number], ProjectKvRow>('select * from project_kv where project_id = ? order by category, key'),
   projectKvByKey: db.prepare<[number, string], ProjectKvRow>('select * from project_kv where project_id = ? and lower(key) = lower(?)'),
   projectKvById: db.prepare<[number], ProjectKvRow>('select * from project_kv where id = ?'),

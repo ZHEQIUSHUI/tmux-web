@@ -103,9 +103,9 @@ async function fetchUsage(host: Host, target?: { socket: string; name: string })
   }
 }
 
-export function agyUsage(host: Host, target?: { socket: string; name: string }, force = false): Promise<AgyUsage> {
+export function agyUsage(host: Host, target?: { socket: string; name: string }, force = false, maxAge = TTL): Promise<AgyUsage> {
   const c = cache.get(host.row.id);
-  const ttl = c?.error ? ERROR_TTL : TTL;
+  const ttl = c?.error ? ERROR_TTL : maxAge;
   if (!force && c && Date.now() - c.at < ttl) return c.p;
   const entry = { at: Date.now(), error: false, p: null as unknown as Promise<AgyUsage> };
   entry.p = fetchUsage(host, target).then((res) => {

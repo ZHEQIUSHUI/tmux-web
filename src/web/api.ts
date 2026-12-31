@@ -271,6 +271,9 @@ export interface JumpTarget {
   nonce: number;
 }
 
+export type AlarmCond =
+  | { kind: 'error'; memberId: number }
+  | { kind: 'quota'; agent: 'claude' | 'codex' | 'agy'; window: '' | '5h' | 'week'; op: 'below' | 'above'; pct: number };
 /** Sends a member something to do at a time of day or every so often; as in src/server/project-alarms.ts. */
 export interface ProjectAlarm {
   id: number;
@@ -281,6 +284,8 @@ export interface ProjectAlarm {
   days: string;
   every: number;
   patrol: boolean;
+  cond: AlarmCond | null;
+  now: string;
   nextAt: number;
   on: boolean;
   by: string;
