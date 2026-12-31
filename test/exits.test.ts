@@ -26,8 +26,8 @@ async function until(what: string, ok: () => boolean) {
 
 fs.mkdirSync(path.join(HOME, 'bin'), { recursive: true });
 fs.writeFileSync(path.join(HOME, '.bash_profile'), `export PATH="${HOME}/bin:$PATH"\n[ -e "$HOME/slow" ] && /bin/sleep 3\n`);
-// draws its box and stays; "/exit" ends it as a person would
-fs.writeFileSync(path.join(HOME, 'bin/claude'), `#!/bin/bash\nprintf '%s\\n' '────────────────────' '❯ ' '────────────────────' '  esc to cancel'\nwhile :; do read -r -t 0.1 l; [[ $l == *"/exit"* ]] && exit 0; done\n`, { mode: 0o755 });
+// draws its box and stays, what is typed isn't echoed (as with the real ones); "/exit" ends it as a person would
+fs.writeFileSync(path.join(HOME, 'bin/claude'), `#!/bin/bash\nstty -echo\nprintf '%s\\n' '────────────────────' '❯ ' '────────────────────' '  esc to cancel'\nwhile :; do read -r -t 0.1 l; [[ $l == *"/exit"* ]] && exit 0; done\n`, { mode: 0o755 });
 const hostId = Number(db.prepare("insert into hosts (name, kind, address, ssh_user, created_at) values ('机器', 'local', 'localhost', '', 1)").run().lastInsertRowid);
 const user = q.userById.get(Number(db.prepare("insert into users (username, password_hash, created_at) values ('ex', 'x', 1)").run().lastInsertRowid))!;
 const seen: Notice[] = [];
