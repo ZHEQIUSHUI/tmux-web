@@ -495,18 +495,20 @@ export function SessionSettings({ me, session, folders, onClose, onAlarms, onMem
   };
   const restart = async () => {
     const cleanArgs = session.agent !== 'bash' ? whole(args) : undefined;
-    const canInPlace = session.adopted && (session.agent === 'claude' || session.agent === 'agy') && session.status !== 'dead' && session.status !== 'offline';
+    // only the agent: its tmux session, and what can be scrolled back to there, stay
+    const canInPlace = (session.agent === 'claude' || session.agent === 'agy') && session.status !== 'dead' && session.status !== 'offline';
     if (canInPlace) {
       setBusy(true);
       setErr('');
       try {
         if (await restartAgent(session, session.status, cleanArgs)) onClose();
+        return;
       } catch (e: any) {
-        setErr(e.message);
+        // 404: it isn't running there, so all of it has to be started again
+        if (e.status !== 404) return setErr(e.message);
       } finally {
         setBusy(false);
       }
-      return;
     }
     if (
       !confirm(
@@ -692,7 +694,7 @@ export function SessionSettings({ me, session, folders, onClose, onAlarms, onMem
                 class={argsChanged ? 'primary' : ''}
                 disabled={busy}
                 onClick={restart}
-                title={session.adopted ? '保留原 tmux，按当前启动参数重启并继续对话' : '按当前启动参数重启会话并自动恢复当前对话'}
+                title="按当前启动参数重启，对话会接着继续"
               >
                 {busy ? '重启中…' : argsChanged ? '保存并重启生效' : '重启会话'}
               </button>
@@ -1088,6 +1090,8 @@ interface ArgPreset {
   /** what is added to the command line */
   arg: string;
   label: string;
+  /** another way to write the same */
+  same?: string;
   /** presets in the same group exclude each other */
   group?: string;
   danger?: boolean;
@@ -1116,8 +1120,7 @@ const ARG_PRESETS: Partial<Record<keyof typeof AGENT_LABEL, ArgPreset[]>> = {
     { arg: '--disallowedTools Agent,Task,Workflow', label: NO_SUB },
   ],
   codex: [
-    { arg: '--yolo', label: 'YOLO（跳过确认）', group: 'perm', danger: true },
-    { arg: '--dangerously-bypass-approvals-and-sandbox', label: '跳过确认和沙箱', group: 'perm', danger: true },
+    { arg: '--yolo', same: '--dangerously-bypass-approvals-and-sandbox', label: '跳过确认和沙箱', group: 'perm', danger: true },
     { arg: '-s workspace-write', label: '可写工作区沙箱', group: 'perm' },
     { arg: '--search', label: '联网搜索' },
     { arg: '--disable multi_agent --disable multi_agent_v2', label: NO_SUB },
@@ -1142,8 +1145,9 @@ const norm1 = (s: string) => ` ${s.trim().replace(/\s+/g, ' ')} `;
 
 /** Toggle chips for common options; they edit the same text the input shows. */
 function ArgPresets({ presets, args, onChange }: { presets: ArgPreset[]; args: string; onChange: (s: string) => void }) {
-  const has = (p: ArgPreset) => norm1(args).includes(` ${p.arg} `);
-  const remove = (text: string, p: ArgPreset) => norm1(text).replace(` ${p.arg} `, ' ');
+  const ways = (p: ArgPreset) => (p.same ? [p.arg, p.same] : [p.arg]);
+  const has = (p: ArgPreset) => ways(p).some((w) => norm1(args).includes(` ${w} `));
+  const remove = (text: string, p: ArgPreset) => ways(p).reduce((t, w) => norm1(t).replace(` ${w} `, ' '), text);
   const toggle = (p: ArgPreset) => {
     let text = args;
     if (has(p)) text = remove(text, p);

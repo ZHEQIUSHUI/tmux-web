@@ -737,7 +737,6 @@ export function ClaudePanel(props: {
   onClose: () => void;
   run: (cmd: string) => void;
   sendKeys: (k: string[]) => void;
-  onRestart: () => void;
 }) {
   const { st } = props;
   const [peers, setPeers] = useState<{ name: string; myName: string }[]>([]);
@@ -851,7 +850,6 @@ export function ClaudePanel(props: {
           <div class="cp-actions">
             {isAgy ? (
               <>
-                <button onClick={act('/usage')}>用量 /usage</button>
                 <button onClick={act('/conversations')}>历史对话 /conversations</button>
                 <button onClick={act('/artifact')}>产物 /artifact</button>
                 <button onClick={act('/mcp')}>MCP /mcp</button>
@@ -863,7 +861,6 @@ export function ClaudePanel(props: {
             ) : isCodex ? (
               <>
                 <button onClick={act('/status')}>状态 /status</button>
-                <button onClick={act('/permissions')}>权限 /permissions</button>
                 <button onClick={act('/diff')}>代码变更 /diff</button>
                 <button onClick={act('/review')}>代码审查 /review</button>
                 <button onClick={act('/compact', '压缩上下文？Codex 会把之前的对话总结成摘要，释放空间。')}>压缩上下文 /compact</button>
@@ -873,24 +870,12 @@ export function ClaudePanel(props: {
             ) : (
               <>
                 <button onClick={act('/rewind')}>撤回 /rewind</button>
-                <button onClick={act('/usage')}>用量 /usage</button>
                 <button onClick={act('/permissions')}>权限规则 /permissions</button>
                 <button onClick={act('/compact', '压缩上下文？Claude 会把之前的对话总结成摘要，释放空间。')}>压缩上下文 /compact</button>
                 <button onClick={act('/clear', '清空对话、开始新会话？之前的对话仍可通过「从历史会话继续」找回。')}>清空对话 /clear</button>
                 <button onClick={act('/status')}>状态 /status</button>
                 <button onClick={act('/config')}>设置 /config</button>
               </>
-            )}
-            {!isCodex && (
-              <button
-                class="wide"
-                onClick={() => {
-                  props.onClose();
-                  props.onRestart();
-                }}
-              >
-                重启 {label}（更新版本后用，对话会接着继续）
-              </button>
             )}
           </div>
         )}
@@ -2038,7 +2023,6 @@ export function ChatView({
           onClose={() => setPanel(false)}
           run={runCommand}
           sendKeys={sendKeys}
-          onRestart={restartClaude}
         />
       )}
       {search && <ChatSearch sid={id} onQuery={setQuery} onPick={jump} onClose={() => onSearchClose?.()} />}

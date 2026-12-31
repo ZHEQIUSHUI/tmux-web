@@ -96,6 +96,8 @@ const PAGES: Shot[] = [
   { name: '会话设置', hash: '#/s/1', go: async (t) => (await t.see('.msg table'), await t.click('设置', '.pane-head'), await t.see('.overlay form')) },
   { name: 'Claude 状态面板', hash: '#/s/1', go: async (t) => (await t.see('.cbar-quota'), await t.eval(`document.querySelector('.cbar-main').click()`), await t.see('.cp-usage')) },
   { name: 'AGY 状态面板', hash: '#/s/3', go: async (t) => (await t.see('.cbar-quota'), await t.eval(`document.querySelector('.cbar-main').click()`), await t.see('.cp-usage')) },
+  { name: 'Codex 状态面板', hash: '#/s/2', go: async (t) => (await t.see('.cbar-main'), await t.eval(`document.querySelector('.cbar-main').click()`), await t.see('.cp-actions')) },
+  { name: 'Codex 会话设置', hash: '#/s/2', go: async (t) => (await t.see('.cbar-main'), await t.click('设置', '.pane-head'), await t.see('.arg-presets')) },
   { name: '文件', hash: '#/s/1', go: async (t) => (await t.click('文件', '.pane-head'), await t.click('checkout.tsx'), await t.see('.pane pre, .pane code')) },
   { name: '项目看板', dark: true, go: openProject },
   { name: '看完整的项目目标', go: async (t) => (await openProject(t), await t.see('.stand-aim'), await t.eval(`document.querySelector('.stand-aim').click()`), await t.see('.stand-aim[aria-expanded=true]')) },

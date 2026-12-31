@@ -394,7 +394,8 @@ route('POST', '/_tw/api/sessions/:id/restart-agent', async (req, res, [id]) => {
     await live.restartAgent(!!b.force, args);
   } catch (e: any) {
     // 409: background tasks are running; repeat with {"force": true} to restart anyway
-    throw new HttpError(e.code === 'BACKGROUND' ? 409 : 400, e.message);
+    // 404: it isn't running in the pane
+    throw e instanceof HttpError ? e : new HttpError(e.code === 'BACKGROUND' ? 409 : 400, e.message);
   }
   sendJson(req, res, 200, { ok: true });
 });

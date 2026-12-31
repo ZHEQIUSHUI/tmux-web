@@ -709,12 +709,15 @@ export class LiveSession extends EventEmitter {
     if (this.background && !force) throw Object.assign(new Error(`会话有后台任务在运行（${this.background}），重启会结束它们`), { code: 'BACKGROUND' });
     const host = this.host;
     if (!host || !this.stream) throw new Error('会话未连接');
-    if (newArgs !== undefined) {
-      const cleaned = newArgs.replace(/[\r\n]/g, ' ').trim().slice(0, 500);
-      db.prepare('update sessions set args = ? where id = ?').run(cleaned, this.row.id);
-      this.row.args = cleaned;
-      hub.emit('list');
-    }
+    // once it is known to run here: if it doesn't, nothing has changed
+    const keepArgs = () => {
+      if (newArgs !== undefined) {
+        const cleaned = newArgs.replace(/[\r\n]/g, ' ').trim().slice(0, 500);
+        db.prepare('update sessions set args = ? where id = ?').run(cleaned, this.row.id);
+        this.row.args = cleaned;
+        hub.emit('list');
+      }
+    };
     const t = this.target;
     if (this.row.agent === 'agy') {
       const out = await host.shText(
@@ -731,7 +734,8 @@ export class LiveSession extends EventEmitter {
           `kill -0 "$cp" 2>/dev/null && kill -KILL "$cp"; true`,
         [t.socket, t.name],
       );
-      if (out.startsWith('NOAGY')) throw new Error('窗格里没有在运行的 agy');
+      if (out.startsWith('NOAGY')) throw new HttpError(404, '窗格里没有在运行的 agy');
+      keepArgs();
       const [sidLine, , ...argv] = out.split('\n').filter((l, i) => i === 0 || l !== '');
       const sid = sidLine.replace(/^SID\s*/, '').trim() || this.row.agent_session_id;
       const keep: string[] = [];
@@ -748,7 +752,7 @@ export class LiveSession extends EventEmitter {
       }
       const pick = sid && /^[0-9a-f-]{36}$/.test(sid) ? ['--conversation', sid] : [];
       const baseCmd = ['agy', ...pick, ...keep].map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : shq(a))).join(' ');
-      const extra = newArgs !== undefined ? this.row.args.trim() : '';
+      const extra = newArgs !== undefined ? this.row.args.trim() || (this.row.adopted ? '' : config.agyArgs.trim()) : '';
       const cmd = extra ? `${baseCmd} ${extra}` : baseCmd;
       if (sid && sid !== this.row.agent_session_id) {
         q.setTranscript.run(sid, null, this.row.id);
@@ -781,7 +785,8 @@ export class LiveSession extends EventEmitter {
         `kill -0 "$cp" 2>/dev/null && kill -KILL "$cp"; true`,
       [t.socket, t.name],
     );
-    if (out.startsWith('NOCLAUDE')) throw new Error('窗格里没有在运行的 claude');
+    if (out.startsWith('NOCLAUDE')) throw new HttpError(404, '窗格里没有在运行的 claude');
+    keepArgs();
     const [sidLine, , ...argv] = out.split('\n').filter((l, i) => i === 0 || l !== '');
     const sid = sidLine.replace(/^SID\s*/, '').trim() || this.row.agent_session_id;
     // keep the user's options, drop the ones that pick a conversation

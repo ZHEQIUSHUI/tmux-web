@@ -22,7 +22,7 @@
 | DELETE | `sessions/:id` | 删除（导入的 tmux 会话只是取消接管，原会话不会被关掉）。机器连不上时返回 409（`code: "delete-pending"`）：没删掉，会话留在列表里（`deleting` 写着原因），机器恢复后自动接着删，那时目录里有没提交的改动就保留。`?recordOnly=1`：对没删掉的会话只移除记录，那台机器上的 agent 要自己去关 |
 | POST | `sessions/:id/keep` | 取消还没做完的删除，变回普通会话 |
 | POST | `sessions/:id/restart` | 重建整个 tmux 会话（导入的会话会迁移进 Banyan） |
-| POST | `sessions/:id/restart-agent` | 只重启 claude 或 agy 进程并接着原来的对话。有后台任务在跑时返回 409，带 `{force: true}` 可以强制重启。进程重新起来后才返回 |
+| POST | `sessions/:id/restart-agent` | 只重启 claude 或 agy 进程并接着原来的对话。有后台任务在跑时返回 409，带 `{force: true}` 可以强制重启；窗格里没有在跑时返回 404（改用 `restart`）。进程重新起来后才返回 |
 
 会话字段：`id, name, agent, cwd, hostId, host, owner, note, folderId, groupId, share, adopted, tmux, access ("view"|"control"), status, activityAt, title`。
 
