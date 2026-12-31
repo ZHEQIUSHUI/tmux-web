@@ -98,7 +98,9 @@ test('app releases: what goes into a package counts, wherever it is; what does n
     ['android/app/src/test/a.kt', []],
     ['.github/workflows/apps.yml', []],
     ['src/web/a.ts', []],
-    ['src/web/public/icon-512.png', ['mac', 'windows']],
+    // the apps have their own icons (scripts/icons.mjs writes them all)
+    ['src/web/public/icon-512.png', []],
+    ['windows/app.ico', ['windows']],
     ['mac/ThirdParty/L', IDS],
     ['LICENSE', ['windows']],
     ['windows/src/新 文件.cs', ['windows']],
@@ -122,8 +124,8 @@ test('app releases: every file the build scripts take from outside the app is wa
     android: refs('android/app/build.gradle.kts', /rootProject\.file\("(\.\.\/[\w./-]+)"\)/g, 'android'),
   };
   // the ones known now: the search above finds them
-  assert.ok(used.mac.includes('src/web/public/icon-512.png') && used.mac.includes('app-scene/scene.html'));
-  assert.ok(used.windows.includes('src/web/public/icon-192.png') && used.windows.includes('LICENSE') && used.windows.includes('mac/ThirdParty/EasyTier-LICENSE'));
+  assert.ok(used.mac.includes('app-scene/scene.html'));
+  assert.ok(used.windows.includes('LICENSE') && used.windows.includes('mac/ThirdParty/EasyTier-LICENSE'));
   assert.ok(used.android.includes('mac/ThirdParty') && used.android.includes('app-scene'));
   const trigger = fs.readFileSync('.github/workflows/apps.yml', 'utf8').match(/^ {4}paths: \[(.*)\]$/m)![1].split(',').map((s) => s.trim().slice(1, -1));
   for (const id of IDS)

@@ -9,7 +9,7 @@ on:
     branches: [main]
     # only when to look; what to build is worked out in "plan" (a change to this file builds nothing by
     # itself, but makes up for a build that failed)
-    paths: ['mac/**', 'android/**', 'app-scene/**', 'windows/**', 'src/web/public/icon-*.png', 'LICENSE', 'scripts/app-release.mjs', '.github/workflows/apps.yml']
+    paths: ['mac/**', 'android/**', 'app-scene/**', 'windows/**', 'LICENSE', 'scripts/app-release.mjs', '.github/workflows/apps.yml']
   workflow_dispatch:
     inputs:
       mac: { description: 重编 Mac, type: boolean, default: false }

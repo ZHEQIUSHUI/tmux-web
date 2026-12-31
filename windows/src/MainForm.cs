@@ -83,7 +83,7 @@ namespace TmuxWeb
       SystemEvents.UserPreferenceChanged += (s, e) => { if (IsHandleCreated) BeginInvoke((Action)ApplyTheme); };
       HandleCreated += (s, e) => ApplyTheme();
 
-      tray.Icon = Icon;
+      tray.Icon = new Icon(Icon, SystemInformation.SmallIconSize);
       tray.Text = "Banyan";
       tray.Visible = true;
       tray.DoubleClick += (s, e) => BringBack();

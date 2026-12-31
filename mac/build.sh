@@ -45,16 +45,8 @@ fetch_easytier x86_64 "easytier-macos-x86_64-v$EASYTIER_VERSION.zip" "89fc28a6e6
 cp ThirdParty/EasyTier-LICENSE "$APP/Contents/Resources/EasyTier/EasyTier-LICENSE"
 cp THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/EasyTier/THIRD_PARTY_NOTICES.md"
 
-# the icon, from the web page's
-ICON=../src/web/public/icon-512.png
-if [ -f "$ICON" ]; then
-  SET=build/AppIcon.iconset && mkdir -p "$SET"
-  for s in 16 32 128 256 512; do
-    sips -z $s $s "$ICON" --out "$SET/icon_${s}x${s}.png" >/dev/null
-    d=$((s * 2)); [ $d -le 512 ] && sips -z $d $d "$ICON" --out "$SET/icon_${s}x${s}@2x.png" >/dev/null
-  done
-  iconutil -c icns "$SET" -o "$APP/Contents/Resources/AppIcon.icns" && rm -rf "$SET"
-fi
+# the icon (made by scripts/icons.mjs, committed)
+iconutil -c icns AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 
 # The app is called Banyan, but the bundle stays tmux-web.app: installed versions update by that name.
 # Finder, Launchpad and the Dock show the localized name instead of the file's, as long as

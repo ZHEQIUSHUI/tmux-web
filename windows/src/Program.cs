@@ -46,11 +46,12 @@ namespace TmuxWeb
       return 0;
     }
 
+    /// every size of it: a window's title bar and the taskbar each take their own
     public static Icon AppIcon
     {
       get
       {
-        try { return Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { return SystemIcons.Application; }
+        try { using (var s = typeof(Program).Assembly.GetManifestResourceStream("app.ico")) return new Icon(s); } catch { return SystemIcons.Application; }
       }
     }
   }

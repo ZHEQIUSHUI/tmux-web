@@ -21,7 +21,7 @@ export const APPS = {
   mac: {
     label: 'Mac',
     file: 'tmux-web-mac.zip',
-    paths: ['mac', 'app-scene', 'src/web/public/icon-512.png', '!mac/README.md', '!mac/.gitignore', '!mac/Tests'],
+    paths: ['mac', 'app-scene', '!mac/README.md', '!mac/.gitignore', '!mac/Tests'],
   },
   android: {
     label: '安卓',
@@ -31,7 +31,7 @@ export const APPS = {
   windows: {
     label: 'Windows',
     file: 'tmux-web-windows.zip',
-    paths: ['windows', 'app-scene', 'src/web/public/icon-192.png', 'src/web/public/icon-512.png', 'mac/ThirdParty', 'LICENSE', '!windows/README.md', '!windows/.gitignore'],
+    paths: ['windows', 'app-scene', 'mac/ThirdParty', 'LICENSE', '!windows/README.md', '!windows/.gitignore'],
   },
 };
 const IDS = Object.keys(APPS);

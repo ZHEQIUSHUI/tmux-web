@@ -668,7 +668,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
                 <p class="dim">加载中…</p>
               ) : (
                 <div class="empty-card">
-                  <img class="empty-logo" src="/_tw/icon-192.png" alt="" width="52" height="52" />
+                  <img class="empty-logo" src="/_tw/icon-192.png?v=df3da171" alt="" width="52" height="52" />
                   <h2>Banyan</h2>
                   <p class="dim">
                     {sessions.length

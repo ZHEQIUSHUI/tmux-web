@@ -313,7 +313,7 @@ object Notices {
 
   fun service(c: Context, text: String): Notification =
     Notification.Builder(c, CH_SERVICE)
-      .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+      .setSmallIcon(R.drawable.ic_notification)
       .setContentTitle("Banyan")
       .setContentText(text)
       .setOngoing(true)
@@ -325,7 +325,7 @@ object Notices {
     val sid = n.optInt("sessionId", -1)
     val session = n.optString("session")
     val b = Notification.Builder(c, CH_ALERTS)
-      .setSmallIcon(android.R.drawable.ic_dialog_info)
+      .setSmallIcon(R.drawable.ic_notification)
       .setContentTitle(n.optString("title", "Banyan"))
       .setContentText(n.optString("text"))
       .setStyle(Notification.BigTextStyle().bigText(n.optString("text")))

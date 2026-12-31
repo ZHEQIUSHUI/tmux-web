@@ -67,34 +67,8 @@ if (-not (Test-Path (Join-Path $et 'easytier-core.exe'))) {
   }
 }
 
-# ---- the icon, from the web page's (PNG entries in one .ico)
-Add-Type -AssemblyName System.Drawing
-$png = Join-Path $PSScriptRoot '..\src\web\public\icon-512.png'
-$ico = Join-Path $cache 'app.ico'
-$src = [System.Drawing.Image]::FromFile((Resolve-Path $png))
-$sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
-$imgs = foreach ($s in $sizes) {
-  $bmp = New-Object System.Drawing.Bitmap $s, $s
-  $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $g.InterpolationMode = 'HighQualityBicubic'; $g.SmoothingMode = 'HighQuality'; $g.PixelOffsetMode = 'HighQuality'
-  $g.DrawImage($src, 0, 0, $s, $s); $g.Dispose()
-  $ms = New-Object System.IO.MemoryStream
-  $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
-  , $ms.ToArray()
-}
-$src.Dispose()
-$fs = [System.IO.File]::Create($ico)
-$w = New-Object System.IO.BinaryWriter $fs
-$w.Write([UInt16]0); $w.Write([UInt16]1); $w.Write([UInt16]$sizes.Count)
-$offset = 6 + 16 * $sizes.Count
-for ($i = 0; $i -lt $sizes.Count; $i++) {
-  $s = $sizes[$i]; $b = if ($s -ge 256) { 0 } else { $s }
-  $w.Write([byte]$b); $w.Write([byte]$b); $w.Write([byte]0); $w.Write([byte]0)
-  $w.Write([UInt16]1); $w.Write([UInt16]32); $w.Write([UInt32]$imgs[$i].Length); $w.Write([UInt32]$offset)
-  $offset += $imgs[$i].Length
-}
-foreach ($d in $imgs) { $w.Write($d) }
-$w.Close()
+# ---- the icon (made by scripts/icons.mjs, committed)
+$ico = Join-Path $PSScriptRoot 'app.ico'
 
 # ---- version, manifest
 $num = ($Version -split '\.' | ForEach-Object { [int]$_ % 65535 }) -join '.'
@@ -119,7 +93,7 @@ $refs += "/r:$(Join-Path $wv 'lib\net462\Microsoft.Web.WebView2.Core.dll')"
 $refs += "/r:$(Join-Path $wv 'lib\net462\Microsoft.Web.WebView2.WinForms.dll')"
 $sources = @(Get-ChildItem (Join-Path $PSScriptRoot 'src') -Filter *.cs | ForEach-Object FullName) + (Join-Path $cache 'Version.cs')
 & $csc /nologo /noconfig /nostdlib- /target:winexe /platform:anycpu /optimize+ /langversion:latest /utf8output /codepage:65001 `
-  /warn:4 /nowarn:1591 "/out:$(Join-Path $app 'tmux-web.exe')" "/win32icon:$ico" "/win32manifest:$(Join-Path $PSScriptRoot 'app.manifest')" `
+  /warn:4 /nowarn:1591 "/out:$(Join-Path $app 'tmux-web.exe')" "/win32icon:$ico" "/resource:$ico,app.ico" "/win32manifest:$(Join-Path $PSScriptRoot 'app.manifest')" `
   $refs $sources
 if ($LASTEXITCODE -ne 0) { throw "compile failed" }
 
@@ -134,7 +108,6 @@ foreach ($rid in 'win-x64', 'win-arm64', 'win-x86') {
 Copy-Item -Recurse (Join-Path $PSScriptRoot 'ui') (Join-Path $app 'ui')
 # the tree under the server list (made by the web build, committed)
 Copy-Item (Join-Path $PSScriptRoot '..\app-scene\scene.html') (Join-Path $app 'ui')
-Copy-Item (Join-Path $PSScriptRoot '..\src\web\public\icon-192.png') (Join-Path $app 'ui\icon.png')
 New-Item -ItemType Directory -Force (Join-Path $app 'EasyTier') | Out-Null
 Copy-Item (Join-Path $et '*') (Join-Path $app 'EasyTier')
 Copy-Item (Join-Path $PSScriptRoot '..\mac\ThirdParty\EasyTier-LICENSE') (Join-Path $app 'EasyTier\LICENSE.txt')
