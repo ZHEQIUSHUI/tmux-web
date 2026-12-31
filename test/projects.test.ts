@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { db, freeName, q, type UserRow } from '../src/server/db.js';
 import { holdUp, nextBatch, send as sendMail } from '../src/server/mail.js';
-import { addProjectDoc, agentDoc, listProjectDocs, readProjectDoc, removeProjectDoc } from '../src/server/project-docs.js';
+import { addProjectDoc, agentDoc, checkUpload, listProjectDocs, projectDocScope, removeProjectDoc, uploadName, uploadProjectDoc } from '../src/server/project-docs.js';
 import { addProjectAlarm, agentAlarm, listProjectAlarms, nextTime, parseWhen, removeProjectAlarm, runAlarms, runConditions, updateProjectAlarm } from '../src/server/project-alarms.js';
 import { TW_SCRIPT } from '../src/server/mail-cli.js';
 import { notices, type Notice } from '../src/server/notify.js';
@@ -1115,8 +1115,10 @@ test('the document board: what is in .tw-project by itself, others by path, and 
     docs = await addProjectDoc(user, d.id, { path: './docs/方案.md', note: '先看这个' });
     const plan = docs.find((x) => x.id !== null)!;
     assert.deepEqual([plan.where, plan.title, plan.note, plan.by, plan.missing], ['docs/方案.md', '方案', '先看这个', '用户', false]);
-    assert.deepEqual(await readProjectDoc(user, d.id, plan.path), { text: '# 方案\n内容', cut: false });
-    for (const f of ['secret.txt', '.tw-project/VAULT.md', '../x', '/etc/passwd']) await assert.rejects(() => readProjectDoc(user, d.id, path.resolve(workDir, f)), /不在看板上/);
+    assert.equal((await projectDocScope(user, d.id, plan.path)).cwd, workDir);
+    await projectDocScope(user, d.id, path.join(workDir, '.tw-project/性能 记录.md'));
+    await assert.rejects(() => projectDocScope(makeUser(), d.id, plan.path), /无权/);
+    for (const f of ['secret.txt', '.tw-project/VAULT.md', '.tw-project/BOARD.md', '../x', '/etc/passwd', 'docs/../secret.txt']) await assert.rejects(() => projectDocScope(user, d.id, path.resolve(workDir, f)), /不在看板上/);
     await assert.rejects(() => addProjectDoc(user, d.id, { path: 'none.md' }), /没有找到文件/);
     await assert.rejects(() => addProjectDoc(user, d.id, { path: '.tw-project/VAULT.md' }), /别的看板/);
     await assert.rejects(() => addProjectDoc(user, d.id, { path: 'docs' }), /没有找到文件/);
@@ -1130,9 +1132,9 @@ test('the document board: what is in .tw-project by itself, others by path, and 
     fs.rmSync(path.join(workDir, 'docs/方案.md'));
     docs = await listProjectDocs(user, d.id);
     assert.equal(docs.at(-1)!.missing, true);
-    await assert.rejects(() => readProjectDoc(user, d.id, plan.path), /文件不在了/);
     await agentDoc(info, 'del', { path: 'docs/方案.md' });
-    assert.throws(() => removeProjectDoc(user, d.id, plan.id!), /不在看板上/);
+    await assert.rejects(() => removeProjectDoc(user, d.id, plan.id!), /不在看板上/);
+    await assert.rejects(() => projectDocScope(user, d.id, plan.path), /不在看板上/);
     assert.equal((await listProjectDocs(user, d.id)).length, 1);
     const told = (n: number) => (db.prepare('select text from agent_mail where to_id = ?').get(d.members[n].sessionId) as { text: string }).text;
     assert.match(told(1), /文档看板由你维护/);
@@ -1411,6 +1413,84 @@ test('alarms: the lead sets them for anybody, others for themselves; each goes o
     tellAlarms();
     tellAlarms();
     assert.equal(told(), 1);
+  } finally {
+    setProjectSessionOpsForTest();
+    await docsSettled();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('uploads: plain names only, into .tw-project/docs, nothing overwritten unasked, and only those can be deleted', async () => {
+  assert.equal(uploadName('../../etc/passwd'), 'passwd');
+  assert.equal(uploadName('C:\\Users\\x\\报告 终稿.docx'), '报告 终稿.docx');
+  assert.equal(uploadName('..'), 'file');
+  assert.equal(uploadName('.bashrc'), 'bashrc');
+  assert.equal(uploadName('a\n\tb\0:*?"<>|.txt'), 'ab_______.txt');
+  assert.equal(uploadName('e\u0301.png'), '\u00e9.png', 'as other systems write it, not as macOS does');
+  assert.equal(uploadName('照\u202egnp.exe'), '照gnp.exe');
+  const long = uploadName('长'.repeat(300) + '.xlsx');
+  assert.ok(Buffer.byteLength(long) <= 200 && long.endsWith('长.xlsx'));
+
+  installMockSessions();
+  const user = makeUser();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "tw up'load-"));
+  const dir = path.join(workDir, '.tw-project/docs');
+  const read = (f: string) => fs.readFileSync(path.join(dir, f), 'utf8');
+  const up = (name: string, text: string, same: '' | 'replace' | 'keep' = '', who = user) => uploadProjectDoc(who, d.id, name, Buffer.from(text), same);
+  const d = await createProject(user, { name: '上传', hostId: localHostId, cwd: workDir, members: [{ roleKey: 'pm', roleTitle: '经理', agent: 'claude' }] });
+  try {
+    await docsSettled();
+    const mails = () => (db.prepare('select count(*) n from agent_mail').get() as { n: number }).n;
+    const before = mails();
+    assert.deepEqual(await checkUpload(user, d.id, '../图 $(id)`x`.png'), { name: '图 $(id)`x`.png', exists: false });
+    const first = await up('../图 $(id)`x`.png', 'one');
+    assert.equal(first.path, path.join(dir, '图 $(id)`x`.png'));
+    assert.equal(read('图 $(id)`x`.png'), 'one');
+    assert.deepEqual(first.docs.map((x) => [x.title, x.uploaded]), [['图 $(id)`x`.png', true]], 'a picture too, without anyone putting it there');
+    assert.equal(read('.gitignore'), '*\n');
+    assert.equal(mails(), before, 'nobody is told');
+
+    // the same name again
+    await up('a.tar.gz', '1');
+    assert.equal((await checkUpload(user, d.id, 'a.tar.gz')).exists, true);
+    await assert.rejects(() => up('a.tar.gz', '2'), (e: any) => e.status === 409);
+    assert.equal(read('a.tar.gz'), '1');
+    assert.equal((await up('a.tar.gz', '2', 'keep')).path, path.join(dir, 'a.tar-2.gz'));
+    await up('a.tar.gz', '3', 'keep');
+    assert.deepEqual([read('a.tar.gz'), read('a.tar-2.gz'), read('a.tar-3.gz')], ['1', '2', '3']);
+    const rows = (await up('a.tar.gz', '4', 'replace')).docs;
+    assert.equal(read('a.tar.gz'), '4');
+    assert.equal(rows.filter((x) => x.path.endsWith('/a.tar.gz')).length, 1);
+    fs.mkdirSync(path.join(dir, 'sub'));
+    await assert.rejects(() => up('sub', 'x'), /同名/);
+    await assert.rejects(() => up('sub', 'x', 'replace'));
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'sub')), []);
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => f.startsWith('.up')), [], 'nothing half done is left');
+
+    // other people, and other files
+    const stranger = makeUser();
+    await assert.rejects(() => up('x.txt', 'x', '', stranger), /无权/);
+    await assert.rejects(() => checkUpload(stranger, d.id, 'x.txt'), /无权/);
+    await assert.rejects(() => removeProjectDoc(stranger, d.id, rows[0].id!, true), /无权/);
+    fs.writeFileSync(path.join(workDir, 'mine.md'), 'keep me');
+    const mine = (await addProjectDoc(user, d.id, { path: 'mine.md' })).find((x) => x.where === 'mine.md')!;
+    assert.equal(mine.uploaded, false);
+    await assert.rejects(() => removeProjectDoc(user, d.id, mine.id!, true), /只能删除在这里上传/);
+    assert.ok(fs.existsSync(path.join(workDir, 'mine.md')));
+    db.prepare('update project_docs set added_by = ? where id = ?').run('用户上传', mine.id);
+    await assert.rejects(() => removeProjectDoc(user, d.id, mine.id!, true), /只能删除在这里上传/, 'outside the folder, whatever the row says');
+    assert.ok(fs.existsSync(path.join(workDir, 'mine.md')));
+    const gone = rows.find((x) => x.path.endsWith('/a.tar.gz'))!;
+    await removeProjectDoc(user, d.id, gone.id!, true);
+    assert.ok(!fs.existsSync(gone.path));
+
+    // the folder is a link to somewhere else
+    fs.rmSync(dir, { recursive: true });
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-else-'));
+    fs.symlinkSync(elsewhere, dir);
+    await assert.rejects(() => up('x.txt', 'x'), /链接/);
+    assert.deepEqual(fs.readdirSync(elsewhere), []);
+    fs.rmSync(elsewhere, { recursive: true });
   } finally {
     setProjectSessionOpsForTest();
     await docsSettled();

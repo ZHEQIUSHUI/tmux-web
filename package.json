@@ -31,6 +31,7 @@
     "esbuild": "^0.28.2",
     "marked": "^18.0.14",
     "mermaid": "^11.17.2",
+    "pdfjs-dist": "^6.5.438",
     "preact": "^11.0.0",
     "typescript": "^7.0.2"
   }

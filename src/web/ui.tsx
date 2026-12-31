@@ -155,6 +155,11 @@ export const Icon = {
       <path d="M14 3v4h4" />
     </svg>
   ),
+  upload: () => (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 15V3M7 8l5-5 5 5M4 21h16" />
+    </svg>
+  ),
   download: () => (
     <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M12 3v12M7 10l5 5 5-5M4 21h16" />

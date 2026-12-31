@@ -20,6 +20,19 @@ const serverOptions = {
   logLevel: 'info',
 };
 
+/** `import url from 'worker:./file.ts'`: a worker, bundled by itself for the same browsers, loaded when it is used. */
+const workerFiles = {
+  name: 'worker',
+  setup(build) {
+    build.onResolve({ filter: /^worker:/ }, (a) => ({ path: 'worker.mjs', namespace: 'worker', pluginData: path.resolve(a.resolveDir, a.path.slice(7)) }));
+    build.onLoad({ filter: /.*/, namespace: 'worker' }, async (a) => {
+      const { target, minify } = webOptions;
+      const r = await esbuild.build({ entryPoints: [a.pluginData], bundle: true, format: 'esm', target, minify, write: false, metafile: true, logLevel: 'warning' });
+      return { contents: r.outputFiles[0].contents, loader: 'file', watchFiles: Object.keys(r.metafile.inputs).map((f) => path.resolve(f)) };
+    });
+  },
+};
+
 const webOptions = {
   entryPoints: { main: 'src/web/main.tsx' },
   outdir: path.join(webOut, '_tw', 'assets'),
@@ -36,6 +49,7 @@ const webOptions = {
   metafile: true,
   logLevel: 'info',
   legalComments: 'none',
+  plugins: [workerFiles],
 };
 
 function writeHtml(meta) {
@@ -60,7 +74,7 @@ function compressAll(dir) {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, ent.name);
     if (ent.isDirectory()) compressAll(p);
-    else if (/\.(js|css|html|svg|json)$/.test(ent.name)) {
+    else if (/\.(m?js|css|html|svg|json|wasm|ttf|pfb)$/.test(ent.name)) {
       const raw = fs.readFileSync(p);
       fs.writeFileSync(p + '.gz', zlib.gzipSync(raw, { level: 9 }));
       fs.writeFileSync(p + '.br', zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 } }));
@@ -74,7 +88,7 @@ function report() {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
       const p = path.join(dir, ent.name);
       if (ent.isDirectory()) walk(p);
-      else if (/\.(js|css|html)$/.test(ent.name) && fs.existsSync(p + '.br'))
+      else if (/\.(m?js|css|html)$/.test(ent.name) && fs.existsSync(p + '.br'))
         rows.push(`${path.relative(webOut, p).padEnd(40)} ${(fs.statSync(p).size / 1024).toFixed(1).padStart(7)} KB  br ${(fs.statSync(p + '.br').size / 1024).toFixed(1).padStart(6)} KB`);
     }
   };
@@ -99,6 +113,11 @@ for (const ent of fs.existsSync(assetsDir) ? fs.readdirSync(assetsDir) : []) {
 fs.mkdirSync(webOut, { recursive: true });
 // icons + manifest. Everything of ours lives under /_tw/ so proxied apps can use any other path.
 fs.cpSync('src/web/public', path.join(webOut, '_tw'), { recursive: true });
+// what pdf.js fetches for some PDFs only: Chinese character tables, standard fonts, picture decoders
+for (const d of ['cmaps', 'standard_fonts', 'iccs', 'wasm'])
+  fs.cpSync(path.join('node_modules/pdfjs-dist', d), path.join(webOut, '_tw', 'pdfjs', d), { recursive: true, filter: (f) => !/quickjs/i.test(f) });
+
+fs.cpSync('node_modules/pdfjs-dist/LICENSE', path.join(webOut, '_tw', 'pdfjs', 'LICENSE'));
 
 if (watch) {
   const webPlugin = {
@@ -108,7 +127,7 @@ if (watch) {
     },
   };
   const s = await esbuild.context(serverOptions);
-  const w = await esbuild.context({ ...webOptions, plugins: [webPlugin] });
+  const w = await esbuild.context({ ...webOptions, plugins: [workerFiles, webPlugin] });
   await Promise.all([s.watch(), w.watch()]);
 } else {
   await esbuild.build(serverOptions);

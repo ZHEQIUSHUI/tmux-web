@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { api } from './api';
 import { ago, copyText, store } from './lib';
-import { mediaKind, renderMarkdown, shown } from './markdown';
+import { decodeText, looksBinary, viewOf } from './doc-kind';
+import { renderMarkdown } from './markdown';
 import { formatDiffNotesPrompt, parseDiffLines, readDiffNotes, writeDiffNotes, type DiffLine, type DiffNote } from './diff-notes';
 import { PinchZoom } from './pinch';
+import { downloadHref, RichFile } from './rich-file';
 import { CopyBtn, Icon, Modal } from './ui';
 
 // File browser: a session's working directory (files tab) or a whole host (global browser). Read
@@ -60,7 +62,6 @@ type Doc = { kind: 'file'; path: string } | { kind: 'diff'; path: string; repoPa
 /** Where you were in each browser, kept while the page is open. */
 const places = new Map<string, { mode: 'files' | 'changes'; dir: string; doc: Doc | null }>();
 
-const IMAGE = /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i;
 const MARKDOWN = /\.(md|markdown|mdx)$/i;
 const CHUNK = 64 * 1024;
 
@@ -117,7 +118,7 @@ export function FilesView({ target }: { target: FilesTarget }) {
     copy: async (text: string) => flash((await copyText(text)) ? '已复制' : '复制失败，请长按手动复制'),
     download: (p: string) => {
       const a = document.createElement('a');
-      a.href = `${target.api}/files/download?path=${q(p)}`;
+      a.href = downloadHref(target.api, p);
       a.download = baseName(p);
       a.click();
     },
@@ -390,9 +391,9 @@ export function FileViewer({
   /** a page of its own: show download and a "back to the chat" hint */
   standalone?: boolean;
 }) {
-  const isImage = IMAGE.test(path);
-  // audio/video: played in place, the browser fetches the parts it needs
-  const media = mediaKind(path);
+  // pictures, players, PDF, tables …: shown by RichFile, only text is read here
+  const rich = viewOf(path) !== 'text';
+  const isImage = viewOf(path) === 'image';
   const isMd = MARKDOWN.test(path);
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
   const [from, setFrom] = useState(0); // offset of bytes[0]
@@ -429,17 +430,13 @@ export function FileViewer({
   };
   useEffect(() => {
     setBytes(null);
-    if (!isImage && !media) void load(0, false);
-    // an image is shown shrunk: its real size goes next to 打开原图 (a player shows the size too)
-    else
-      fetch(`${base}/files/read?path=${q(path)}&offset=0&length=1`, { credentials: 'same-origin' })
-        .then((r) => setTotal(Number(r.headers.get('X-File-Size')) || 0))
-        .catch(() => {});
+    setTotal(0);
+    if (!rich) void load(0, false);
   }, [base, path]);
 
   const binary = useMemo(() => !!bytes && looksBinary(bytes), [bytes]);
-  const text = useMemo(() => (bytes && !binary ? new TextDecoder('utf-8').decode(bytes) : ''), [bytes, binary]);
   const end = from + (bytes?.length ?? 0);
+  const text = useMemo(() => (bytes && !binary ? decodeText(bytes, end < total) : ''), [bytes, binary]);
   const html = useMemo(() => (isMd && !source && text && from === 0 ? renderMarkdown(text, { api: base, off: '0', base: parent(path) }) : ''), [text, isMd, source, from]);
   const img = `${base}/file-image?path=${q(path)}`;
 
@@ -462,7 +459,7 @@ export function FileViewer({
           </button>
         )}
         {text && <CopyBtn class="ghost small" label="复制内容" text={text} title={end < total ? '复制已加载的部分' : '复制全部内容'} />}
-        {!isImage && !isMd && !binary && (
+        {!rich && !isMd && !binary && (
           <button
             class="ghost small"
             onClick={() => {
@@ -474,7 +471,7 @@ export function FileViewer({
           </button>
         )}
         {standalone && (
-          <a class="icon-btn" href={`${base}/files/download?path=${q(path)}`} download={baseName(path)} aria-label="下载" title="下载">
+          <a class="icon-btn" href={downloadHref(base, path)} download={baseName(path)} aria-label="下载" title="下载">
             <Icon.download />
           </a>
         )}
@@ -485,20 +482,14 @@ export function FileViewer({
         )}
       </div>
       {error && <p class="error pad">{error}</p>}
-      {media ? (
-        <div class={`pad md-media ${media}`}>
-          {media === 'audio' ? <audio controls preload="metadata" src={`${base}/file-media?path=${q(path)}`} /> : <video controls preload="metadata" src={`${base}/file-media?path=${q(path)}`} />}
-        </div>
-      ) : isImage ? (
-        <a class="md-img fv-image" href={img} target="_blank" rel="noopener noreferrer">
-          <img src={shown(img, 2048)} alt={path} />
-        </a>
+      {rich ? (
+        <RichFile api={base} path={path} text={(t) => <pre class={`fv-text ${wrap ? 'wrap' : ''}`}>{t}</pre>} onView={(_, n) => setTotal(n)} />
       ) : !bytes ? (
         !error && <p class="dim small pad">加载中…</p>
       ) : binary ? (
         <div class="pad fv-binary">
           <p class="dim">二进制文件，不能直接显示。</p>
-          <a class="btn" href={`${base}/files/download?path=${q(path)}`} download={baseName(path)}>
+          <a class="btn" href={downloadHref(base, path)} download={baseName(path)}>
             下载（{size(total)}）
           </a>
         </div>
@@ -543,22 +534,6 @@ export function FilePreviewPage({ sid, path, onBack }: { sid: number; path: stri
       </div>
     </section>
   );
-}
-
-/** Binary, not text: NUL bytes, many control bytes, or not valid UTF-8 (judged on the start). */
-function looksBinary(bytes: Uint8Array): boolean {
-  const head = bytes.subarray(0, 8000);
-  if (head.includes(0)) return true;
-  let control = 0;
-  for (const b of head) if (b < 32 && b !== 9 && b !== 10 && b !== 13 && b !== 12 && b !== 27) control++;
-  if (control > head.length * 0.05) return true;
-  // a cut-off character at the end of the sample is fine
-  try {
-    new TextDecoder('utf-8', { fatal: true }).decode(head.subarray(0, Math.max(0, head.length - 4)));
-  } catch {
-    return true;
-  }
-  return false;
 }
 
 const STATUS_NAME: Record<string, string> = { M: '修改', A: '新增', D: '删除', R: '重命名', C: '复制', '?': '新文件', U: '冲突' };

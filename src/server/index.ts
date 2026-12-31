@@ -86,9 +86,10 @@ import {
   updateProjectMember,
   updateTask,
   upsertProjectKv,
+  projectFor,
 } from './projects.js';
 import { addProjectAlarm, agentAlarm, alarmReadings, listProjectAlarms, removeProjectAlarm, startAlarms, updateProjectAlarm } from './project-alarms.js';
-import { addProjectDoc, agentDoc, listProjectDocs, readProjectDoc, removeProjectDoc } from './project-docs.js';
+import { addProjectDoc, agentDoc, checkUpload, listProjectDocs, projectDocScope, removeProjectDoc, uploadProjectDoc } from './project-docs.js';
 import { removeRole } from './roles.js';
 import { parsePreviewPath, previewCookie, proxyHttp, proxyUpgrade, readPreviewCookie, type ProxyTarget } from './proxy.js';
 
@@ -429,9 +430,10 @@ route('GET', '/_tw/api/sessions/:id/message', async (req, res, [id], url) => {
 // ---------- files (read-only) ----------
 // The same routes under a session (relative to its working directory; viewers stay inside it) and
 // under a host (the global file browser: from the home directory, for anyone who may use the host).
+// Under a project's documents only single files are read, those on its board.
 
-type FileScope = (req: IncomingMessage, id: string, p: string) => { host: Host; cwd: string };
-const FILE_SCOPES: [string, FileScope][] = [
+type FileScope = (req: IncomingMessage, id: string, p: string) => { host: Host; cwd: string } | Promise<{ host: Host; cwd: string }>;
+const FILE_SCOPES: [string, FileScope, 'files only'?][] = [
   [
     '/_tw/api/sessions/:id',
     (req, id, p) => {
@@ -448,6 +450,7 @@ const FILE_SCOPES: [string, FileScope][] = [
       return { host: getHost(h.id)!, cwd: '~' };
     },
   ],
+  ['/_tw/api/projects/:id/docs', (req, id, p) => projectDocScope(requireUser(req), Number(id), p), 'files only'],
 ];
 const fileError = (e: any): never => {
   throw new HttpError(e.code === 3 ? 404 : e.code === 5 ? 404 : 502, e.code === 3 ? '文件或目录不存在' : e.code === 5 ? '工作目录不存在' : `读取失败：${e.message}`);
@@ -475,28 +478,24 @@ function sendImage(res: ServerResponse, type: string, body: Buffer, cache: strin
   res.end(body);
 }
 
-for (const [prefix, scope] of FILE_SCOPES) {
-  const at = (req: IncomingMessage, id: string, url: URL, key = 'path') => {
+for (const [prefix, scope, single] of FILE_SCOPES) {
+  const at = async (req: IncomingMessage, id: string, url: URL, key = 'path') => {
     const p = url.searchParams.get(key) || '';
-    return { p, ...scope(req, id, p) };
+    return { p, ...(await scope(req, id, p)) };
   };
-
-  route('GET', `${prefix}/files`, async (req, res, [id], url) => {
-    const { p, host, cwd } = at(req, id, url);
-    sendJson(req, res, 200, await listDir(host, cwd, p).catch(fileError));
-  });
 
   /** Part of a file (text view loads it in pieces): raw bytes, with the file size in X-File-Size. */
   route('GET', `${prefix}/files/read`, async (req, res, [id], url) => {
-    const { p, host, cwd } = at(req, id, url);
+    const { p, host, cwd } = await at(req, id, url);
     const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
     const length = Math.min(1 << 20, Math.max(1, Number(url.searchParams.get('length')) || 65536));
     const { size, data } = await readPart(host, cwd, p, offset, length).catch(fileError);
     sendBody(req, res, 200, data, { 'Content-Type': 'application/octet-stream', 'X-File-Size': String(size) });
   });
 
-  route('GET', `${prefix}/files/download`, async (req, res, [id], url) => {
-    const { p, host, cwd } = at(req, id, url);
+  // the name may end the address: old Android downloaders take it from there, not from the header
+  const download: Handler = async (req, res, [id], url) => {
+    const { p, host, cwd } = await at(req, id, url);
     const size = await fileSize(host, cwd, p).catch(fileError);
     res.writeHead(200, {
       'Content-Type': 'application/octet-stream',
@@ -509,31 +508,13 @@ for (const [prefix, scope] of FILE_SCOPES) {
     child.stderr.resume();
     child.on('error', () => res.destroy());
     res.on('close', () => child.kill());
-  });
-
-  /** File names containing q, below the directory `dir`. */
-  route('GET', `${prefix}/files/search`, async (req, res, [id], url) => {
-    const { p, host, cwd } = at(req, id, url, 'dir');
-    const text = (url.searchParams.get('q') || '').trim();
-    if (!text) return sendJson(req, res, 200, []);
-    sendJson(req, res, 200, await search(host, cwd, p, text).catch(fileError));
-  });
-
-  /** git status of the repository that `dir` is in: what the agent changed. */
-  route('GET', `${prefix}/files/changes`, async (req, res, [id], url) => {
-    const { p, host, cwd } = at(req, id, url, 'dir');
-    sendJson(req, res, 200, await changes(host, cwd, p).catch(fileError));
-  });
-
-  route('GET', `${prefix}/files/diff`, async (req, res, [id], url) => {
-    const { p, host, cwd } = at(req, id, url, 'dir');
-    const text = await diff(host, cwd, p, url.searchParams.get('path') || '').catch(fileError);
-    sendBody(req, res, 200, Buffer.from(text), { 'Content-Type': 'text/plain; charset=utf-8' });
-  });
+  };
+  route('GET', `${prefix}/files/download`, download);
+  route('GET', `${prefix}/files/download/:name`, download);
 
   /** An audio or video file, e.g. `![](out/demo.mp4)`. Answers Range requests, so the player can seek. */
   route('GET', `${prefix}/file-media`, async (req, res, [id], url) => {
-    const { p, host, cwd } = at(req, id, url);
+    const { p, host, cwd } = await at(req, id, url);
     const type = MEDIA_TYPES[p.split('.').pop()!.toLowerCase()];
     if (!type) throw new HttpError(400, '不是音频或视频文件');
     const size = await fileSize(host, cwd, p).catch(fileError);
@@ -573,7 +554,7 @@ for (const [prefix, scope] of FILE_SCOPES) {
 
   /** An image file, e.g. `![](out/plot.png)` written by the agent. */
   route('GET', `${prefix}/file-image`, async (req, res, [id], url) => {
-    const { p, host, cwd } = at(req, id, url);
+    const { p, host, cwd } = await at(req, id, url);
     const type = IMAGE_TYPES[p.split('.').pop()!.toLowerCase()];
     if (!type) throw new HttpError(400, '不是图片文件');
     // ?w=: a smaller version for the screen (see thumb.ts); without it, the original
@@ -599,6 +580,34 @@ for (const [prefix, scope] of FILE_SCOPES) {
     const small = await shrink(`${prefix}${id}:${cwd}:${p}:${tag}`, body, type, w);
     if (small) sendImage(res, 'image/webp', small, 'private, no-cache', `"${tag}-w${w}"`, body.length);
     else sendImage(res, type, body, 'private, no-cache', `"${tag}"`);
+  });
+
+  // whole directories
+  if (single) continue;
+
+  route('GET', `${prefix}/files`, async (req, res, [id], url) => {
+    const { p, host, cwd } = await at(req, id, url);
+    sendJson(req, res, 200, await listDir(host, cwd, p).catch(fileError));
+  });
+
+  /** File names containing q, below the directory `dir`. */
+  route('GET', `${prefix}/files/search`, async (req, res, [id], url) => {
+    const { p, host, cwd } = await at(req, id, url, 'dir');
+    const text = (url.searchParams.get('q') || '').trim();
+    if (!text) return sendJson(req, res, 200, []);
+    sendJson(req, res, 200, await search(host, cwd, p, text).catch(fileError));
+  });
+
+  /** git status of the repository that `dir` is in: what the agent changed. */
+  route('GET', `${prefix}/files/changes`, async (req, res, [id], url) => {
+    const { p, host, cwd } = await at(req, id, url, 'dir');
+    sendJson(req, res, 200, await changes(host, cwd, p).catch(fileError));
+  });
+
+  route('GET', `${prefix}/files/diff`, async (req, res, [id], url) => {
+    const { p, host, cwd } = await at(req, id, url, 'dir');
+    const text = await diff(host, cwd, p, url.searchParams.get('path') || '').catch(fileError);
+    sendBody(req, res, 200, Buffer.from(text), { 'Content-Type': 'text/plain; charset=utf-8' });
   });
 }
 
@@ -1134,16 +1143,24 @@ route('GET', '/_tw/api/projects/:id/docs', async (req, res, [id]) => {
   sendJson(req, res, 200, await listProjectDocs(requireUser(req), Number(id)));
 });
 
-route('GET', '/_tw/api/projects/:id/docs/read', async (req, res, [id], url) => {
-  sendJson(req, res, 200, await readProjectDoc(requireUser(req), Number(id), url.searchParams.get('path') ?? ''));
+route('GET', '/_tw/api/projects/:id/docs/upload', async (req, res, [id], url) => {
+  sendJson(req, res, 200, await checkUpload(requireUser(req), Number(id), url.searchParams.get('name') ?? ''));
+});
+/** A file from this device into the project's .tw-project/docs/. Raw body, name in X-File-Name; ?same=replace|keep when it exists. */
+route('POST', '/_tw/api/projects/:id/docs/upload', async (req, res, [id], url) => {
+  const user = requireUser(req);
+  projectFor(user, Number(id)); // before taking the file in
+  const { name, data } = await readUpload(req);
+  const same = url.searchParams.get('same');
+  sendJson(req, res, 200, await uploadProjectDoc(user, Number(id), name, data, same === 'replace' || same === 'keep' ? same : ''));
 });
 
 route('POST', '/_tw/api/projects/:id/docs', async (req, res, [id]) => {
   sendJson(req, res, 200, await addProjectDoc(requireUser(req), Number(id), await readJson(req)));
 });
 
-route('DELETE', '/_tw/api/projects/:id/docs/:docId', (req, res, [id, docId]) => {
-  sendJson(req, res, 200, removeProjectDoc(requireUser(req), Number(id), Number(docId)));
+route('DELETE', '/_tw/api/projects/:id/docs/:docId', async (req, res, [id, docId], url) => {
+  sendJson(req, res, 200, await removeProjectDoc(requireUser(req), Number(id), Number(docId), url.searchParams.get('file') === '1'));
 });
 
 route('GET', '/_tw/api/agent/team', (req, res) =>
@@ -1306,13 +1323,8 @@ route('POST', '/_tw/api/sessions/:id/mail/continue', (req, res, [id]) => {
   sendJson(req, res, 200, { ok: true });
 });
 
-/**
- * Upload a file (an image from the phone, a screenshot...) to the session's host, for the agent to
- * read. Raw body; the file name comes in X-File-Name (URI-encoded). Returns its path on the host.
- */
-route('POST', '/_tw/api/sessions/:id/upload', async (req, res, [id]) => {
-  const { row, live } = sessionFor(requireUser(req), id, 'control');
-  if (!live.host) throw new HttpError(409, '会话未连接');
+/** An uploaded file: raw body, its name in X-File-Name (URI-encoded). The page knows the limit too (UPLOAD_MAX). */
+async function readUpload(req: IncomingMessage): Promise<{ name: string; data: Buffer }> {
   const MAX = 25 * 1024 * 1024;
   const chunks: Buffer[] = [];
   let size = 0;
@@ -1322,7 +1334,23 @@ route('POST', '/_tw/api/sessions/:id/upload', async (req, res, [id]) => {
     chunks.push(c);
   }
   if (!size) throw new HttpError(400, '空文件');
-  const raw = decodeURIComponent(String(req.headers['x-file-name'] || 'file'));
+  let name = 'file';
+  try {
+    name = decodeURIComponent(String(req.headers['x-file-name'] || 'file'));
+  } catch {
+    /* not encoded as asked: a plain name then */
+  }
+  return { name, data: Buffer.concat(chunks) };
+}
+
+/**
+ * Upload a file (an image from the phone, a screenshot...) to the session's host, for the agent to
+ * read. Raw body; the file name comes in X-File-Name (URI-encoded). Returns its path on the host.
+ */
+route('POST', '/_tw/api/sessions/:id/upload', async (req, res, [id]) => {
+  const { row, live } = sessionFor(requireUser(req), id, 'control');
+  if (!live.host) throw new HttpError(409, '会话未连接');
+  const { name: raw, data } = await readUpload(req);
   // keep it a plain file name: no paths, no leading dots, nothing the shell or Claude could misread
   const base = raw.split(/[\\/]/).pop()!.replace(/[^\w.\-\u4e00-\u9fff]+/g, '_').replace(/^\.+/, '').slice(-80) || 'file';
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
@@ -1336,11 +1364,11 @@ route('POST', '/_tw/api/sessions/:id/upload', async (req, res, [id]) => {
           `[ -e "$1/.tmux-web/.gitignore" ] || printf '*\\n' > "$1/.tmux-web/.gitignore" || exit 1; ` +
           `f="$d/$2" && cat > "$f" || exit 1; printf '%s' "$f"`,
         [row.cwd, `${stamp}-${base}`],
-        Buffer.concat(chunks),
+        data,
         60000,
       )
     ).toString();
-    sendJson(req, res, 200, { path, rel: `.tmux-web/uploads/${stamp}-${base}`, name: base, size });
+    sendJson(req, res, 200, { path, rel: `.tmux-web/uploads/${stamp}-${base}`, name: base, size: data.length });
   } catch (e: any) {
     throw new HttpError(502, `上传失败：${e.message}`);
   }

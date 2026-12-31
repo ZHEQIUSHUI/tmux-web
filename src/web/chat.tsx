@@ -14,6 +14,7 @@ import { contactText } from './contact';
 import { DOC_INLINE, docText } from './doc-text';
 import { DocShortcuts, DocsModal, type Doc } from './docs';
 import { PinchZoom } from './pinch';
+import { mb, onFileDrop, sendFile, UPLOAD_MAX } from './upload';
 import { CopyBtn, Icon, Modal } from './ui';
 
 // ---------------- chat ----------------
@@ -2431,9 +2432,6 @@ export function ChatView({
   );
 }
 
-const UPLOAD_MAX = 25 * 1024 * 1024;
-const mb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
-
 export function Composer(props: {
   sessionId: number;
   status: Status;
@@ -2501,7 +2499,7 @@ export function Composer(props: {
     });
   };
   const [files, setFiles] = useState<{ key: number; name: string; size: number; sent: number; error?: string }[]>([]);
-  const uploads = useRef(new Map<number, XMLHttpRequest>());
+  const uploads = useRef(new Map<number, () => void>());
   const fileInput = useRef<HTMLInputElement>(null);
   const [attachMenu, setAttachMenu] = useState(false);
   const [picker, setPicker] = useState(false);
@@ -2518,33 +2516,16 @@ export function Composer(props: {
       }
       setFiles((fs) => [...fs, { key, name, size: file.size, sent: 0 }]);
       const set = (patch: { sent?: number; error?: string }) => setFiles((fs) => fs.map((f) => (f.key === key ? { ...f, ...patch } : f)));
-      const xhr = new XMLHttpRequest();
-      uploads.current.set(key, xhr);
-      xhr.open('POST', `/_tw/api/sessions/${sessionId}/upload`);
-      // the body may be large, but once it is sent the saved path should come back promptly
-      xhr.timeout = 180000;
-      xhr.setRequestHeader('X-File-Name', encodeURIComponent(name));
-      xhr.upload.onprogress = (e) => set({ sent: e.loaded });
-      xhr.onload = () => {
-        uploads.current.delete(key);
-        let d: { path?: string; rel?: string; name?: string; error?: string } = {};
-        try {
-          d = JSON.parse(xhr.responseText);
-        } catch {}
-        if (xhr.status >= 200 && xhr.status < 300 && (d.rel || d.path)) {
+      const { done, abort } = sendFile<{ path?: string; rel?: string; name?: string }>(`/_tw/api/sessions/${sessionId}/upload`, file, name, (sent) => set({ sent }));
+      uploads.current.set(key, abort);
+      done
+        .then((d) => {
+          if (!d.rel && !d.path) throw new Error('上传失败，请重试');
           setFiles((fs) => fs.filter((f) => f.key !== key));
           insertPaths([markdownForUpload(d.name || name, (d.rel || d.path)!)]);
-        } else set({ error: d.error || `上传失败（HTTP ${xhr.status}）` });
-      };
-      xhr.ontimeout = () => {
-        uploads.current.delete(key);
-        set({ error: '服务器响应超时，请重试' });
-      };
-      xhr.onerror = () => {
-        uploads.current.delete(key);
-        set({ error: '网络出错，上传失败' });
-      };
-      xhr.send(file);
+        })
+        .catch((e) => set({ error: e.message }))
+        .finally(() => uploads.current.delete(key));
     }
   };
   // from the library: into the box, or as a file if it would fill it
@@ -2555,7 +2536,7 @@ export function Composer(props: {
     else insertText(docText(d));
   };
   const dropFile = (key: number) => {
-    uploads.current.get(key)?.abort();
+    uploads.current.get(key)?.();
     uploads.current.delete(key);
     setFiles((fs) => fs.filter((x) => x.key !== key));
   };
@@ -2568,52 +2549,10 @@ export function Composer(props: {
   useEffect(() => {
     const pane = root.current?.closest('.chat') as HTMLElement | null;
     if (!pane || !canUpload) return;
-    let depth = 0;
-    // only files: a session dragged to the split view isn't ours
-    const isFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
-    const off = () => {
-      depth = 0;
-      pane.classList.remove('dropping');
-    };
-    const enter = (e: DragEvent) => {
-      if (!isFiles(e)) return;
-      e.preventDefault();
-      depth++;
-      pane.classList.add('dropping');
-    };
-    const over = (e: DragEvent) => {
-      if (!isFiles(e)) return;
-      e.preventDefault();
-      e.dataTransfer!.dropEffect = 'copy';
-    };
-    const leave = (e: DragEvent) => {
-      if (isFiles(e) && --depth <= 0) off();
-    };
-    const drop = (e: DragEvent) => {
-      if (!isFiles(e)) return;
-      e.preventDefault();
-      off();
-      const dt = e.dataTransfer!;
-      const folders: string[] = [];
-      const list = Array.from(dt.files).filter((f, i) => {
-        const entry = dt.items?.[i]?.webkitGetAsEntry?.();
-        if (entry?.isDirectory) folders.push(f.name);
-        return !entry?.isDirectory;
-      });
+    return onFileDrop(pane, (list, folders) => {
       keepCaret();
       uploadRef.current(list, folders);
-    };
-    pane.addEventListener('dragenter', enter);
-    pane.addEventListener('dragover', over);
-    pane.addEventListener('dragleave', leave);
-    pane.addEventListener('drop', drop);
-    return () => {
-      off();
-      pane.removeEventListener('dragenter', enter);
-      pane.removeEventListener('dragover', over);
-      pane.removeEventListener('dragleave', leave);
-      pane.removeEventListener('drop', drop);
-    };
+    });
   }, [sessionId, canUpload]);
   const uploading = files.some((f) => !f.error);
   const hint = !text.trim() && !uploading ? props.suggestion || '' : '';

@@ -327,6 +327,8 @@ export interface ProjectDoc {
   size: number;
   updatedAt: number;
   missing: boolean;
+  /** uploaded in the page: may be deleted there, file and all */
+  uploaded: boolean;
 }
 
 export interface WaitingMail {
