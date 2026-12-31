@@ -83,19 +83,37 @@ export function agentCommand(row: SessionRow, resume: boolean, fork = false): st
 }
 
 /**
- * One look at a host: of every pane there, whether only the shell an agent leaves behind is in it, with nothing
- * running ("left"), or something else ("run"). The processes tell, not the screen: what the agent drew last can
- * stay, spinner and all. A shell that is still to start the agent has a -c. Then what memory is left, and "ok" only
- * if all of it was read: on a machine that is out of memory or too slow a part may be missing, which says nothing.
+ * One look at a host: of every pane there, what is in it: only the shell an agent leaves behind ("left"), something
+ * else ("run"), or a shell that is just about to start its agent or has just seen it end ("between"). The processes
+ * tell, not the screen: what the agent drew last can stay, spinner and all. The shell left behind runs programs of
+ * its own while it starts (its profile) and for its prompt: those are in its own process group, what a person starts
+ * there never is. Then what memory is left, and "ok" only if all of it was read: on a machine that is out of memory
+ * or too slow a part may be missing, which says nothing.
  */
-const LOOK = `{ for s; do tmux -u -L "$s" list-panes -a -F "P #{pane_pid} #{window_active}#{pane_active} $s x#{@tw_exit} x#{@tw_told} #{session_name}" 2>/dev/null; done; awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { f = $2 } END { print "M", t, f }' /proc/meminfo 2>/dev/null; ps -Ao pid=,ppid=,args= && echo END; } | awk '
-  $1 == "P" { if ($3 == "11") { n = $0; sub(/^P [0-9]+ 11 [^ ]+ x[^ ]* x[^ ]* /, "", n); at[$2] = $4 "\\t" substr($5, 2) "\\t" substr($6, 2) "\\t" n }; next }
+const LOOK = `{ for s; do tmux -u -L "$s" list-panes -a -F "P #{pane_pid} #{window_active}#{pane_active} $s x#{@tw_exit} x#{@tw_told} #{session_name}" 2>/dev/null; done; awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { f = $2 } END { print "M", t, f }' /proc/meminfo 2>/dev/null; ps -Ao pid=,ppid=,pgid=,args= && echo END; } | awk '
+  function state(p, i, a, starts, ended) {
+    if (args[p] !~ /^-?([^ ]*\\/)?(ba|z|da|k|fi)?sh( |$)/) return "run"
+    starts = args[p] ~ / -[a-z]*c( |$)/
+    if (!starts && args[p] !~ /^[^ ]+( --?[a-z]+)*$/) return "run"
+    for (i = 1; i <= n[p]; i++) {
+      a = kid[p, i]
+      if (a ~ /<defunct>$/) continue
+      if (starts && a == args[p]) continue
+      if (starts && a ~ /^tmux set-option .*@tw_exit/) { ended = 1; continue }
+      if (!starts && own[p, i] && a !~ /claude|codex|agy/) continue
+      return "run"
+    }
+    return starts && !ended ? "between" : "left"
+  }
+  $1 == "P" { if ($3 == "11") { t = $0; sub(/^P [0-9]+ 11 [^ ]+ x[^ ]* x[^ ]* /, "", t); at[$2] = $4 "\\t" substr($5, 2) "\\t" substr($6, 2) "\\t" t }; next }
   $1 == "M" { mem = $2 " " $3; next }
   $1 == "END" { all = 1; next }
-  { kids[$2] = 1; if ($1 in at) { a = $0; sub(/^ *[0-9]+ +[0-9]+ +/, "", a); there[$1] = 1; if (a ~ /^-?([^ ]*\\/)?(ba|z|da|k|fi)?sh( |$)/ && a !~ / -[a-z]*c( |$)/) sh[$1] = 1 } }
-  END { if (!all) exit 0; for (p in there) print ((p in sh) && !(p in kids) ? "left" : "run") "\\t" at[p]; print "mem\\t" mem; print "ok" }'`;
+  ($1 in at) || ($2 in at) { a = $0; sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +/, "", a); if ($1 in at) args[$1] = a; if ($2 in at) { kid[$2, ++n[$2]] = a; own[$2, n[$2]] = $3 == $2 } }
+  END { if (!all) exit 0; for (p in args) print state(p) "\\t" at[p]; print "mem\\t" mem; print "ok" }'`;
 export interface Look {
   left: boolean;
+  /** no agent there at this moment, and too early to say more */
+  between: boolean;
   /** the agent's exit code, '' if it isn't known */
   exit: string;
   /** someone has been told that it ended */
@@ -114,7 +132,7 @@ export async function lookAt(host: Host, sockets: string[]): Promise<Map<string,
   return new Map(
     lines.map((l) => {
       const [state, socket, exit, told, ...name] = l.split('\t');
-      return [`${socket}\t${name.join('\t')}`, { left: state === 'left', exit, told: !!told }];
+      return [`${socket}\t${name.join('\t')}`, { left: state === 'left', between: state === 'between', exit, told: !!told }];
     }),
   );
 }
@@ -438,10 +456,14 @@ export class LiveSession extends EventEmitter {
   async isGone(): Promise<boolean> {
     if (this.row.agent === 'bash' || !this.host || !this.stream) return false;
     const { stream, target } = this;
-    const look = (await lookAt(this.host, [target.socket]))?.get(paneKey(target));
-    if (!look || this.stream !== stream) return this.agentGone;
-    this.noteLook(look);
-    return look.left;
+    for (let i = 0; ; i++) {
+      const look = (await lookAt(this.host, [target.socket]))?.get(paneKey(target));
+      if (!look || this.stream !== stream) return this.agentGone;
+      this.noteLook(look);
+      // over in a moment; if it isn't, there is still no agent to take anything
+      if (!look.between || i === 5) return look.left || look.between;
+      await new Promise((r) => setTimeout(r, 200));
+    }
   }
 
   /** Its status with the processes looked at just now: for what is refused while it is at work. */
@@ -464,7 +486,7 @@ export class LiveSession extends EventEmitter {
 
   /** It has ended once two looks in a row say so. */
   noteLook(look: Look) {
-    if (this.restarting) return;
+    if (this.restarting || look.between) return;
     if (!look.left) {
       this.leftAt = 0;
       this.seenRunning = true;

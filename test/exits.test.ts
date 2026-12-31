@@ -25,7 +25,7 @@ async function until(what: string, ok: () => boolean) {
 }
 
 fs.mkdirSync(path.join(HOME, 'bin'), { recursive: true });
-fs.writeFileSync(path.join(HOME, '.bash_profile'), `export PATH="${HOME}/bin:$PATH"\n`);
+fs.writeFileSync(path.join(HOME, '.bash_profile'), `export PATH="${HOME}/bin:$PATH"\n[ -e "$HOME/slow" ] && /bin/sleep 3\n`);
 // draws its box and stays; "/exit" ends it as a person would
 fs.writeFileSync(path.join(HOME, 'bin/claude'), `#!/bin/bash\nprintf '%s\\n' '────────────────────' '❯ ' '────────────────────' '  esc to cancel'\nwhile :; do read -r -t 0.1 l; [[ $l == *"/exit"* ]] && exit 0; done\n`, { mode: 0o755 });
 const hostId = Number(db.prepare("insert into hosts (name, kind, address, ssh_user, created_at) values ('机器', 'local', 'localhost', '', 1)").run().lastInsertRowid);
@@ -128,8 +128,13 @@ test('a member that was killed can be let go at once, whatever its screen still 
   for (const n of ['丙', '丁', '戊']) q.insertProjectEvent.run({ project_id: proj.id, kind: 'system', title: '项目创建', content: '', from_name: '', targets: JSON.stringify([n]), created_at: 1 });
   const lead = q.sessionById.get(boss)!;
   await until('都在忙', () => [a, b, c].every((id) => getLive(id)!.status === 'busy'));
+  // looked at while the shell it leaves behind is still starting: its profile runs programs of its own
+  fs.writeFileSync(path.join(HOME, 'slow'), '');
+  const was = [a, b].map(child);
   kill9(a, b);
-  await until('只剩命令行', () => !child(a) && !child(b));
+  await until('新的命令行在启动', () => [a, b].every((id, i) => child(id) > 0 && child(id) !== was[i] && /sleep/.test(spawnSync('ps', ['-o', 'args=', '-p', String(child(id))], { encoding: 'utf8' }).stdout)));
+  fs.rmSync(path.join(HOME, 'slow'));
+  await assert.rejects(getLive(a)!.mustRun(), /已退出/);
   assert.match(screenOf(a), /esc to cancel/);
   assert.equal(getLive(a)!.status, 'busy', '定期检查还没轮到');
   const [x, y] = await Promise.all([agentDismiss(lead, '丙', true), agentDismiss(lead, '丁')]);
@@ -157,6 +162,40 @@ test('ended by the person in the usual way: the state says so, nobody is told', 
   await until('又在运行', () => child(id) > 0);
   await pollAgents();
   assert.equal(getLive(id)!.agentGone, false);
+});
+
+test('what a shell runs while it starts, or as it ends the agent, is not the agent', { skip }, async () => {
+  const bin = path.join(HOME, 'pretend');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'tmux'), '#!/bin/sh\necho "P 100 11 tw x x tw-1"\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'ps'), '#!/bin/sh\ncat "$HOME/pretend/list"\n', { mode: 0o755 });
+  const local = new Host({ id: 97, name: 'l', kind: 'local', address: '', port: 0, ssh_user: '', owner_id: null, created_at: 0 });
+  const lc = 'bash -lc export LANG=x; claude; tmux set-option -t "$TMUX_PANE" @tw_exit $?; exec bash -l';
+  const cases: [string, string, string[]][] = [
+    ['run', lc, ['101 100 100 claude --resume x']],
+    ['between', lc, ['101 100 100 [claude] <defunct>']],
+    ['between', lc, []],
+    ['between', lc, [`101 100 100 ${lc}`]],
+    ['left', lc, ['101 100 100 tmux set-option -t %1 @tw_exit 137']],
+    ['left', 'bash -l', []],
+    ['left', 'bash -l', ['101 100 100 bash -l', '102 100 100 /usr/bin/id -u']],
+    ['run', 'bash -l', ['101 100 101 claude']],
+    ['run', '-bash', ['101 100 101 vim notes']],
+    ['run', '-bash', ['101 100 100 node /x/codex']],
+    ['run', 'bash /x/start.sh', ['101 100 100 python work.py']],
+    ['run', 'claude --resume x', []],
+  ];
+  const PATH = process.env.PATH;
+  process.env.PATH = `${bin}:${PATH}`;
+  try {
+    for (const [want, pane, kids] of cases) {
+      fs.writeFileSync(path.join(bin, 'list'), [...kids, `100 1 100 ${pane}`, ''].join('\n')); // (a child can be listed first)
+      const l = (await lookAt(local, ['tw']))!.get('tw\ttw-1')!;
+      assert.equal(l.between ? 'between' : l.left ? 'left' : 'run', want, `${pane} ← ${kids}`);
+    }
+  } finally {
+    process.env.PATH = PATH;
+  }
 });
 
 test('an answer that is cut short, late or missing says nothing', { skip }, async () => {
