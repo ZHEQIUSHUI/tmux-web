@@ -27,6 +27,10 @@ export interface AutoContinueState extends AutoContinueConfig {
   attempts: number;
   lastSentAt: number | null;
   paused: boolean;
+  /** a project's member: nothing is sent from here */
+  inProject?: boolean;
+  /** one that stopped in a project: is there an alarm for it? */
+  alarmSet?: boolean;
 }
 
 export interface AgySubagentStep {
@@ -66,7 +70,9 @@ export interface SessionInfo {
   /** launch options passed to claude / codex / agy */
   args?: string;
   /** API-error overnight auto-continue settings */
+  /** not of a project's member: the project's 定时看板 does it there */
   autoContinue?: AutoContinueConfig;
+  inProject?: boolean;
   note: string;
   /** exchanges messages with your other agents (`tw send`); how many wait to be typed in here */
   agentMail?: boolean;

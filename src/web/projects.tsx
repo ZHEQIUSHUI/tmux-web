@@ -5,7 +5,6 @@ import { leadFirst, LeftTeam, leftTeam, MemberRow, spoken, Talk, type TaskPatch 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   api,
-  type AutoContinueConfig,
   type Me,
   type ProjectDetail, type ProjectSummary,
   type ProjectKvEntry,
@@ -573,11 +572,6 @@ function subagentNote(agent: ProjectAgent): string {
   return agent === 'agy' ? 'AGY 没有关闭子 Agent 的开关：不允许时写进它的职责，不能强制' : '不允许时，会从它手里拿掉开子 Agent 的工具';
 }
 
-function buildAutoContinue(enabled: boolean): AutoContinueConfig | undefined {
-  if (!enabled) return undefined;
-  return { enabled: true, intervalMin: 30, prompt: '继续', maxRetries: 16 };
-}
-
 function nextUniqueTitle(base: string, existing: string[]): string {
   const used = new Set(existing.map((s) => s.trim()));
   if (!used.has(base)) return base;
@@ -595,7 +589,6 @@ interface MemberDraft extends Perms {
   extraArgs: string;
   useWorktree: boolean;
   worktreeBranch: string;
-  autoContinue: boolean;
   duty: string;
   expanded: boolean;
   /** a session that is there already, instead of a new one: it keeps its agent, options and directory */
@@ -624,7 +617,6 @@ function makeDraft(
     extraArgs: '',
     useWorktree: src.useWorktree,
     worktreeBranch: src.worktreeBranch ?? '',
-    autoContinue: false,
     ...defaultPerms([src.roleKey]),
     ...(src.subagents === undefined ? {} : { subagents: src.subagents }),
     duty: src.duty,
@@ -849,7 +841,6 @@ export function NewProjectModal({
                 args: buildMemberArgs(m.agent, m.skipConfirm, m.extraArgs),
                 useWorktree: m.useWorktree || undefined,
                 worktreeBranch: m.useWorktree && m.worktreeBranch.trim() ? m.worktreeBranch.trim() : undefined,
-                autoContinue: buildAutoContinue(m.autoContinue),
               }),
         })),
       });
@@ -1114,14 +1105,6 @@ export function NewProjectModal({
                           />
                           <span>跳过确认</span>
                         </label>
-                        <label class="proj-check">
-                          <input
-                            type="checkbox"
-                            checked={m.autoContinue}
-                            onChange={(e) => updateMember(m.uid, { autoContinue: (e.target as HTMLInputElement).checked })}
-                          />
-                          <span>API 报错自动继续（30m）</span>
-                        </label>
                       </div>
                       {m.useWorktree && (
                         <label>
@@ -1246,7 +1229,6 @@ function AddMemberModal({
   const [extraArgs, setExtraArgs] = useState('');
   const [useWorktree, setUseWorktree] = useState(true);
   const [worktreeBranch, setWorktreeBranch] = useState('');
-  const [autoContinue, setAutoContinue] = useState(false);
   const [duty, setDuty] = useState(() => (roles.find((r) => r.key === 'dev') ?? FALLBACK_ROLES[2]).duty);
 
   const boundSessionIds = useMemo(() => new Set(existingMembers.map((m) => m.sessionId).filter((id): id is number => id !== null)), [existingMembers]);
@@ -1314,7 +1296,6 @@ function AddMemberModal({
           args: buildMemberArgs(agent, skipConfirm, extraArgs),
           useWorktree: useWorktree || undefined,
           worktreeBranch: useWorktree && worktreeBranch.trim() ? worktreeBranch.trim() : undefined,
-          autoContinue: buildAutoContinue(autoContinue),
         };
       }
       const detail = await api<ProjectDetail>('POST', `/_tw/api/projects/${projectId}/members`, body);
@@ -1379,10 +1360,6 @@ function AddMemberModal({
               <label class="proj-check">
                 <input type="checkbox" checked={useWorktree} onChange={(e) => setUseWorktree((e.target as HTMLInputElement).checked)} />
                 <span>独立 Worktree 分支</span>
-              </label>
-              <label class="proj-check">
-                <input type="checkbox" checked={autoContinue} onChange={(e) => setAutoContinue((e.target as HTMLInputElement).checked)} />
-                <span>API 报错自动继续</span>
               </label>
             </div>
             {useWorktree && (
@@ -1616,6 +1593,8 @@ export function ProjectView({
   onOpenSession,
   onDeleted,
   onChanged,
+  toAlarms = null,
+  onAtAlarms,
 }: {
   me: Me;
   projectId: number;
@@ -1629,6 +1608,9 @@ export function ProjectView({
   onOpenSession: (sessionId: number) => void;
   onDeleted: () => void;
   onChanged?: () => void;
+  /** to its 定时看板 first; said back once it is there */
+  toAlarms?: { add: boolean } | null;
+  onAtAlarms?: () => void;
 }) {
   // as it was when last seen, until the server answers
   const [detail, setDetail] = useState<ProjectDetail | null>(() => peekProject(projectId));
@@ -1636,6 +1618,7 @@ export function ProjectView({
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [tab, setTab] = useState<'over' | 'collab' | 'settings'>('over');
+  useEffect(() => void (toAlarms && setTab('over')), [toAlarms]);
   const [wide, setWide] = useState(!narrow);
   const watch = useRef<ResizeObserver | null>(null);
   const root = useCallback((el: HTMLDivElement | null) => {
@@ -2639,7 +2622,7 @@ const missed = tell.length - res.sent - res.same;
                 })}
             </div>
           </BoardCard>
-          <AlarmBoard key={`alarms${projectId}`} detail={detail} />
+          <AlarmBoard key={`alarms${projectId}`} detail={detail} to={toAlarms} onAt={onAtAlarms} />
           <DocBoard
             key={projectId}
             detail={detail}

@@ -42,6 +42,7 @@ export function SessionPane({
   onJumpHandled,
   projectCtx,
   onOpenProject,
+  onOpenAlarms,
 }: {
   me: Me;
   session: SessionInfo;
@@ -54,6 +55,7 @@ export function SessionPane({
   onJumpHandled?: () => void;
   projectCtx?: { projectId: number; projectName: string; roleTitle: string; roleKey: ProjectRoleKey; lead: string } | null;
   onOpenProject?: (projectId: number) => void;
+  onOpenAlarms?: (projectId: number, add?: boolean) => void;
 }) {
   const tabKey = `tw:tab:${session.id}`;
   const initialTab = (): Tab => (store.get(tabKey) as Tab) || (session.agent === 'bash' ? 'term' : 'chat');
@@ -167,6 +169,7 @@ export function SessionPane({
           onJumpHandled={onJumpHandled}
           projectCtx={projectCtx}
           onOpenProject={onOpenProject}
+          onOpenAlarms={onOpenAlarms}
         />
       )}
       {tab === 'term' && <TerminalView key={`${session.id}${narrow ? 'm' : ''}`} sessionId={session.id} canWrite={session.access === 'control'} />}
@@ -185,7 +188,7 @@ export function SessionPane({
         />
       )}
       {tab === 'preview' && <PreviewView key={session.id} session={session} onInsert={session.access === 'control' && session.agent !== 'bash' ? insert : undefined} />}
-      {settings && <SessionSettings me={me} session={session} folders={folders} onClose={() => setSettings(false)} />}
+      {settings && <SessionSettings me={me} session={session} folders={folders} onClose={() => setSettings(false)} onAlarms={projectCtx && onOpenAlarms ? () => onOpenAlarms(projectCtx.projectId) : undefined} />}
     </section>
   );
 }
@@ -465,6 +468,12 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     if (filesOpen) setFilesOpen(false);
     setCurrentProject(pid);
   };
+  /** Asked for from a session: the project's 定时看板, once it is there. */
+  const [toAlarms, setToAlarms] = useState<{ project: number; add: boolean } | null>(null);
+  const openAlarms = (pid: number, add = false) => {
+    openProject(pid);
+    setToAlarms({ project: pid, add });
+  };
   const closeProject = () => {
     setUnder(null);
     setCurrentProject(null);
@@ -614,6 +623,8 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
               sessions={sessions || []}
               narrow={narrow}
               onBack={closeProject}
+              toAlarms={toAlarms?.project === shownProject ? toAlarms : null}
+              onAtAlarms={() => setToAlarms(null)}
               onOpenSession={(sid: number) => pick(sid, undefined, currentProject)}
               onDeleted={() => {
                 closeProject();
@@ -643,6 +654,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
               onJumpHandled={() => clearJump(s.id)}
               projectCtx={projectCtxFor(s.id)}
               onOpenProject={openProject}
+              onOpenAlarms={openAlarms}
             />
           )}
           onSingle={(sid) => {
@@ -664,6 +676,7 @@ export function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             onJumpHandled={() => clearJump(session.id)}
             projectCtx={projectCtxFor(session.id)}
             onOpenProject={openProject}
+            onOpenAlarms={openAlarms}
           />
           {/* drag another session in: the two side by side */}
           {!narrow && dragging && (

@@ -819,6 +819,7 @@ route('GET', '/_tw/api/streams', (req, res, _p, url) => {
 route('POST', '/_tw/api/sessions/:id/auto-continue/action', async (req, res, [id]) => {
   const { row, live } = sessionFor(requireUser(req), id, 'control');
   if (row.agent === 'bash') throw new HttpError(400, 'Shell 会话不支持自动继续');
+  if (live.autoContinueState().inProject) throw new HttpError(409, '项目成员由项目的定时看板处理');
   const { action } = await readJson(req);
   if (action === 'cancel') {
     live.cancelAutoContinuePending();

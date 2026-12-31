@@ -414,13 +414,16 @@ export function NewSession({ me, at, onClose, onCreated }: { me: Me; at?: { host
   );
 }
 
-export function SessionSettings({ me, session, folders, onClose }: { me: Me; session: SessionInfo; folders: Folder[]; onClose: () => void }) {
+/** `onAlarms`: to the 定时看板 of the project it is in, if that one is yours */
+export function SessionSettings({ me, session, folders, onClose, onAlarms }: { me: Me; session: SessionInfo; folders: Folder[]; onClose: () => void; onAlarms?: () => void }) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const initialArgs = (session.args ?? '').trim();
   const [args, setArgs] = useState(initialArgs);
   const argsChanged = args.trim() !== initialArgs;
+  // as it was when this opened: if it leaves meanwhile, its own settings aren't in the form and must not be written over
+  const [inProject] = useState(!!session.inProject);
   const initAc = session.autoContinue ?? { enabled: false, intervalMin: 30, prompt: '继续', maxRetries: 16 };
   const [mail, setMail] = useState(session.agentMail !== false);
   const [acEnabled, setAcEnabled] = useState(initAc.enabled);
@@ -443,7 +446,7 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
     if (busy) return;
     const f = Object.fromEntries(new FormData(e.target as HTMLFormElement)) as Record<string, string>;
     setErr('');
-    if (session.access === 'control' && session.agent !== 'bash' && acEnabled) {
+    if (session.access === 'control' && session.agent !== 'bash' && !inProject && acEnabled) {
       const iv = Number(acInterval.trim());
       if (!acInterval.trim() || !Number.isFinite(iv) || iv < 1 || iv > 240) {
         setErr('重试间隔请填写 1 到 240 之间的数字（分钟）');
@@ -463,7 +466,7 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
         if (session.agent !== 'bash') {
           patch.args = args.trim();
           patch.agentMail = mail;
-          patch.autoContinue = {
+          if (!inProject) patch.autoContinue = {
             enabled: acEnabled,
             intervalMin: Math.max(1, Math.min(240, Math.round(Number(acInterval) || 30))),
             prompt: acPrompt.trim() || '继续',
@@ -575,6 +578,15 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
               <input type="checkbox" checked={mail} onChange={(e) => setMail((e.target as HTMLInputElement).checked)} />
               <span>可以和我的其他 agent 会话互发消息</span>
             </label>
+            {inProject ? (
+              <p class="dim small ac-proj">
+                API 错误自动继续：由项目的定时看板处理{onAlarms && (
+                  <button type="button" class="link small" onClick={() => (onClose(), onAlarms())}>
+                    去看看
+                  </button>
+                )}
+              </p>
+            ) : (
             <div class="wt-box ac-box">
               <label class="wt-check">
                 <input type="checkbox" checked={acEnabled} onChange={(e) => setAcEnabled((e.target as HTMLInputElement).checked)} />
@@ -608,6 +620,7 @@ export function SessionSettings({ me, session, folders, onClose }: { me: Me; ses
                 </>
               )}
             </div>
+            )}
           </>
         )}
         <label>

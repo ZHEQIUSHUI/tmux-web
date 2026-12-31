@@ -42,7 +42,8 @@ function zone(offset: number): string {
 type Quota = Extract<AlarmCond, { kind: 'quota' }>;
 type Form = { id: number | null; time: string; repeat: 'once' | '1234567' | '12345' | 'own' | 'every' | 'error' | 'quota' | `w:${string}`; days: string; every: number; patrol: boolean; who: number; quota: Quota; value: string; times: string; date: string; memberId: number; text: string };
 
-export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
+/** `to`: somebody comes for it from a session; `add`: to have one that stopped at an API error go on */
+export function AlarmBoard({ detail, to, onAt }: { detail: ProjectDetail; to?: { add: boolean } | null; onAt?: () => void }) {
   const id = detail.id;
   const [got, setGot] = useState<ProjectAlarms | null>(() => seen.get(id) ?? null);
   const [err, setErr] = useState('');
@@ -88,6 +89,16 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
       text: a.text,
     });
   };
+  const [show, setShow] = useState<object | null>(null);
+  useEffect(() => {
+    if (!to) return;
+    setShow(to);
+    if (to.add) {
+      open();
+      setForm((f) => f && { ...f, repeat: 'error', every: 30, who: 0, memberId: 0, times: '16', text: '继续' });
+    }
+    onAt?.();
+  }, [to]);
   const send = async (method: 'POST' | 'PATCH' | 'DELETE', path: string, body?: object) => {
     if (busy) return false;
     setBusy(true);
@@ -333,6 +344,7 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
     <BoardCard
       project={id}
       name="定时看板"
+      show={show}
       class="board-docs"
       note={active.length ? `${active.length} 个` : ''}
       ops={

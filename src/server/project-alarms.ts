@@ -288,6 +288,7 @@ export const listProjectAlarms = async (user: UserRow, projectId: number) => boa
 
 const changed = (proj: ProjectRow) => {
   q.touchProject.run(Date.now(), proj.id);
+  for (const m of q.projectMembers.all(proj.id)) if (m.session_id) getLive(m.session_id)?.alarmsChanged();
   hub.emit('list');
 };
 const textOf = (v: unknown, patrol: boolean) => {
@@ -515,8 +516,6 @@ export function runAlarms(now = Date.now(), statusOf = memberStatus): number {
 const real = {
   statusOf: memberStatus,
   errorOf: (sessionId: number) => getLive(sessionId)?.apiError ?? '',
-  /** its session goes on by itself after a while (自动继续 in its settings): no second message for the same */
-  retries: (sessionId: number) => !!getLive(sessionId)?.autoContinueState().nextAt,
   quota: (agent: QuotaAgent, sessionIds: number[]): Promise<QuotaLeft[]> => quotaLeft(agent, sessionIds),
   stats: (hostId: number): Promise<HostStats> => {
     const host = getHost(hostId);
@@ -559,6 +558,16 @@ function began(a: ProjectAlarmRow, proj: ProjectRow, members: ProjectMemberRow[]
   changed(proj);
 }
 
+const toItself = (a: ProjectAlarmRow, c: AlarmCond, m: ProjectMemberRow, members: ProjectMemberRow[]) => c.kind === 'error' && (c.self || target(members, a)?.id === m.id);
+/** Which one tells a member that stopped to go on: just one of them, so that it isn't told twice. One that names it before one for all, one to whoever stopped before one to the lead, else the older. */
+function tellsIt(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]): number {
+  const all = q.projectAlarms.all(proj.id).flatMap((a) => {
+    const c = a.is_on ? condOf(a) : null;
+    return c?.kind === 'error' && (!c.memberId || c.memberId === m.id) && toItself(a, c, m, members) ? [{ id: a.id, rank: Number(!c.memberId) * 2 + Number(!c.self) }] : [];
+  });
+  return all.sort((x, y) => x.rank - y.rank || x.id - y.id)[0]?.id ?? 0;
+}
+
 /** Members at an API error: the message goes out every so often until each has recovered. How many were sent. */
 function lookAtErrors(a: ProjectAlarmRow, c: Extract<AlarmCond, { kind: 'error' }>, proj: ProjectRow, members: ProjectMemberRow[], now: number, look: typeof real): number {
   const was: Trouble = a.cond_state.startsWith('{') ? JSON.parse(a.cond_state) : {};
@@ -567,6 +576,7 @@ function lookAtErrors(a: ProjectAlarmRow, c: Extract<AlarmCond, { kind: 'error' 
   let n = 0;
   for (const m of members) {
     if (!m.session_id || (c.memberId && c.memberId !== m.id)) continue;
+    if (toItself(a, c, m, members) && tellsIt(proj, m, members) !== a.id) continue;
     const error = look.errorOf(m.session_id);
     const had = was[m.id];
     // over only once it has finished something: while it tries again it's still the same trouble
@@ -575,9 +585,8 @@ function lookAtErrors(a: ProjectAlarmRow, c: Extract<AlarmCond, { kind: 'error' 
     const to = c.self ? m : target(members, a);
     const sess = sessionOf(to);
     if (!had) noticeOf(proj, m.session_id, `「${m.role_title}」遇到 API 错误`, `${error.slice(0, 90)}。${c.every ? `${everyText(c.every)}发一次「${a.text.slice(0, 40)}」，直到恢复` : `已发给「${to?.role_title ?? ''}」`}`);
-    const own = !!error && look.retries(m.session_id);
-    lines.push(`${m.role_title}正出错${own ? '，会话自己会重试' : t.n ? `，已发 ${t.n}${a.max_n ? `/${a.max_n}` : ''} 次` : ''}`);
-    if (!error || own || now < t.at || (!c.every && t.n) || (a.max_n && t.n > a.max_n)) continue;
+    lines.push(`${m.role_title}正出错${t.n ? `，已发 ${t.n}${a.max_n ? `/${a.max_n}` : ''} 次` : ''}`);
+    if (!error || now < t.at || (!c.every && t.n) || (a.max_n && t.n > a.max_n)) continue;
     if (a.max_n && t.n === a.max_n) {
       t.n++;
       noticeOf(proj, m.session_id, `「${m.role_title}」还没恢复`, `已经发了 ${a.max_n} 次，先停了。它恢复以后再出错会重新开始`);

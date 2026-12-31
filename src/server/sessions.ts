@@ -120,6 +120,10 @@ export interface AutoContinueState extends AutoContinueConfig {
   lastSentAt: number | null;
   /** True when maxRetries was reached and automatic retries paused. */
   paused: boolean;
+  /** A project's member: its settings here rest, the project's alarms see to API errors. */
+  inProject: boolean;
+  /** One that stopped in a project: is there an alarm for it? */
+  alarmSet?: boolean;
 }
 
 export const DEFAULT_AUTO_CONTINUE: AutoContinueConfig = {
@@ -139,6 +143,15 @@ export function normalizeAutoContinue(raw: unknown, base: AutoContinueConfig = D
   const rawMax = Number(obj.maxRetries);
   const maxRetries = Number.isFinite(rawMax) ? Math.min(200, Math.max(0, Math.round(rawMax))) : base.maxRetries;
   return { enabled, intervalMin, prompt, maxRetries };
+}
+
+const inProject = (sessionId: number) => !!q.projectMemberBySession.get(sessionId);
+function alarmFor(sessionId: number): boolean {
+  const m = q.projectMemberBySession.get(sessionId);
+  return !!m && q.projectAlarms.all(m.project_id).some((a) => {
+    const c = a.is_on && a.cond ? JSON.parse(a.cond) : null;
+    return c?.kind === 'error' && (!c.memberId || c.memberId === m.id);
+  });
 }
 
 export function parseAutoContinue(raw?: string | null): AutoContinueConfig {
@@ -432,10 +445,17 @@ export class LiveSession extends EventEmitter {
     if (notable) hub.emit('activity', this.row.id, at);
   }
 
-  autoContinueState(): AutoContinueState {
+  /** As it applies now. In a project it is off, whatever is set: what is set is kept for when it leaves. */
+  private acConfig(): AutoContinueConfig {
     const cfg = parseAutoContinue(this.row.auto_continue);
+    return inProject(this.row.id) ? { ...cfg, enabled: false } : cfg;
+  }
+
+  autoContinueState(): AutoContinueState {
     return {
-      ...cfg,
+      ...this.acConfig(),
+      inProject: inProject(this.row.id),
+      ...(this.apiError && { alarmSet: alarmFor(this.row.id) }),
       apiError: this.apiError,
       nextAt: this.acNextAt,
       attempts: this.acAttempts,
@@ -488,7 +508,7 @@ export class LiveSession extends EventEmitter {
   }
 
   private armAutoContinue() {
-    const cfg = parseAutoContinue(this.row.auto_continue);
+    const cfg = this.acConfig();
     if (!cfg.enabled || this.row.agent === 'bash' || !this.alive || this.status !== 'idle' || !this.apiError) {
       if (this.acTimer) {
         clearTimeout(this.acTimer);
@@ -528,7 +548,7 @@ export class LiveSession extends EventEmitter {
       this.acTimer = null;
     }
     this.acNextAt = null;
-    const cfg = parseAutoContinue(this.row.auto_continue);
+    const cfg = this.acConfig();
     if ((!manualNow && !cfg.enabled) || !this.alive || !this.screen || this.row.agent === 'bash') {
       this.emit('state', this.stateView());
       return false;
@@ -559,9 +579,12 @@ export class LiveSession extends EventEmitter {
           .catch(() => 0);
       }
     }
+    let joined = false;
     try {
       await this.serializeInput(undefined, async () => {
         if (!this.alive) return;
+        // it became a project's member while this waited for its turn
+        if ((joined = inProject(this.row.id))) return;
         await this.clearPromptInput();
         await backend.submit(this.target, cfg.prompt, ['Enter']);
         await this.confirmSubmitted(['Enter']);
@@ -569,6 +592,10 @@ export class LiveSession extends EventEmitter {
     } catch (e: any) {
       console.warn(`session ${this.row.id}: auto-continue send failed: ${e?.message || e}`);
       if (!manualNow) this.armAutoContinue();
+      this.emit('state', this.stateView());
+      return false;
+    }
+    if (joined) {
       this.emit('state', this.stateView());
       return false;
     }
@@ -640,6 +667,22 @@ export class LiveSession extends EventEmitter {
     this.emit('state', this.stateView());
     hub.emit('list');
     return next;
+  }
+
+  /** It joined a project or left one: what was planned is off; on its own again, it goes by its own settings, from the start. */
+  membershipChanged() {
+    this.clearAcTimers();
+    this.acNextAt = null;
+    this.acAttempts = 0;
+    this.acPaused = false;
+    this.acDismissedError = '';
+    this.armAutoContinue();
+    this.emit('state', this.stateView());
+  }
+
+  /** An alarm of its project was set or taken off: the page says whether there is one while it is stopped. */
+  alarmsChanged() {
+    if (this.apiError) this.emit('state', this.stateView());
   }
 
   stateView() {
@@ -1057,6 +1100,8 @@ export const mailUnread = new Map<number, Set<string>>();
 hub.setMaxListeners(1000);
 
 const live = new Map<number, LiveSession>();
+/** Test-only: one that isn't attached to a real tmux session. */
+export const setLiveForTest = (s: LiveSession) => void live.set(s.row.id, s);
 
 export function getLive(id: number): LiveSession | undefined {
   return live.get(id);
@@ -1107,7 +1152,8 @@ export function sessionView(user: UserRow) {
       share: row.share,
       adopted: !!row.adopted,
       args: row.args,
-      autoContinue: row.agent === 'bash' ? undefined : parseAutoContinue(row.auto_continue),
+      autoContinue: row.agent === 'bash' || inProject(row.id) ? undefined : parseAutoContinue(row.auto_continue),
+      inProject: inProject(row.id),
       note: row.note,
       /** may exchange messages with the owner's other agents; how many wait to be typed in here */
       agentMail: !!row.agent_mail,
@@ -1578,7 +1624,8 @@ export async function dropRecord(id: number) {
 
 export function updateSessionAutoContinue(id: number, patch: unknown): AutoContinueConfig | null {
   const row = q.sessionById.get(id);
-  if (!row || row.agent === 'bash') return null;
+  // of a project's member they rest: an older page or the app sends them along with the rest, as "off"
+  if (!row || row.agent === 'bash' || inProject(id)) return null;
   const s = live.get(id);
   if (s) return s.setAutoContinue(patch);
   const next = normalizeAutoContinue(patch, parseAutoContinue(row.auto_continue));

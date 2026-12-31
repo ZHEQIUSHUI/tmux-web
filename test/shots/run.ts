@@ -156,6 +156,18 @@ const PAGES: Shot[] = [
       await turn(t, [['.overlay [placeholder="例如：推理加速重构"]', '写到一半']]);
     },
   },
+  { name: '项目成员出错时的对话', hash: '#/s/12', go: (t) => t.see('.ac-banner') },
+  { name: '项目成员的会话设置', hash: '#/s/12', go: async (t) => (await t.see('.ac-banner'), await t.click('设置', '.pane-head'), await t.see('.ac-proj'), await t.eval(`document.querySelector('.ac-proj').scrollIntoView({ block: 'center' })`)) },
+  {
+    name: '从出错的对话去设自动继续',
+    hash: '#/s/12',
+    go: async (t) => {
+      await t.see('.ac-banner');
+      await t.click('设置自动继续');
+      await t.holds('.alarm-form textarea', '继续');
+      await t.until('定时看板在眼前', `(() => { const r = document.querySelector('.alarm-form').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight / 2; })()`);
+    },
+  },
   {
     name: '新建项目用现有会话',
     go: async (t, phone) => {

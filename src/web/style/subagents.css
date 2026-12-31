@@ -16,6 +16,9 @@
 .ac-box {
   gap: 8px;
 }
+.ac-proj .link {
+  margin-left: 8px;
+}
 .ac-chips {
   display: flex;
   align-items: center;

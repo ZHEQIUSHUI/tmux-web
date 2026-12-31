@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ProjectDetail, ProjectMemberInfo, ProjectSummary, ProjectTaskStatus } from './api';
 import { Markdown } from './chat';
 import { ago } from './lib';
@@ -6,11 +6,18 @@ import { countTasks, Face, TASK_STATES, TaskBar, TaskColumns, TaskEdit, type Tas
 import { Chevron } from './ui';
 
 /** One board of a project: a card with its name, what it is up to and its buttons. It folds. */
-export function BoardCard({ project, name, note, ops, children, class: cls }: { project: number; name: string; note?: any; ops?: any; children: any; class?: string }) {
+/** `show`: opened and brought into view, whenever it is another one */
+export function BoardCard({ project, name, note, ops, children, class: cls, show }: { project: number; name: string; note?: any; ops?: any; children: any; class?: string; show?: object | null }) {
   const [shut, setShut] = useKept<'' | '1'>(`${project}:shut:${name}`, '');
   const open = !shut;
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!show) return;
+    setShut('');
+    requestAnimationFrame(() => card.current?.scrollIntoView({ block: 'start' }));
+  }, [show]);
   return (
-    <section class={`board ${cls ?? ''}`} aria-label={name}>
+    <section ref={card} class={`board ${cls ?? ''}`} aria-label={name}>
       <header>
         <button type="button" class="board-title" aria-expanded={open} onClick={() => setShut(shut ? '' : '1')}>
           <Chevron open={open} />

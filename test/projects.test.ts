@@ -63,6 +63,7 @@ import {
 import { argsWithSubagents } from '../src/server/project-roles.js';
 import { removeRole } from '../src/server/roles.js';
 import { Screen } from '../src/server/screen.js';
+import { LiveSession, setLiveForTest, updateSessionAutoContinue } from '../src/server/sessions.js';
 
 let seq = 0;
 
@@ -100,7 +101,6 @@ function installMockSessions() {
       restarted.push(id);
       if (args !== undefined) db.prepare('update sessions set args = ? where id = ?').run(args, id);
     },
-    updateSessionAutoContinue: () => null,
   });
   return { deleted, restarted };
 }
@@ -999,7 +999,6 @@ test('a new project takes in sessions that are there already, as they are, and g
           ops.deleted.push({ id });
           q.deleteSession.run(id);
         },
-        updateSessionAutoContinue: () => null,
       } as any);
       return { gone: () => ops.deleted.map((d) => d.id), made };
     };
@@ -1433,11 +1432,10 @@ test('alarms: the lead sets them for anybody, others for themselves; each goes o
     for (const a of await list()) await removeProjectAlarm(user, d.id, a.id);
     const dev2 = (await addProjectMember(user, d.id, { roleKeys: ['dev'], roleTitle: '开发二', agent: 'claude', useWorktree: false })).members.find((m) => m.roleTitle === '开发二')!;
     db.prepare('update sessions set agent_mail = 1 where owner_id = ?').run(user.id);
-    const world = { err: {} as Record<number, string>, retries: false, stats: parseStats(''), st: 'idle' as any, left: 50 as number | null };
+    const world = { err: {} as Record<number, string>, stats: parseStats(''), st: 'idle' as any, left: 50 as number | null };
     const look = {
       statusOf: () => world.st,
       errorOf: (id: number) => world.err[id] ?? '',
-      retries: () => world.retries,
       stats: async () => world.stats,
       quota: async () => {
         if (world.left === null) throw new Error('查询太频繁');
@@ -1469,28 +1467,36 @@ test('alarms: the lead sets them for anybody, others for themselves; each goes o
     world.err[D2] = 'API Error: 529';
     assert.equal(await runConditions(false, look, t + 62 * min), 1, 'tried again, the same trouble');
     arrived();
-    world.retries = true;
-    assert.equal(await runConditions(false, look, t + 93 * min), 0, 'its session does it by itself');
-    world.retries = false;
+    // one that names it and one for all: just one of them speaks
+    const two = (await addProjectAlarm(user, d.id, { cond: { kind: 'error', memberId: dev2.id, every: 30, self: true }, text: '接着做' })).alarms;
+    const named = two.find((x) => x.text === '接着做')!;
+    const both = (id: number) => (db.prepare("select text from agent_mail where to_id = ? and text in ('继续', '接着做') order by rowid").all(id) as { text: string }[]).map((x) => x.text);
+    const had = both(D2).length;
+    for (let i = 93; i <= 153; i++) {
+      await runConditions(false, look, t + i * min);
+      arrived();
+    }
+    assert.deepEqual(both(D2).slice(had), ['接着做', '接着做'], '一次错误每 30 分钟只发一遍，按指定成员的那条');
+    await removeProjectAlarm(user, d.id, named.id);
     world.err = {};
     world.st = 'idle';
-    await runConditions(false, look, t + 94 * min);
+    await runConditions(false, look, t + 154 * min);
     assert.equal((await list())[0].now, '');
     world.err[boss.id] = 'API Error: 500';
-    assert.equal(await runConditions(false, look, t + 95 * min), 0, 'from the start again');
-    assert.equal(await runConditions(false, look, t + 125 * min), 1);
+    assert.equal(await runConditions(false, look, t + 155 * min), 0, 'from the start again');
+    assert.equal(await runConditions(false, look, t + 185 * min), 1);
     assert.equal(plain(boss.id), 1, 'the lead too');
     world.err = {};
-    await runConditions(false, look, t + 126 * min);
+    await runConditions(false, look, t + 186 * min);
     arrived();
     // to somebody else, just once
     await addProjectAlarm(user, d.id, { cond: { kind: 'error', memberId: dev2.id, every: 0 }, text: '看一下' });
     world.err[D2] = 'API Error: 529';
-    assert.equal(await runConditions(false, look, t + 127 * min), 1);
+    assert.equal(await runConditions(false, look, t + 187 * min), 1);
     arrived();
     assert.match(conds()[0], /「开发二」遇到 API 错误（API Error: 529）：\n看一下/);
     world.err[D2] = 'API Error: 529';
-    assert.equal(await runConditions(false, look, t + 128 * min), 0);
+    assert.equal(await runConditions(false, look, t + 188 * min), 0);
     world.err = {};
 
     // a number of times, then it stops
@@ -1687,5 +1693,84 @@ test('uploads: plain names only, into .tw-project/docs, nothing overwritten unas
     setProjectSessionOpsForTest();
     await docsSettled();
     fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test("自动继续 of a session's own rests while it is in a project, and is as it was when it leaves", async () => {
+  installMockSessions();
+  const user = makeUser();
+  const own = { enabled: true, intervalMin: 7, prompt: '接着干', maxRetries: 3 };
+  /** One stopped at an API error, with a sending of its own planned. */
+  const stopped = (name: string) => {
+    const s = makeDirectSession(user.id, name);
+    q.setAutoContinue.run(JSON.stringify(own), s.id);
+    const l = new LiveSession(q.sessionById.get(s.id)!);
+    (l as any).stream = { close() {} };
+    l.status = 'idle';
+    setLiveForTest(l);
+    l.handleAutoContinue('idle', 'API Error: 529');
+    assert.ok(l.autoContinueState().nextAt, '单独会话：已排好');
+    return l;
+  };
+  const kept = (l: LiveSession) => JSON.parse(q.sessionById.get(l.row.id)!.auto_continue);
+  const off = async (l: LiveSession, what: string) => {
+    let st = l.autoContinueState();
+    assert.deepEqual([st.nextAt, st.enabled, st.inProject, st.apiError], [null, false, true, 'API Error: 529'], what);
+    l.handleAutoContinue('idle', 'API Error: 529 again');
+    st = l.autoContinueState();
+    assert.deepEqual([st.nextAt, st.apiError], [null, 'API Error: 529 again'], `${what}：再出错也不排，仍看得到错误`);
+    assert.equal(await l.fireAutoContinue(), false);
+    assert.equal(updateSessionAutoContinue(l.row.id, { enabled: false, prompt: '改掉' }), null);
+    assert.deepEqual(kept(l), own, `${what}：原来的设置没动`);
+    l.handleAutoContinue('idle', 'API Error: 529');
+  };
+  const back = (l: LiveSession, what: string) => {
+    const st = l.autoContinueState();
+    assert.deepEqual([st.enabled, st.intervalMin, st.prompt, st.maxRetries, st.inProject, st.attempts], [true, 7, '接着干', 3, false, 0], what);
+    assert.ok(st.nextAt! > Date.now() + 6 * 60_000, `${what}：从头等一个间隔`);
+  };
+  const [lead, dev, next] = ['负责', '开发', '接班'].map(stopped);
+  try {
+    // with a new project, as an added member, in another's place
+    const p = await createProject(user, { name: '进出', hostId: localHostId, cwd: '/tmp', members: [{ roleKey: 'pm', roleTitle: '负责人', sessionId: lead.row.id, lead: true }] });
+    await off(lead, '新建项目');
+    const team = await addProjectMember(user, p.id, { roleKeys: ['dev'], roleTitle: '开发', sessionId: dev.row.id });
+    await off(dev, '拉进团队');
+    const seat = team.members.find((m) => m.roleTitle === '开发')!.id;
+    await replaceProjectMember(user, p.id, seat, next.row.id);
+    await off(next, '接替');
+    back(dev, '被接替');
+
+    // the page says whether an alarm sees to it
+    const said: (boolean | undefined)[] = [];
+    next.on('state', (s: any) => said.push(s.autoContinue.alarmSet));
+    const forLead = (await addProjectAlarm(user, p.id, { cond: { kind: 'error', memberId: p.members[0].id, every: 30, self: true }, text: '继续' })).alarms[0];
+    assert.equal(said.at(-1), false, '只管别人的不算');
+    await updateProjectAlarm(user, p.id, forLead.id, { cond: { kind: 'error', memberId: 0, every: 30, self: true } });
+    assert.equal(said.at(-1), true);
+    await updateProjectAlarm(user, p.id, forLead.id, { on: false });
+    assert.equal(said.at(-1), false, '停用的不算');
+
+    await removeProjectMember(user, p.id, seat);
+    back(next, '离队');
+
+    // due, and waiting for its turn to type, when it is taken into the team again
+    let typed = 0;
+    let turn = () => {};
+    Object.assign(next as any, { screen: { flush: async () => {}, analyze: () => ({ status: 'idle', apiError: 'API Error: 529' }), hasPromptInput: () => false, dispose() {} }, clearPromptInput: async () => void typed++, transcriptPath: async () => null });
+    const before = next.serializeInput(undefined, () => new Promise<void>((r) => (turn = r)));
+    await new Promise((r) => setTimeout(r, 5));
+    const due = next.fireAutoContinue();
+    await new Promise((r) => setTimeout(r, 20));
+    await addProjectMember(user, p.id, { roleKeys: ['dev'], roleTitle: '回来', sessionId: next.row.id });
+    turn();
+    await before;
+    assert.deepEqual([await due, typed], [false, 0], '正要发的那次也不发了');
+    (next as any).screen = null;
+    await deleteProject(user, p.id);
+    back(lead, '项目删除');
+  } finally {
+    for (const l of [lead, dev, next]) l.stop();
+    setProjectSessionOpsForTest();
   }
 });

@@ -35,7 +35,6 @@ import {
   normalizeSessionCwd,
   resolveSessionCwd,
   restartSession,
-  updateSessionAutoContinue,
 } from './sessions.js';
 import {
   argsWithSubagents,
@@ -135,7 +134,6 @@ const defaultSessionOps = {
   deleteSession,
   resolveSessionCwd,
   restartSession,
-  updateSessionAutoContinue,
 };
 export let sessionOps = { ...defaultSessionOps };
 
@@ -518,7 +516,6 @@ export interface CreateProjectMemberInput {
   worktreeBranch?: string;
   /** may start subagents; left out: yes, unless it only manages or keeps records */
   subagents?: boolean;
-  autoContinue?: unknown;
   /** a session that is there already: it keeps its agent, options and directory, what is said of them here doesn't count */
   sessionId?: number;
 }
@@ -561,7 +558,7 @@ function normalizeMemberInput(ownerId: number, m: CreateProjectMemberInput, idx:
     can_staff: Number(m.canStaff === true),
     can_broadcast: Number(typeof m.canBroadcast === 'boolean' ? m.canBroadcast : roleKeys.includes('pm') || roleKeys.includes('architect')),
   };
-  return { roleKey, roleTitle, duty, agent, args, subagents, useWorktree, worktreeBranch, autoContinue: m.autoContinue, perms };
+  return { roleKey, roleTitle, duty, agent, args, subagents, useWorktree, worktreeBranch, perms };
 }
 
 /** A session of the user's that can join `projectId`, or a new project. */
@@ -584,6 +581,8 @@ const mailOn = (sessionId: number) => {
   const live = getLive(sessionId);
   if (live) live.row.agent_mail = 1;
 };
+/** After it joined or left: 自动继续 of its own is off in a project. */
+const joinedOrLeft = (...ids: (number | null | undefined)[]) => ids.forEach((id) => id && getLive(id)?.membershipChanged());
 
 export async function createProject(user: UserRow, input: CreateProjectInput): Promise<ProjectDetail> {
   const name = String(input.name || '').trim().slice(0, 60);
@@ -659,9 +658,6 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
         live.row.note = note;
         live.row.agent_mail = 1;
       }
-      if (m.autoContinue && typeof m.autoContinue === 'object') {
-        sessionOps.updateSessionAutoContinue(sess.id, m.autoContinue);
-      }
       m.sess = sess;
     }
     // Those that were there already come last, and all at once: if anything goes wrong, nothing has happened to them.
@@ -709,6 +705,7 @@ export async function createProject(user: UserRow, input: CreateProjectInput): P
   if (chosen >= 0) q.setProjectLead.run(roster[chosen].id, projId);
   ensureLead(projId);
   for (const r of roster) r.is_lead = q.projectMemberById.get(r.id)!.is_lead;
+  joinedOrLeft(...roster.map((r) => r.session_id));
 
   const proj = q.projectById.get(projId)!;
   q.insertProjectEvent.run({
@@ -804,6 +801,7 @@ export async function deleteProject(user: UserRow, projectId: number, deleteSess
   }
 
   q.deleteProject.run(proj.id);
+  joinedOrLeft(...members.map((m) => m.session_id));
   budgetNotified.delete(proj.id);
   hub.emit('list');
   return { ok: true, keptWorktrees, notDeleted };
@@ -874,9 +872,6 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
       live.row.note = note;
       live.row.agent_mail = 1;
     }
-    if (m.autoContinue && typeof m.autoContinue === 'object') {
-      sessionOps.updateSessionAutoContinue(sess.id, m.autoContinue);
-    }
     roleKey = m.roleKey;
     perms = m.perms;
     roleTitle = m.roleTitle;
@@ -904,6 +899,7 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
       ...perms,
     }).lastInsertRowid,
   );
+  joinedOrLeft(sess.id);
   if (hired) q.setMemberHiredBy.run(hired.by.id, memberId);
   if (input.lead === true) q.setProjectLead.run(memberId, proj.id);
   ensureLead(proj.id);
@@ -1021,6 +1017,7 @@ export async function removeProjectMember(user: UserRow, projectId: number, memb
   const sess = member.session_id ? q.sessionById.get(member.session_id) : undefined;
   if (sess) q.saveFormer.run(sess.id, proj.id, JSON.stringify(member), Date.now());
   q.deleteProjectMember.run(member.id);
+  joinedOrLeft(sess?.id);
   ensureLead(proj.id);
   let kept: string | void = undefined;
   const notDeleted: string[] = [];
@@ -1059,6 +1056,7 @@ export async function replaceProjectMember(user: UserRow, projectId: number, mem
   const old = member.session_id ? q.sessionById.get(member.session_id) : undefined;
   const was = [...new Set([...member.was.split('\n'), old?.name ?? ''])].filter((n) => n && n !== sess.name);
   q.replaceMember.run({ id: member.id, session_id: sess.id, agent: sess.agent, args: sess.args, worktree_branch: '', was: was.join('\n') });
+  joinedOrLeft(sess.id, old?.id);
   const note = `[${proj.name}] ${member.role_title}`.slice(0, 500);
   q.setAgentMail.run(1, sess.id);
   if (!sess.note) q.setNote.run(note, sess.id);

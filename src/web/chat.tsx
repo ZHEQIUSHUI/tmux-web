@@ -1368,6 +1368,7 @@ export function ChatView({
   jump: jumpReq = null,
   onJumpHandled,
   projectCtx = null,
+  onOpenAlarms,
   onOpenProject,
 }: {
   session: SessionInfo;
@@ -1377,6 +1378,8 @@ export function ChatView({
   jump?: JumpTarget | null;
   onJumpHandled?: () => void;
   projectCtx?: ProjectChatCtx | null;
+  /** the project, at its 定时看板; `add`: with a new one for API errors filled in */
+  onOpenAlarms?: (projectId: number, add?: boolean) => void;
   onOpenProject?: (projectId: number) => void;
 }) {
   // a cache that is behind is still shown at once, then brought up to date
@@ -2421,6 +2424,21 @@ export function ChatView({
                   取消本次
                 </button>
               )}
+            </div>
+          )}
+        </div>
+      )}
+      {state.autoContinue?.inProject && state.autoContinue.apiError && (
+        <div class="banner ac-banner">
+          <div class="ac-banner-text">
+            <b>检测到 API 错误</b> · {state.autoContinue.alarmSet ? '由项目的定时看板处理' : '项目里还没有设自动继续'}
+            <span class="ac-banner-err">{state.autoContinue.apiError}</span>
+          </div>
+          {projectCtx && (
+            <div class="ac-banner-ops">
+              <button type="button" class="ghost small" onClick={() => onOpenAlarms?.(projectCtx.projectId, !state.autoContinue?.alarmSet)}>
+                {state.autoContinue.alarmSet ? '定时看板' : '设置自动继续'}
+              </button>
             </div>
           )}
         </div>

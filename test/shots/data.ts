@@ -1,5 +1,5 @@
 // What the pages are filled with, made up. The types are the page's own: when the API changes, tsc says so here.
-import type { ChatItem, Folder, Group, HostInfo, Me, Page, ProjectAlarms, ProjectDetail, ProjectDoc, ProjectMemberInfo, ProjectSummary, ProjectTask, SessionInfo, Status } from '../../src/web/api';
+import type { AutoContinueState, ChatItem, Folder, Group, HostInfo, Me, Page, ProjectAlarms, ProjectDetail, ProjectDoc, ProjectMemberInfo, ProjectSummary, ProjectTask, SessionInfo, Status } from '../../src/web/api';
 import type { ClaudeState, ClaudeUsage } from '../../src/web/chat';
 
 /** 2026-03-18 14:30 in Shanghai: the time it is on every page */
@@ -24,7 +24,7 @@ const sessions: SessionInfo[] = [
   session(5, '训练脚本', 'offline', 90, { hostId: 2, host: '训练机', cwd: '/srv/train', deleting: { error: '没删掉：「训练机」连不上，agent 可能还在跑（ssh: connect to host 10.0.0.8 port 22: Connection refused）', at: ago(80) } }),
   session(6, '终端', 'idle', 60 * 24 * 3, { agent: 'bash' }),
   session(11, '商城·负责人', 'busy', 1),
-  session(12, '商城·前端', 'idle', 12),
+  session(12, '商城·前端', 'idle', 12, { inProject: true }),
   session(13, '商城·测试', 'waiting', 7, { agent: 'codex' }),
 ];
 const folders: Folder[] = [{ id: 1, name: '商城', note: '', position: 0 }, { id: 2, name: '空文件夹', note: '', position: 1 }];
@@ -145,6 +145,7 @@ export function live(path: string, query: URLSearchParams): [string, unknown][] 
   return (query.get('s') ?? '').split(',').flatMap((s): [string, unknown][] => {
     const sid = Number(s.split(':')[0]);
     const row = sessions.find((x) => x.id === sid);
-    return row ? [['state', { sid, data: { status: row.status, preview: '', error: '' } }]] : [];
+    const stopped = sid === 12 && { autoContinue: { enabled: false, intervalMin: 30, prompt: '继续', maxRetries: 16, apiError: 'API Error: 529 Overloaded', nextAt: null, attempts: 0, lastSentAt: null, paused: false, inProject: true, alarmSet: false } satisfies AutoContinueState };
+    return row ? [['state', { sid, data: { status: row.status, preview: '', error: '', ...stopped } }]] : [];
   });
 }
