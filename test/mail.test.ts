@@ -1,4 +1,4 @@
-import './helpers.js';
+import { cc, writeLines } from './helpers.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { db, freeName, q, separateNames } from '../src/server/db.js';
 import { Host } from '../src/server/host.js';
-import { awaitAnswer, envelope, inLog, findSession, DEFAULT_ROUNDS, holdUp, markMail, nextBatch, send, sessionOfToken, sessionToken } from '../src/server/mail.js';
+import { awaitAnswer, envelope, inLog, findSession, repliesTo, DEFAULT_ROUNDS, holdUp, markMail, nextBatch, send, sessionOfToken, sessionToken } from '../src/server/mail.js';
 import { TW_SCRIPT } from '../src/server/mail-cli.js';
 import { Screen } from '../src/server/screen.js';
 import { contactText } from '../src/web/contact.js';
@@ -265,4 +265,34 @@ test('the head with the old name is still recognized, in the page and in the log
     assert.deepEqual(await inLog(other.agent, local, file, [m.uid]), [m.uid]);
   }
   fs.rmSync(dir, { recursive: true });
+});
+
+test('an answer is found however much was done before it', async () => {
+  const a = user();
+  const [me, other] = [session(a, '问的'), session(a, '答的')];
+  const ask = (text: string) => send({ ownerId: a, row: me, label: '' }, '答的', text, { ask: true });
+  const local = new Host({ id: 1, name: '本机', kind: 'local', address: 'localhost', port: 0, ssh_user: '', created_at: 1 } as any);
+  const work = (n: number, pad = '') =>
+    Array.from({ length: n }, (_, i) => [
+      cc.assistant([{ type: 'tool_use', id: `t${i}`, name: 'Bash', input: { command: `echo ${i}` } }]),
+      cc.user([{ type: 'tool_result', tool_use_id: `t${i}`, content: `${i}${pad}` }]),
+    ]).flat();
+  for (const [times, pad] of [[20, ''], [150, ''], [3000, ''], [40, 'x'.repeat(200_000)]] as const) {
+    const [one, two, none] = [ask('第一个'), ask('第二个'), ask('还没打进去')];
+    const file = writeLines(`ask-${times}.jsonl`, [
+      cc.user('以前的话'),
+      cc.assistant([{ type: 'text', text: '以前的回答' }]),
+      cc.user(envelope(one)),
+      cc.assistant([{ type: 'text', text: '我先看看' }]),
+      ...work(times, pad),
+      cc.assistant([{ type: 'text', text: '答案一' }]),
+      cc.user(envelope(two)),
+      ...work(times, pad),
+    ]);
+    const got = await repliesTo('claude', local, file, [one, two, none]);
+    assert.equal(got.get(one.uid)?.text, '答案一', `${times} 次工具`);
+    assert.ok(got.has(two.uid) && got.get(two.uid) === undefined, '在记录里，但还没回答');
+    assert.ok(!got.has(none.uid));
+    db.prepare('delete from agent_mail where owner_id = ?').run(a);
+  }
 });

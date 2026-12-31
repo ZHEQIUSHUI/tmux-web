@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
 import { config } from './config.js';
-import { db, instanceId, q, type MailRow, type PeerRow, type SessionRow } from './db.js';
+import { db, instanceId, q, type Agent, type MailRow, type PeerRow, type SessionRow } from './db.js';
 import type { Host } from './host.js';
 import { backend, getLive, hub, mailUnread, type LiveSession } from './sessions.js';
 import { push } from './notify.js';
 import { TW_SCRIPT } from './mail-cli.js';
 import { projectBudgetPause } from './projects.js';
-import { codexTranscript, readFull, readPage, searchLog, type ChatItem } from './transcript.js';
+import { codexTranscript, readFull, readPage, readTalk, searchLog, type ChatItem } from './transcript.js';
 
 /**
  * Messages between agents, whatever their make: one runs `tw send <session> "..."` in its shell, the
@@ -142,7 +142,7 @@ export async function inLog(agent: SessionRow['agent'], host: Host, file: string
     uids.map(async (uid) => {
       // one search for both names; the snippet has what stands before the match
       const head = new RegExp(`\\[(?:Banyan|tmux-web) 消息 #${uid} `);
-      return (await searchLog(agent, host, file, `消息 #${uid} `)).some((h) => h.role === 'user' && head.test(h.snippet));
+      return (await searchLog(agent, host, file, ` #${uid} `)).some((h) => h.role === 'user' && head.test(h.snippet));
     }),
   );
   return uids.filter((_, i) => seen[i]);
@@ -372,6 +372,24 @@ export async function awaitAnswer(uid: string, ms: number, gone: AbortSignal): P
 const ANSWERED_MS = 4000;
 const NO_WORDS_MS = 20_000;
 
+/** What was said to each question, by its uid: undefined if nothing yet, no entry if the question is not in the log. */
+export async function repliesTo(agent: Agent, host: Host, file: string, asks: Pick<MailRow, 'uid' | 'batch'>[]): Promise<Map<string, ChatItem | undefined>> {
+  const items = await readTalk(agent, host, file, asks.flatMap((a) => [a.uid, ...(a.batch ? [a.batch] : [])]).map((uid) => ` #${uid} `));
+  const found = new Map<string, ChatItem | undefined>();
+  for (const ask of asks) {
+    const at = items.findIndex((it) => it.role === 'user' && [...it.text.matchAll(HEADS)].some((h) => h[1] === ask.uid || h[1] === ask.batch));
+    if (at < 0) continue;
+    // what it said last before the next prompt; if another came in before it said anything, after that one
+    let reply: ChatItem | undefined;
+    for (const it of items.slice(at + 1)) {
+      if (it.role === 'user' && reply) break;
+      if (it.role === 'assistant' && it.text.trim()) reply = it;
+    }
+    found.set(ask.uid, reply);
+  }
+  return found;
+}
+
 /** The target of a question has finished: its last reply after the question is the answer. */
 async function collectAnswers(id: number) {
   const live = getLive(id);
@@ -385,19 +403,13 @@ async function collectAnswers(id: number) {
     const last = (await live.host.shText(`tail -c 400000 -- "$1" | grep -o '"type":"\\(task_started\\|task_complete\\|turn_aborted\\)"' | tail -n 1`, [file])).trim();
     if (last.includes('task_started')) return laterCollect(id);
   }
-  const { items } = await readPage(live.row.agent, live.host, file, null, 100);
+  const found = await repliesTo(live.row.agent, live.host, file, asks);
   for (const ask of asks) {
-    const at = items.findIndex((it) => it.role === 'user' && [...it.text.matchAll(HEADS)].some((h) => h[1] === ask.uid || h[1] === ask.batch));
-    if (at < 0) {
+    if (!found.has(ask.uid)) {
       if (Date.now() - (ask.sent_at ?? 0) < 60_000) laterCollect(id);
       continue;
     }
-    // what it said last before the next prompt; if another came in before it said anything, after that one
-    let reply: ChatItem | undefined;
-    for (const it of items.slice(at + 1)) {
-      if (it.role === 'user' && reply) break;
-      if (it.role === 'assistant' && it.text.trim()) reply = it;
-    }
+    const reply = found.get(ask.uid);
     if (!reply && Date.now() - (settledAt.get(id) ?? 0) < NO_WORDS_MS) {
       laterCollect(id);
       continue;

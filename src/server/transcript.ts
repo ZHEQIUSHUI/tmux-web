@@ -456,6 +456,26 @@ export async function readPage(agent: Agent, host: Host, file: string, before: n
   return { items: groups.reverse().flat(), start, end, hasMore: start > 0 };
 }
 
+/**
+ * What was said (no tool calls) from the first line that has one of `marks` to the end, however much was
+ * done in between. Nothing if none has.
+ */
+export async function readTalk(agent: Agent, host: Host, file: string, marks: string[]): Promise<ChatItem[]> {
+  if (!marks.length) return [];
+  // only the line's offset is wanted, and the line may be long
+  const at = (await host.shText(`f=$1; shift; for m; do LC_ALL=C grep -b -m 1 -F -e "$m" -- "$f" | head -c 20 | cut -d: -f1 | head -n 1; done | sort -n | head -n 1`, [file, ...marks])).trim();
+  if (!/^\d+$/.test(at)) return [];
+  const pages: ChatItem[][] = [];
+  let before: number | null = null;
+  do {
+    const p: Page = await readPage(agent, host, file, before, 500);
+    pages.push(p.items.filter((it) => (it.role === 'user' || it.role === 'assistant') && it.text.trim()));
+    before = p.start;
+    if (!p.hasMore) break;
+  } while (before > Number(at));
+  return pages.reverse().flat();
+}
+
 /** A search hit: the message it is in, with a bit of text around the match. */
 export interface SearchHit {
   id: string;
