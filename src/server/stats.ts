@@ -10,6 +10,8 @@ export interface HostStats {
   cpu: { usage: number; cores: number; load: [number, number, number] };
   mem: { total: number; available: number; swapTotal: number; swapFree: number };
   gpus: { index: number; name: string; util: number; memUsed: number; memTotal: number; temp: number }[];
+  /** the hottest of each, in °C, where there is a sensor */
+  temps: { cpu?: number; disk?: number; ddr?: number };
   disks: { mount: string; size: number; used: number; avail: number }[];
   procs: { pid: number; cpu: number; mem: number; rss: number; name: string; user?: string }[];
 }
@@ -30,6 +32,7 @@ const SCRIPT = [
   `grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo | sed 's/^/MEM /'`,
   `command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>/dev/null | sed 's/^/GPU /'`,
   `df -P -k -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs -x fuse.snapfuse 2>/dev/null | tail -n +2 | sed 's/^/DF /'`,
+  `for h in /sys/class/hwmon/hwmon*; do case "$(cat $h/name 2>/dev/null)" in coretemp|k10temp|zenpower|cpu_thermal) k=cpu ;; nvme|drivetemp) k=disk ;; spd5118|jc42) k=ddr ;; *) continue ;; esac; for t in $h/temp*_input; do [ -r "$t" ] && echo "TEMP $k $(cat "$t" 2>/dev/null || echo 0) $(cat "\${t%_input}_label" 2>/dev/null)"; done; done`,
   `true`,
 ].join('; ');
 
@@ -48,11 +51,13 @@ export function parseStats(out: string): HostStats {
     cpu: { usage: 0, cores: 0, load: [0, 0, 0] },
     mem: { total: 0, available: 0, swapTotal: 0, swapFree: 0 },
     gpus: [],
+    temps: {},
     disks: [],
     procs: [],
   };
   const cpu: number[][] = [];
   const seen = new Set<string>();
+  let ctl = 0;
   for (const line of out.split('\n')) {
     const sp = line.indexOf(' ');
     const tag = line.slice(0, sp);
@@ -89,6 +94,14 @@ export function parseStats(out: string): HostStats {
         st.gpus.push({ index: n(g[0]), name: g[1] ?? '', util: n(g[2]), memUsed: n(g[3]) * 1024 * 1024, memTotal: n(g[4]) * 1024 * 1024, temp: n(g[5]) });
         break;
       }
+      case 'TEMP': {
+        const t = Number(f[1]) / 1000;
+        if (!(t > 0 && t < 150)) break;
+        // AMD's Tctl is for the fans, up to dozens of degrees above the real one: only if there is no other
+        if (f[2] === 'Tctl') ctl = Math.max(ctl, t);
+        else st.temps[f[0] as 'cpu'] = Math.max(st.temps[f[0] as 'cpu'] ?? 0, t);
+        break;
+      }
       case 'DF': {
         // Filesystem 1024-blocks Used Available Capacity Mounted-on (the mount may have spaces)
         const mount = f.slice(5).join(' ');
@@ -113,6 +126,7 @@ export function parseStats(out: string): HostStats {
       }
     }
   }
+  if (ctl) st.temps.cpu ??= ctl;
   // /proc/stat: user nice system idle iowait irq softirq steal …; busy = everything but idle+iowait
   if (cpu.length === 2) {
     const total = (a: number[]) => a.slice(0, 8).reduce((s, x) => s + (x || 0), 0);

@@ -87,7 +87,7 @@ import {
   updateTask,
   upsertProjectKv,
 } from './projects.js';
-import { addProjectAlarm, agentAlarm, listProjectAlarms, removeProjectAlarm, startAlarms, updateProjectAlarm } from './project-alarms.js';
+import { addProjectAlarm, agentAlarm, alarmReadings, listProjectAlarms, removeProjectAlarm, startAlarms, updateProjectAlarm } from './project-alarms.js';
 import { addProjectDoc, agentDoc, listProjectDocs, readProjectDoc, removeProjectDoc } from './project-docs.js';
 import { removeRole } from './roles.js';
 import { parsePreviewPath, previewCookie, proxyHttp, proxyUpgrade, readPreviewCookie, type ProxyTarget } from './proxy.js';
@@ -1116,6 +1116,9 @@ route('DELETE', '/_tw/api/projects/:id/kv/:kvId', (req, res, [id, kvId]) => {
 
 route('GET', '/_tw/api/projects/:id/alarms', async (req, res, [id]) => {
   sendJson(req, res, 200, await listProjectAlarms(requireUser(req), Number(id)));
+});
+route('GET', '/_tw/api/projects/:id/alarms/now', async (req, res, [id]) => {
+  sendJson(req, res, 200, await alarmReadings(requireUser(req), Number(id)));
 });
 route('POST', '/_tw/api/projects/:id/alarms', async (req, res, [id]) => {
   sendJson(req, res, 200, await addProjectAlarm(requireUser(req), Number(id), await readJson(req)));

@@ -38,10 +38,14 @@ tw：和 tmux-web 里的其他 agent 会话互相发消息与团队协作
                                                         时间按本机的钟：07:00、12-31 07:00、+30m、+2h；不写重复就只发一次
   tw alarm add --every <30m|2h> "要做什么" [--to 成员] [--patrol]
                                                         每隔一段时间重复；--patrol 是巡查：附上成员状态和未完成的任务，没有就不发，可以不写要做什么
-  tw alarm add --on-error <成员|any> "要做什么" [--to 成员]
-                                                        有成员遇到 API 错误时发一次
+  tw alarm add --on-error <成员|any> [--every 30m] "继续" [--to 成员]
+                                                        遇到 API 错误时每隔一段时间发一次，直到恢复；不写 --to 就发给出错的成员自己
   tw alarm add --quota <claude|codex|agy> --below|--above <剩余百分比> [--window 5h|week] "要做什么" [--to 成员]
                                                         额度剩得少于（或恢复到）这么多时发一次
+  tw alarm add --when <状况> [--value 数值] [--who 成员] "要做什么" [--to 成员]
+                                                        idle 空闲分钟、dead 会话退出、blocked 任务受阻、alldone 全部完成、disk 剩余GB、mem 已用%、
+                                                        cpu 占用%、gpuidle 显卡空闲分钟、gpufree 空闲显存GB、cputemp gputemp disktemp ddrtemp 温度
+  循环的（--daily、--every、--on-error 等）可加 --times 次数，发够就停
   tw alarm del|off|on <编号>                            删掉、停用、启用
   tw doc [list]                                         查看文档看板（给用户看的文档；.tw-project/ 里的自动列出）
   tw doc add <文件> [--title 标题] [--note 用途]        把文件放上文档看板，或更新它的标题和用途
@@ -260,7 +264,7 @@ case "$cmd" in
     case "$sub" in
       list|ls) call alarm --data-urlencode "action=list" ;;
       add|set)
-        when=; text=; to=; days=; every=; patrol=; onerr=; quota=; below=; above=; win=
+        when=; text=; to=; days=; every=; patrol=; onerr=; quota=; below=; above=; win=; what=; value=; who=; times=
         while [ $# -gt 0 ]; do
           case "$1" in
             --to|--days) [ $# -ge 2 ] || { usage >&2; exit 2; }; [ "$1" = --to ] && to=$2 || days=$2; shift 2 ;;
@@ -269,9 +273,9 @@ case "$cmd" in
             --every) [ $# -ge 2 ] || { usage >&2; exit 2; }; every=$2; shift 2 ;;
             --every=*) every=\${1#--every=}; shift ;;
             --patrol) patrol=1; shift ;;
-            --on-error|--quota|--below|--above|--window)
+            --on-error|--quota|--below|--above|--window|--when|--value|--who|--times)
               [ $# -ge 2 ] || { usage >&2; exit 2; }
-              case "$1" in --on-error) onerr=$2 ;; --quota) quota=$2 ;; --below) below=$2 ;; --above) above=$2 ;; --window) win=$2 ;; esac; shift 2 ;;
+              case "$1" in --on-error) onerr=$2 ;; --quota) quota=$2 ;; --below) below=$2 ;; --above) above=$2 ;; --window) win=$2 ;; --when) what=$2 ;; --value) value=$2 ;; --who) who=$2 ;; --times) times=$2 ;; esac; shift 2 ;;
             --daily) days=daily; shift ;;
             --weekdays) days=weekdays; shift ;;
             --once) days=; shift ;;
@@ -280,12 +284,12 @@ case "$cmd" in
           esac
         done
         # no time of day then: all of it is what to do
-        if [ -n "$every$onerr$quota" ]; then text="$when\${text:+ }$text"; when=; fi
+        if [ -n "$every$onerr$quota$what" ]; then text="$when\${text:+ }$text"; when=; fi
         # a date and its time without quotes around them
         case "$when" in *:*|+*) ;; *) case "$text" in [0-9]*:[0-9][0-9]\ *) when="$when \${text%% *}"; text=\${text#* } ;; esac ;; esac
-        [ -n "$when$every$onerr$quota" ] || { usage >&2; exit 2; }
+        [ -n "$when$every$onerr$quota$what" ] || { usage >&2; exit 2; }
         if [ "$text" = - ]; then text=$(cat); fi
-        call alarm --data-urlencode "action=add" --data-urlencode "when=$when" --data-urlencode "days=$days" --data-urlencode "every=$every" --data-urlencode "patrol=$patrol" --data-urlencode "onError=$onerr" --data-urlencode "quota=$quota" --data-urlencode "below=$below" --data-urlencode "above=$above" --data-urlencode "window=$win" --data-urlencode "to=$to" --data-urlencode "text=$text" ;;
+        call alarm --data-urlencode "action=add" --data-urlencode "when=$when" --data-urlencode "days=$days" --data-urlencode "every=$every" --data-urlencode "patrol=$patrol" --data-urlencode "onError=$onerr" --data-urlencode "quota=$quota" --data-urlencode "below=$below" --data-urlencode "above=$above" --data-urlencode "window=$win" --data-urlencode "what=$what" --data-urlencode "value=$value" --data-urlencode "who=$who" --data-urlencode "times=$times" --data-urlencode "to=$to" --data-urlencode "text=$text" ;;
       del|rm|off|on)
         [ "$sub" = rm ] && sub=del
         [ $# -eq 1 ] || { usage >&2; exit 2; }

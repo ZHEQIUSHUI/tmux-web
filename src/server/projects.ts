@@ -1223,7 +1223,7 @@ const ALARMS =
 const EVERY =
   '- 闹钟和定时巡查现在是同一种「定时任务」，都用 tw alarm，用户在「定时看板」里看。每隔一段时间重复：`~/.local/bin/tw alarm add --every 30m "要做什么"`；定时巡查进度：加 `--patrol`（`tw alarm add --every 30m --patrol`），会附上成员状态和未完成的任务，没有未完成的就不发。每次都花额度，间隔别太短，不需要了就删掉';
 const ON_COND =
-  '- 还可以定「条件触发」，某件事发生时才发一次，不用自己反复查看：成员遇到 API 错误时 `~/.local/bin/tw alarm add --on-error any "要做什么" [--to 成员名]`（any 是任何成员，也可以写成员名）；额度用到一定程度时 `tw alarm add --quota claude --below 20 "要做什么"`，恢复时把 --below 换成 --above，agent 可写 claude、codex、agy，可加 --window 5h 或 week。适合用来换人接手、先存好进度，或额度恢复后继续';
+  '- 还可以定「条件触发」，某件事发生时才发，不用自己反复查看：成员遇到 API 错误时，每隔一段时间给它自己发一句，直到恢复：`~/.local/bin/tw alarm add --on-error any --every 30m "继续"`（any 是任何成员，也可以写成员名；--to 改为发给别人）；额度用到一定程度时 `tw alarm add --quota claude --below 20 "要做什么"`，恢复时把 --below 换成 --above，agent 可写 claude、codex、agy，可加 --window 5h 或 week；团队和机器的状况用 `tw alarm add --when disk --value 50 "要做什么"`，可选 idle 空闲太久、dead 会话退出、blocked 任务受阻、alldone 全部完成、disk 硬盘剩余 GB、mem 内存 %、cpu 占用 %、gpuidle 显卡空闲分钟、gpufree 空闲显存 GB、cputemp、gputemp、disktemp、ddrtemp 温度。循环的都可以加 --times 次数，发够就停。适合用来先存好进度，或额度恢复后继续';
 
 /** What goes with a duty, told to whoever has it. */
 const KEEPS_INFO =

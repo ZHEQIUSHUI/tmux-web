@@ -272,8 +272,21 @@ export interface JumpTarget {
 }
 
 export type AlarmCond =
-  | { kind: 'error'; memberId: number }
-  | { kind: 'quota'; agent: 'claude' | 'codex' | 'agy'; window: '' | '5h' | 'week'; op: 'below' | 'above'; pct: number };
+  | { kind: 'error'; memberId: number; every: number; self: boolean }
+  | { kind: 'quota'; agent: 'claude' | 'codex' | 'agy'; window: '' | '5h' | 'week'; op: 'below' | 'above'; pct: number }
+  | { kind: 'watch'; what: string; value: number; memberId: number };
+/** A ready-made condition; as in src/server/watch.ts. */
+export interface WatchKind {
+  what: string;
+  group: 'team' | 'host';
+  label: string;
+  ask: string;
+  unit: string;
+  def: number;
+  min: number;
+  max: number;
+  member: boolean;
+}
 /** Sends a member something to do at a time of day or every so often; as in src/server/project-alarms.ts. */
 export interface ProjectAlarm {
   id: number;
@@ -285,6 +298,9 @@ export interface ProjectAlarm {
   every: number;
   patrol: boolean;
   cond: AlarmCond | null;
+  waits: string;
+  max: number;
+  sent: number;
   now: string;
   nextAt: number;
   on: boolean;
@@ -296,6 +312,7 @@ export interface ProjectAlarms {
   /** the clock of the project's machine, in minutes ahead of UTC */
   offset: number;
   alarms: ProjectAlarm[];
+  watches: WatchKind[];
 }
 
 /** A message from another agent that waits to be typed into a session. */

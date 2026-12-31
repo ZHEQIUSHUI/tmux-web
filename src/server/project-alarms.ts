@@ -6,18 +6,25 @@ import { push } from './notify.js';
 import { leadOf, memberStatus, patrolNote, projectFor, requireSenderProject, resolveMemberRef } from './projects.js';
 import { quotaLeft, type QuotaAgent, type QuotaLeft, type QuotaWindow } from './quota.js';
 import { getLive, hub } from './sessions.js';
+import { hostStats, type HostStats } from './stats.js';
+import { holdOf, readHost, readTeam, restOf, WATCHES, watchKind, watchText, type Reading, type WatchKey, type WatchKind } from './watch.js';
 
 // The timed tasks of a project: at a time of day, or every so often, a member gets a message with
 // something to do. A patrol is one that brings the state of the team and its open tasks. Set by the
 // members with `tw alarm` or in the page. The time is the one of the clock on the project's machine.
 // Some wait for something to happen instead (AlarmCond).
 
-/** Sent when this begins to be so, once each time. */
+/** Sent when this begins to be so. */
 export type AlarmCond =
-  /** a member stopped at an API error; memberId 0: whichever */
-  | { kind: 'error'; memberId: number }
+  /**
+   * a member stopped at an API error; memberId 0: whichever. `every`: minutes between the messages
+   * until it has recovered (0: just one); `self`: they go to that member, not to the alarm's
+   */
+  | { kind: 'error'; memberId: number; every: number; self: boolean }
   /** what is left of the plan: under so many percent, or back to that */
-  | { kind: 'quota'; agent: QuotaAgent; window: QuotaWindow | ''; op: 'below' | 'above'; pct: number };
+  | { kind: 'quota'; agent: QuotaAgent; window: QuotaWindow | ''; op: 'below' | 'above'; pct: number }
+  /** one of watch.ts; memberId 0: whichever */
+  | { kind: 'watch'; what: WatchKey; value: number; memberId: number };
 
 export interface ProjectAlarm {
   id: number;
@@ -35,6 +42,11 @@ export interface ProjectAlarm {
   patrol: boolean;
   /** null: at a time */
   cond: AlarmCond | null;
+  /** what it waits for, in words */
+  waits: string;
+  /** how often at most, 0: no limit; how often it was */
+  max: number;
+  sent: number;
   /** how it stands with that, when last looked at */
   now: string;
   /** the next time it goes off; 0: it won't */
@@ -49,6 +61,8 @@ export interface ProjectAlarms {
   /** the machine's clock, in minutes ahead of UTC */
   offset: number;
   alarms: ProjectAlarm[];
+  /** the ready-made conditions there are */
+  watches: WatchKind[];
 }
 
 const MINUTE = 60_000;
@@ -148,7 +162,10 @@ export function parseEvery(v: unknown): number {
 }
 
 const AGENTS: Record<QuotaAgent, string> = { claude: 'Claude', codex: 'Codex', agy: 'AGY' };
-const condOf = (a: ProjectAlarmRow): AlarmCond | null => (a.cond ? JSON.parse(a.cond) : null);
+const condOf = (a: ProjectAlarmRow): AlarmCond | null => {
+  const c = a.cond ? JSON.parse(a.cond) : null;
+  return c?.kind === 'error' ? { every: 0, self: false, ...c } : c;
+};
 
 function parseCond(v: unknown, members: ProjectMemberRow[]): AlarmCond | null {
   const c = v as Partial<Record<string, unknown>> | null | undefined;
@@ -156,7 +173,16 @@ function parseCond(v: unknown, members: ProjectMemberRow[]): AlarmCond | null {
   if (c.kind === 'error') {
     const memberId = Number(c.memberId) || 0;
     if (memberId && !members.some((m) => m.id === memberId)) throw new HttpError(400, '这个成员不在团队里了');
-    return { kind: 'error', memberId };
+    return { kind: 'error', memberId, every: c.every === undefined ? 30 : parseEvery(c.every), self: c.self === true };
+  }
+  if (c.kind === 'watch') {
+    const k = watchKind(c.what);
+    if (!k) throw new HttpError(400, `没有「${c.what ?? ''}」这种条件，可以用 ${WATCHES.map((w) => `${w.what}（${w.label}）`).join('、')}`);
+    const value = !k.ask ? 0 : c.value === undefined || c.value === '' ? k.def : Number(String(c.value).replace(/[^\d.]+$/, ''));
+    if (k.ask && !(Number.isInteger(value) && value >= k.min && value <= k.max)) throw new HttpError(400, `${k.label}：写 ${k.min} 到 ${k.max} 的整数，单位是${k.unit}`);
+    const memberId = k.member ? Number(c.memberId) || 0 : 0;
+    if (memberId && !members.some((m) => m.id === memberId)) throw new HttpError(400, '这个成员不在团队里了');
+    return { kind: 'watch', what: k.what, value, memberId };
   }
   if (c.kind !== 'quota') throw new HttpError(400, '不支持的条件');
   const agent = String(c.agent ?? '').toLowerCase() as QuotaAgent;
@@ -169,9 +195,19 @@ function parseCond(v: unknown, members: ProjectMemberRow[]): AlarmCond | null {
 }
 
 function condText(c: AlarmCond, members: ProjectMemberRow[]): string {
-  if (c.kind === 'error') return `${c.memberId ? `「${members.find((m) => m.id === c.memberId)?.role_title ?? '已离队的成员'}」` : '有成员'}遇到 API 错误时`;
+  if (c.kind === 'watch') return watchText(c.what, c.value, c.memberId ? `「${members.find((m) => m.id === c.memberId)?.role_title ?? '已离队的成员'}」` : '');
+  if (c.kind === 'error') return `${c.memberId ? `「${members.find((m) => m.id === c.memberId)?.role_title ?? '已离队的成员'}」` : '有成员'}遇到 API 错误时${c.every ? `${everyText(c.every)}一次，直到恢复` : ''}`;
   return `${AGENTS[c.agent]} ${c.window === '5h' ? '5 小时' : c.window === 'week' ? '本周' : ''}额度${c.op === 'below' ? '剩余低于' : '恢复到'} ${c.pct}% 时`;
 }
+
+/** How often at most; empty or 0: no limit. */
+function parseTimes(v: unknown): number {
+  const n = Number(v || 0);
+  if (!Number.isInteger(n) || n < 0 || n > 10_000) throw new HttpError(400, '次数写 1 到 10000 的整数，不写就是不限');
+  return n;
+}
+/** Only those that go on by themselves are counted. */
+const loops = (a: { days: string; every: number; cond: AlarmCond | null }) => !!(a.days || a.every || (a.cond?.kind === 'error' && a.cond.every));
 
 const everyText = (min: number) => (min % 60 ? `每 ${min} 分钟` : `每 ${min / 60} 小时`);
 /** When: 每天 07:00, 每 30 分钟, 07:00 */
@@ -213,17 +249,25 @@ const target = (members: ProjectMemberRow[], a: ProjectAlarmRow) => members.find
 /** of the conditions, by alarm: what was seen last, in words */
 const seenNow = new Map<number, string>();
 
+const selfOf = (a: ProjectAlarmRow) => {
+  const c = condOf(a);
+  return c?.kind === 'error' && c.self;
+};
+
 function info(a: ProjectAlarmRow, members: ProjectMemberRow[]): ProjectAlarm {
   return {
     id: a.id,
     memberId: a.member_id,
-    to: target(members, a)?.role_title ?? '',
+    to: selfOf(a) ? '出错的成员' : (target(members, a)?.role_title ?? ''),
     text: a.text,
     time: a.time,
     days: a.days,
     every: a.every_min,
     patrol: !!a.patrol,
     cond: condOf(a),
+    waits: a.cond ? condText(condOf(a)!, members) : '',
+    max: a.max_n,
+    sent: a.sent_n,
     now: a.is_on ? (seenNow.get(a.id) ?? '') : '',
     nextAt: a.is_on ? a.next_at : 0,
     on: !!a.is_on,
@@ -237,7 +281,7 @@ const sorted = (rows: ProjectAlarmRow[]) => [...rows].sort((a, b) => b.is_on - a
 
 async function board(proj: ProjectRow): Promise<ProjectAlarms> {
   const members = q.projectMembers.all(proj.id);
-  return { offset: (await offsetOf(proj)) ?? own(Date.now()), alarms: sorted(q.projectAlarms.all(proj.id)).map((a) => info(a, members)) };
+  return { offset: (await offsetOf(proj)) ?? own(Date.now()), alarms: sorted(q.projectAlarms.all(proj.id)).map((a) => info(a, members)), watches: WATCHES };
 }
 export const listProjectAlarms = async (user: UserRow, projectId: number) => board(projectFor(user, projectId));
 
@@ -254,13 +298,14 @@ const textOf = (v: unknown, patrol: boolean) => {
 
 const setLately = new Map<number, number[]>();
 
-function add(proj: ProjectRow, to: ProjectMemberRow, by: string, input: { when: string; days: string; every: number; patrol: boolean; text: string; cond: AlarmCond | null }, offset: number | null): ProjectAlarmRow {
+function add(proj: ProjectRow, to: ProjectMemberRow, by: string, input: { when: string; days: string; every: number; patrol: boolean; text: string; cond: AlarmCond | null; times: number }, offset: number | null): ProjectAlarmRow {
   if (q.projectAlarms.all(proj.id).filter((a) => a.is_on).length >= MAX_ALARMS) throw new HttpError(400, `定时任务最多 ${MAX_ALARMS} 个，先删掉一些`);
   if (input.cond && (input.every || input.when || input.days)) throw new HttpError(400, '按条件触发的，不用再写时间');
   if (input.every && (input.when || input.days)) throw new HttpError(400, '每隔一段时间的，不用再写几点或星期几');
+  if (input.times && !loops(input)) throw new HttpError(400, '只发一次的不用写次数');
   const { time, at } = input.cond ? { time: '', at: 0 } : input.every ? { time: '', at: Date.now() + input.every * MINUTE } : parseWhen(input.when, input.days, offset, Date.now());
   const id = Number(
-    q.insertProjectAlarm.run({ project_id: proj.id, member_id: to.id, text: input.text, time, days: input.days, every_min: input.every, patrol: Number(input.patrol), cond: input.cond ? JSON.stringify(input.cond) : '', utc_offset: offset, next_at: at, set_by: by, created_at: Date.now() }).lastInsertRowid,
+    q.insertProjectAlarm.run({ project_id: proj.id, member_id: to.id, text: input.text, time, days: input.days, every_min: input.every, patrol: Number(input.patrol), cond: input.cond ? JSON.stringify(input.cond) : '', max_n: input.times, utc_offset: offset, next_at: at, set_by: by, created_at: Date.now() }).lastInsertRowid,
   );
   seenNow.delete(id); // numbers are used again
   changed(proj);
@@ -274,6 +319,7 @@ export interface AlarmInput {
   every?: unknown;
   patrol?: unknown;
   cond?: unknown;
+  times?: unknown;
   text?: unknown;
   memberId?: unknown;
   on?: unknown;
@@ -289,7 +335,7 @@ function memberIn(proj: ProjectRow, id: unknown): ProjectMemberRow {
 export async function addProjectAlarm(user: UserRow, projectId: number, input: AlarmInput): Promise<ProjectAlarms> {
   const proj = projectFor(user, projectId);
   const patrol = input.patrol === true;
-  add(proj, memberIn(proj, input.memberId), '用户', { when: String(input.when ?? ''), days: parseDays(input.days), every: parseEvery(input.every), patrol, cond: parseCond(input.cond, q.projectMembers.all(proj.id)), text: textOf(input.text, patrol) }, await offsetOf(proj));
+  add(proj, memberIn(proj, input.memberId), '用户', { when: String(input.when ?? ''), days: parseDays(input.days), every: parseEvery(input.every), patrol, cond: parseCond(input.cond, q.projectMembers.all(proj.id)), times: parseTimes(input.times), text: textOf(input.text, patrol) }, await offsetOf(proj));
   return board(proj);
 }
 
@@ -315,6 +361,9 @@ export async function updateProjectAlarm(user: UserRow, projectId: number, alarm
     const w = parseWhen(input.when !== undefined ? String(input.when) : a.time, next.days, offset, Date.now());
     Object.assign(next, { time: w.time, cond: '', every_min: 0, next_at: w.at, utc_offset: offset, is_on: 1, last_err: '' });
   }
+  if (input.times !== undefined) next.max_n = loops({ days: next.days, every: next.every_min, cond: condOf(next) }) ? parseTimes(input.times) : 0;
+  // set up anew: counted from the start
+  if (next.is_on && !a.is_on) next.sent_n = 0;
   if (input.on !== undefined) switchTo(next, !!input.on);
   q.updateProjectAlarm.run(next);
   if (next.cond !== a.cond) seenNow.delete(a.id);
@@ -325,7 +374,10 @@ export async function updateProjectAlarm(user: UserRow, projectId: number, alarm
 
 /** On again: from now on, not what it would have been meanwhile. */
 function switchTo(a: ProjectAlarmRow, on: boolean) {
-  if (on && !a.is_on) a.cond_state = '';
+  if (on && !a.is_on) {
+    a.cond_state = '';
+    a.sent_n = 0;
+  }
   a.is_on = on ? 1 : 0;
   if (on && (repeats(a) || a.next_at <= Date.now())) a.next_at = following(a, Date.now());
 }
@@ -337,8 +389,9 @@ export async function removeProjectAlarm(user: UserRow, projectId: number, alarm
   return board(proj);
 }
 
+const usedUp = (a: ProjectAlarmRow) => a.max_n > 0 && a.sent_n >= a.max_n;
 const line = (a: ProjectAlarmRow, members: ProjectMemberRow[]) =>
-  `#${a.id}\t${a.cond ? condText(condOf(a)!, members) : repeats(a) ? whenText(a) : dayAndClock(a.next_at || a.last_at, a.utc_offset)}\t给 ${target(members, a)?.role_title ?? '-'}\t${a.is_on ? (a.cond ? seenNow.get(a.id) || '等条件发生' : repeats(a) ? `下次 ${dayAndClock(a.next_at, a.utc_offset)}` : '只发一次') : a.last_err || (repeats(a) || !a.last_at ? '已停用' : '已发过')}\t${a.patrol ? `巡查进度${a.text ? '：' : ''}` : ''}${a.text.replace(/\s+/g, ' ').slice(0, 120)}`;
+  `#${a.id}\t${a.cond ? condText(condOf(a)!, members) : repeats(a) ? whenText(a) : dayAndClock(a.next_at || a.last_at, a.utc_offset)}\t给 ${selfOf(a) ? '出错的成员' : (target(members, a)?.role_title ?? '-')}\t${a.is_on ? (a.cond ? seenNow.get(a.id) || '等条件发生' : repeats(a) ? `下次 ${dayAndClock(a.next_at, a.utc_offset)}` : '只发一次') : usedUp(a) ? `已发完 ${a.max_n} 次` : a.last_err || (repeats(a) || !a.last_at ? '已停用' : '已发过')}\t${a.patrol ? `巡查进度${a.text ? '：' : ''}` : ''}${a.text.replace(/\s+/g, ' ').slice(0, 120)}`;
 
 /** `tw alarm` */
 export async function agentAlarm(sender: SessionRow, action: string, b: Record<string, unknown> = {}): Promise<{ text: string }> {
@@ -357,25 +410,27 @@ export async function agentAlarm(sender: SessionRow, action: string, b: Record<s
     if (!to) throw new HttpError(404, `没有叫「${ref}」的成员，用 tw team 看有谁`);
     if (to.id !== me.id && !manages) throw new HttpError(403, `你只能给自己定；给别人定，请告诉主联系人「${leadOf(members)?.role_title}」`);
     const patrol = !!b.patrol && b.patrol !== '0';
-    const text = textOf(b.text, patrol);
+    const text = textOf(b.text || (b.onError ? '继续' : ''), patrol);
     const days = parseDays(b.days);
-    const every = parseEvery(b.every);
+    const every = b.onError ? 0 : parseEvery(b.every);
     let cond: AlarmCond | null = null;
-    if (b.onError && b.quota) throw new HttpError(400, '--on-error 和 --quota 一次只能用一个');
+    if ([b.onError, b.quota, b.what].filter(Boolean).length > 1) throw new HttpError(400, '--on-error、--quota、--when 一次只能用一个');
     if (b.onError) {
       const who = String(b.onError);
       const m = /^(any|all|任何|所有)$/i.test(who) ? null : resolveMemberRef(members, who);
-      cond = { kind: 'error', memberId: m?.id ?? 0 };
+      if (m?.id !== me.id && !manages) throw new HttpError(403, `你只能给自己定；给别人定，请告诉主联系人「${leadOf(members)?.role_title}」`);
+      cond = { kind: 'error', memberId: m?.id ?? 0, every: b.every ? parseEvery(b.every) : 30, self: !ref };
     } else if (b.quota) {
       if (!b.below === !b.above) throw new HttpError(400, '写上 --below 或 --above 其中一个，如 --quota claude --below 20');
       cond = parseCond({ kind: 'quota', agent: b.quota, window: b.window, op: b.above ? 'above' : 'below', pct: b.above || b.below }, members);
     }
+    if (b.what) cond = parseCond({ kind: 'watch', what: b.what, value: b.value, memberId: b.who && !/^(any|all)$/i.test(String(b.who)) ? resolveMemberRef(members, String(b.who))?.id : 0 }, members);
     const recent = (setLately.get(proj.id) ?? []).filter((t) => t > Date.now() - DAY);
     if (recent.length >= SETS_A_DAY) throw new HttpError(429, `这个项目一天内已经定了 ${SETS_A_DAY} 次，明天再定；要反复做的事用一个 --daily 或 --every 的`);
-    const a = add(proj, to, me.role_title, { when: String(b.when ?? ''), days, every, patrol, cond, text }, offset);
+    const a = add(proj, to, me.role_title, { when: String(b.when ?? ''), days, every, patrol, cond, times: parseTimes(b.times), text }, offset);
     setLately.set(proj.id, [...recent, Date.now()]);
-    if (cond) return { text: `已定 #${a.id}：${condText(cond, members)}发给「${to.role_title}」${patrol ? '，巡查进度' : ''}` };
-    return { text: `已定 #${a.id}：${repeats(a) ? `${whenText(a)}，下次 ` : ''}${dayAndClock(a.next_at, a.utc_offset)}（这台机器的时间）发给「${to.role_title}」${patrol ? '，巡查进度' : ''}` };
+    if (cond) return { text: `已定 #${a.id}：${condText(cond, members)}，发给${cond.kind === 'error' && cond.self ? '出错的成员自己' : `「${to.role_title}」`}${a.max_n ? `，最多 ${a.max_n} 次` : ''}${patrol ? '，巡查进度' : ''}` };
+    return { text: `已定 #${a.id}：${repeats(a) ? `${whenText(a)}，下次 ` : ''}${dayAndClock(a.next_at, a.utc_offset)}（这台机器的时间）发给「${to.role_title}」${a.max_n ? `，共 ${a.max_n} 次` : ''}${patrol ? '，巡查进度' : ''}` };
   }
   if (['del', 'on', 'off'].includes(action)) {
     const id = Number(String(b.id ?? '').replace(/^#/, ''));
@@ -431,11 +486,15 @@ export function runAlarms(now = Date.now(), statusOf = memberStatus): number {
         ...(a.text ? [a.text] : []),
         ...(note ? [note] : []),
         ...(left ? ['', '（原来要发给的成员已离队，所以发给你，由你做或安排别人）'] : []),
-        ...(repeats(a) ? ['', `不再需要就 \`~/.local/bin/tw alarm del ${a.id}\`。`] : []),
+        ...(a.max_n ? ['', `（第 ${a.sent_n + 1} 次，共 ${a.max_n} 次）`] : []),
+        ...(repeats(a) && a.sent_n + 1 !== a.max_n ? ['', `不再需要就 \`~/.local/bin/tw alarm del ${a.id}\`。`] : []),
       ].join('\n');
       try {
         void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目定时「${proj.name}」` }, sess!.name, text));
         rang++;
+        a.sent_n++;
+        if (usedUp(a)) Object.assign(a, { is_on: 0, next_at: 0 });
+        q.updateProjectAlarm.run(a);
       } catch (e: any) {
         a.last_err = `没送到：${String(e?.message || e).slice(0, 120)}`;
         q.updateProjectAlarm.run(a);
@@ -455,40 +514,138 @@ export function runAlarms(now = Date.now(), statusOf = memberStatus): number {
 const real = {
   statusOf: memberStatus,
   errorOf: (sessionId: number) => getLive(sessionId)?.apiError ?? '',
+  /** its session goes on by itself after a while (自动继续 in its settings): no second message for the same */
+  retries: (sessionId: number) => !!getLive(sessionId)?.autoContinueState().nextAt,
   quota: (agent: QuotaAgent, sessionIds: number[]): Promise<QuotaLeft[]> => quotaLeft(agent, sessionIds),
+  stats: (hostId: number): Promise<HostStats> => {
+    const host = getHost(hostId);
+    return host ? hostStats(host, hostId) : Promise.reject(new Error('机器不在了'));
+  },
 };
 
-/** To its member, and a notice for the person: with an account used up the member may not get to it. */
-function begun(a: ProjectAlarmRow, proj: ProjectRow, members: ProjectMemberRow[], what: string, about: number | null) {
+/** Of a member at an API error: how many were sent, and when the next is. */
+type Trouble = Record<string, { n: number; at: number }>;
+
+const mailLabel = (proj: ProjectRow) => `项目定时「${proj.name}」`;
+/** Why it could not be sent, or ''. */
+function tell(proj: ProjectRow, sess: SessionRow | undefined, text: string): string {
+  if (!sess) return '没有人可以收';
+  try {
+    void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: mailLabel(proj) }, sess.name, text));
+    return '';
+  } catch (e: any) {
+    return `没送到：${String(e?.message || e).slice(0, 120)}`;
+  }
+}
+const sessionOf = (m: ProjectMemberRow | null | undefined) => (m?.session_id ? q.sessionById.get(m.session_id) : undefined);
+const offText = (a: ProjectAlarmRow) => ['', `不再需要就 \`~/.local/bin/tw alarm del ${a.id}\`。`];
+const LEFT = ['', '（原来要发给的成员已离队，所以发给你，由你做或安排别人）'];
+const noticeOf = (proj: ProjectRow, sessionId: number, what: string, text: string) =>
+  push({ sessionId, projectId: proj.id, kind: 'waiting', title: `项目「${proj.name}」：${what}`.slice(0, 160), text: text.slice(0, 160) });
+
+/** A plan got low or is back, or one of the ready-made conditions came true: to the member, and a notice for the person, as the member may not get to it. */
+function began(a: ProjectAlarmRow, proj: ProjectRow, members: ProjectMemberRow[], what: string) {
   const to = target(members, a);
-  const sess = to?.session_id ? q.sessionById.get(to.session_id) : undefined;
+  const sess = sessionOf(to);
   const note = a.patrol && to ? patrolNote(proj, to, members) : '';
   a.last_at = Date.now();
-  a.last_err = !to || !sess ? '没有人可以收' : note === null ? NO_TASKS : '';
-  // "whichever member" and it is the one to be told: it can't look after its own trouble
-  if (!a.last_err && to!.session_id !== about) {
-    const text = [
-      `【条件触发】${what}。${a.patrol ? '巡查进度' : '请现在做'}：`,
-      ...(a.text ? [a.text] : []),
-      ...(note ? [note] : []),
-      ...(to!.id !== a.member_id ? ['', '（原来要发给的成员已离队，所以发给你，由你做或安排别人）'] : []),
-      '',
-      `不再需要就 \`~/.local/bin/tw alarm del ${a.id}\`。`,
-    ].join('\n');
-    try {
-      void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目定时「${proj.name}」` }, sess!.name, text));
-    } catch (e: any) {
-      a.last_err = `没送到：${String(e?.message || e).slice(0, 120)}`;
-    }
-  }
+  a.last_err =
+    note === null
+      ? NO_TASKS
+      : tell(proj, sess, [`【条件触发】${what}。${a.patrol ? '巡查进度' : '请现在做'}：`, ...(a.text ? [a.text] : []), ...(note ? [note] : []), ...(to && to.id !== a.member_id ? LEFT : []), ...offText(a)].join('\n'));
   q.updateProjectAlarm.run(a);
-  const at = about ?? sess?.id;
-  if (at) push({ sessionId: at, projectId: proj.id, kind: 'waiting', title: `项目「${proj.name}」：${what}`.slice(0, 160), text: a.last_err || (to!.session_id === about ? '它自己就是接收人，没有另外发' : `已发给「${to!.role_title}」：${a.text || '巡查进度'}`).slice(0, 160) });
+  if (sess) noticeOf(proj, sess.id, what, a.last_err || `已发给「${to!.role_title}」：${a.text || '巡查进度'}`);
   changed(proj);
 }
 
-/** `read`: also what is left of the plans, which takes a while. How many began. */
-export async function runConditions(read: boolean, look: typeof real = real): Promise<number> {
+/** Members at an API error: the message goes out every so often until each has recovered. How many were sent. */
+function lookAtErrors(a: ProjectAlarmRow, c: Extract<AlarmCond, { kind: 'error' }>, proj: ProjectRow, members: ProjectMemberRow[], now: number, look: typeof real): number {
+  const was: Trouble = a.cond_state.startsWith('{') ? JSON.parse(a.cond_state) : {};
+  const is: Trouble = {};
+  const lines: string[] = [];
+  let n = 0;
+  for (const m of members) {
+    if (!m.session_id || (c.memberId && c.memberId !== m.id)) continue;
+    const error = look.errorOf(m.session_id);
+    const had = was[m.id];
+    // over only once it has finished something: while it tries again it's still the same trouble
+    if (!error && !(had && look.statusOf(m.session_id) !== 'idle')) continue;
+    const t = (is[m.id] = had ? { ...had } : { n: 0, at: now + c.every * MINUTE });
+    const to = c.self ? m : target(members, a);
+    const sess = sessionOf(to);
+    if (!had) noticeOf(proj, m.session_id, `「${m.role_title}」遇到 API 错误`, `${error.slice(0, 90)}。${c.every ? `${everyText(c.every)}发一次「${a.text.slice(0, 40)}」，直到恢复` : `已发给「${to?.role_title ?? ''}」`}`);
+    const own = !!error && look.retries(m.session_id);
+    lines.push(`${m.role_title}正出错${own ? '，会话自己会重试' : t.n ? `，已发 ${t.n}${a.max_n ? `/${a.max_n}` : ''} 次` : ''}`);
+    if (!error || own || now < t.at || (!c.every && t.n) || (a.max_n && t.n > a.max_n)) continue;
+    if (a.max_n && t.n === a.max_n) {
+      t.n++;
+      noticeOf(proj, m.session_id, `「${m.role_title}」还没恢复`, `已经发了 ${a.max_n} 次，先停了。它恢复以后再出错会重新开始`);
+      continue;
+    }
+    // the last one still waits to be delivered: not another behind it
+    if (sess && q.mailWaiting.get(sess.id, mailLabel(proj))) continue;
+    const text = to?.id === m.id ? a.text : [`【条件触发】「${m.role_title}」遇到 API 错误（${error.slice(0, 120)}）${c.every ? `，还没恢复，第 ${t.n + 1} 次提醒` : ''}：`, a.text, ...(!c.self && to && to.id !== a.member_id ? LEFT : []), ...offText(a)].join('\n');
+    a.last_err = tell(proj, sess, text);
+    a.last_at = now;
+    q.updateProjectAlarm.run(a);
+    t.n++;
+    t.at = now + c.every * MINUTE;
+    n++;
+    lines[lines.length - 1] = `${m.role_title}正出错，已发 ${t.n}${a.max_n ? `/${a.max_n}` : ''} 次`;
+  }
+  const state = Object.keys(is).length ? JSON.stringify(is) : '{}';
+  if (state !== a.cond_state) q.setCondState.run(state, a.id);
+  const seen = lines.join('；');
+  if ((seenNow.get(a.id) ?? '') !== seen) {
+    seenNow.set(a.id, seen);
+    changed(proj);
+  }
+  return n;
+}
+
+/** One of watch.ts: what came true and lasted. How many were sent. */
+function lookAtWatch(a: ProjectAlarmRow, c: Extract<AlarmCond, { kind: 'watch' }>, proj: ProjectRow, r: Reading, now: number): number {
+  type Seen = Record<string, { since: number; sent?: boolean; gone?: number }>;
+  const first = !a.cond_state;
+  const was: Seen = first ? {} : JSON.parse(a.cond_state);
+  const is: Seen = {};
+  const fresh: string[] = [];
+  for (const h of r.hits) {
+    const t = (is[h.key] = { since: was[h.key]?.since ?? now, sent: was[h.key]?.sent });
+    // all done from the start: that is not news
+    if (first && c.what === 'alldone') t.sent = true;
+    if (t.sent || now - t.since < holdOf(c.what, c.value)) continue;
+    t.sent = true;
+    fresh.push(h.what);
+  }
+  for (const [k, t] of Object.entries(was)) {
+    if (is[k] || !t.sent) continue;
+    const gone = t.gone ?? now;
+    if (now - gone < restOf(c.what)) is[k] = { ...t, gone };
+  }
+  const state = JSON.stringify(is);
+  if (state !== a.cond_state) q.setCondState.run((a.cond_state = state), a.id);
+  if (fresh.length) began(a, proj, q.projectMembers.all(proj.id), fresh.slice(0, 5).join('；') + (fresh.length > 5 ? `，等 ${fresh.length} 项` : ''));
+  return fresh.length ? 1 : 0;
+}
+
+/** For the form: how it is on the project's machine now, and what can't be read there. */
+export async function alarmReadings(user: UserRow, projectId: number): Promise<Record<string, { now: string; ok: boolean }>> {
+  const proj = projectFor(user, projectId);
+  const st = await real.stats(proj.host_id);
+  return Object.fromEntries(
+    WATCHES.filter((w) => w.group === 'host').map((w) => {
+      try {
+        return [w.what, { now: readHost(w.what, w.def, st, proj.cwd).now, ok: true }];
+      } catch (e: any) {
+        return [w.what, { now: e.message, ok: false }];
+      }
+    }),
+  );
+}
+
+/** `read`: also what is left of the plans, which takes a while. How many were sent. */
+export async function runConditions(read: boolean, look: typeof real = real, now = Date.now()): Promise<number> {
   let n = 0;
   for (const { id, project_id } of q.condAlarms.all()) {
     const proj = q.projectById.get(project_id);
@@ -497,24 +654,26 @@ export async function runConditions(read: boolean, look: typeof real = real): Pr
     if (!proj || proj.status !== 'active' || !a?.is_on || !c) continue;
     let members = q.projectMembers.all(proj.id);
     if (c.kind === 'error') {
-      const was = new Set(a.cond_state.split(',').filter(Boolean).map(Number));
-      const is = new Set<number>();
-      const fresh: { m: ProjectMemberRow; error: string }[] = [];
-      for (const m of members) {
-        if (!m.session_id || (c.memberId && c.memberId !== m.id)) continue;
-        const error = look.errorOf(m.session_id);
-        if (error && !was.has(m.id)) fresh.push({ m, error });
-        // over only once it has finished something: while it tries again it's still the same trouble
-        if (error || (was.has(m.id) && look.statusOf(m.session_id) !== 'idle')) is.add(m.id);
+      n += lookAtErrors(a, c, proj, members, now, look);
+      continue;
+    }
+    if (c.kind === 'watch') {
+      const onHost = watchKind(c.what)?.group === 'host';
+      if (onHost && !read) continue;
+      let r: Reading | null = null;
+      let seen = '';
+      try {
+        const who = members.filter((m) => !c.memberId || m.id === c.memberId);
+        r = onHost ? readHost(c.what, c.value, await look.stats(proj.host_id), proj.cwd) : readTeam(c.what, c.value, who, q.projectTasks.all(proj.id), look.statusOf, (sid) => !!look.errorOf(sid));
+        seen = r.now;
+      } catch (e: any) {
+        seen = String(e?.message || e).slice(0, 60);
       }
-      const state = [...is].join();
-      const names = members.filter((m) => is.has(m.id)).map((m) => m.role_title);
-      seenNow.set(a.id, names.length ? `${names.join('、')}正出错` : '');
-      if (state !== a.cond_state) q.setCondState.run((a.cond_state = state), a.id);
-      for (const { m, error } of fresh) {
-        begun(a, proj, members, `「${m.role_title}」遇到 API 错误（${error.slice(0, 120)}）`, m.session_id);
-        n++;
-      }
+      const cond = a.cond;
+      a = q.projectAlarmById.get(id, project_id);
+      if (!a?.is_on || a.cond !== cond) continue;
+      if ((seenNow.get(a.id) ?? '') !== seen) seenNow.set(a.id, seen); // (goes up and down all the time: shown with the next look at the page)
+      if (r) n += lookAtWatch(a, c, proj, r, now);
       continue;
     }
     if (!read) continue;
@@ -533,9 +692,9 @@ export async function runConditions(read: boolean, look: typeof real = real): Pr
     const cond = a.cond;
     a = q.projectAlarmById.get(id, project_id);
     if (!a?.is_on || a.cond !== cond) continue;
-    const now = low ? `现在剩 ${low.left}%` : why;
-    if (seenNow.get(a.id) !== now) {
-      seenNow.set(a.id, now);
+    const seen = low ? `现在剩 ${low.left}%` : why;
+    if (seenNow.get(a.id) !== seen) {
+      seenNow.set(a.id, seen);
       changed(proj);
     }
     if (!low) continue; // not known: as it was
@@ -546,7 +705,7 @@ export async function runConditions(read: boolean, look: typeof real = real): Pr
     if (!met || before) continue;
     members = q.projectMembers.all(proj.id);
     const reset = c.op === 'below' && low.resetsAt ? Date.parse(low.resetsAt) : 0;
-    begun(a, proj, members, `${AGENTS[c.agent]} 的额度（${low.label}）${c.op === 'below' ? `只剩 ${low.left}%` : `恢复到 ${low.left}%`}${reset ? `，${dayAndClock(reset, a.utc_offset)} 重置` : ''}`, null);
+    began(a, proj, members, `${AGENTS[c.agent]} 的额度（${low.label}）${c.op === 'below' ? `只剩 ${low.left}%` : `恢复到 ${low.left}%`}${reset ? `，${dayAndClock(reset, a.utc_offset)} 重置` : ''}`);
     n++;
   }
   return n;

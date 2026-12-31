@@ -40,7 +40,7 @@ function zone(offset: number): string {
 }
 
 type Quota = Extract<AlarmCond, { kind: 'quota' }>;
-type Form = { id: number | null; time: string; repeat: 'once' | '1234567' | '12345' | 'own' | 'every' | 'error' | 'quota'; days: string; every: number; patrol: boolean; who: number; quota: Quota; date: string; memberId: number; text: string };
+type Form = { id: number | null; time: string; repeat: 'once' | '1234567' | '12345' | 'own' | 'every' | 'error' | 'quota' | `w:${string}`; days: string; every: number; patrol: boolean; who: number; quota: Quota; value: string; times: string; date: string; memberId: number; text: string };
 
 export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
   const id = detail.id;
@@ -49,6 +49,8 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
   const [form, setForm] = useState<Form | null>(null);
   const [formErr, setFormErr] = useState('');
   const [busy, setBusy] = useState(false);
+  /** how it is on the machine, asked when the form opens */
+  const [nowOf, setNowOf] = useState<Record<string, { now: string; ok: boolean }>>({});
   const take = (a: ProjectAlarms) => (seen.set(id, a), setGot(a), setErr(''));
 
   useEffect(() => {
@@ -67,19 +69,22 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
 
   const open = (a?: ProjectAlarm) => {
     setFormErr('');
-    if (!a) return setForm({ id: null, time: '07:00', repeat: 'once', days: '', every: 30, patrol: false, who: 0, quota, date: '', memberId: lead?.id ?? 0, text: '' });
+    api<typeof nowOf>('GET', `/_tw/api/projects/${id}/alarms/now`).then(setNowOf, () => {});
+    if (!a) return setForm({ id: null, time: '07:00', repeat: 'once', days: '', every: 30, patrol: false, who: 0, quota, value: '', times: '', date: '', memberId: lead?.id ?? 0, text: '' });
     const d = a.nextAt ? on(a.nextAt, offset) : null;
     setForm({
       id: a.id,
       time: a.time || '07:00',
-      repeat: a.cond ? a.cond.kind : a.every ? 'every' : !a.days ? 'once' : a.days === '1234567' || a.days === '12345' ? a.days : 'own',
+      repeat: a.cond ? (a.cond.kind === 'watch' ? `w:${a.cond.what}` : a.cond.kind) : a.every ? 'every' : !a.days ? 'once' : a.days === '1234567' || a.days === '12345' ? a.days : 'own',
       days: a.days,
-      every: a.every || 30,
+      every: a.cond?.kind === 'error' ? a.cond.every : a.every || 30,
       patrol: a.patrol,
-      who: a.cond?.kind === 'error' ? a.cond.memberId : 0,
+      who: a.cond && a.cond.kind !== 'quota' ? a.cond.memberId : 0,
+      value: a.cond?.kind === 'watch' && a.cond.value ? String(a.cond.value) : '',
+      times: a.max ? String(a.max) : '',
       quota: a.cond?.kind === 'quota' ? a.cond : quota,
       date: !a.days && !a.every && d ? `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}` : '',
-      memberId: detail.members.some((m) => m.id === a.memberId) ? a.memberId : (lead?.id ?? 0),
+      memberId: a.cond?.kind === 'error' && a.cond.self ? 0 : detail.members.some((m) => m.id === a.memberId) ? a.memberId : (lead?.id ?? 0),
       text: a.text,
     });
   };
@@ -101,13 +106,13 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
   const save = async (e: Event) => {
     e.preventDefault();
     if (!form) return;
+    const cond: AlarmCond | null = form.repeat === 'error' ? { kind: 'error', memberId: form.who, every: form.every, self: !form.memberId } : form.repeat === 'quota' ? form.quota : watch ? { kind: 'watch', what: watch.what, value: Number(form.value), memberId: form.who } : null;
     const every = form.repeat === 'every' ? form.every : 0;
-    const days = form.repeat === 'once' || form.repeat === 'error' || form.repeat === 'quota' || every ? '' : form.repeat === 'own' ? form.days : form.repeat;
+    const days = form.repeat === 'once' || cond || every ? '' : form.repeat === 'own' ? form.days : form.repeat;
     if (form.repeat === 'own' && !days) return setFormErr('选一下星期几');
-    const cond: AlarmCond | null = form.repeat === 'error' ? { kind: 'error', memberId: form.who } : form.repeat === 'quota' ? form.quota : null;
     if (cond?.kind === 'quota' && !(cond.pct >= 1 && cond.pct <= 100)) return setFormErr('百分比写 1 到 100');
     const at = cond ? { cond } : every ? { every } : { every, days, when: !days && form.date ? `${form.date} ${form.time}` : form.time };
-    const body = { ...at, patrol: form.patrol, text: form.text, memberId: form.memberId };
+    const body = { ...at, times: loops ? Number(form.times) || 0 : 0, patrol: form.patrol && form.repeat !== 'error', text: form.text, memberId: form.memberId || lead?.id };
     if (await send(form.id ? 'PATCH' : 'POST', form.id ? `/${form.id}` : '', body)) setForm(null);
   };
   /** the time in the form on the viewer's own clock */
@@ -117,36 +122,95 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
     return `${pad(Math.floor(t / 60))}:${pad(t % 60)}`;
   };
 
-  const setQuota = (p: Partial<Quota>) => form && setForm({ ...form, quota: { ...form.quota, ...p } });
-  const condText = (c: AlarmCond) => {
-    if (c.kind === 'error') return `${c.memberId ? (detail.members.find((m) => m.id === c.memberId)?.roleTitle ?? '已离队的成员') : '任何成员'}遇到 API 错误时`;
-    return `${AGENT_LABEL[c.agent]}${c.window ? (c.window === 'week' ? ' 本周' : ' 5 小时') : ' '}剩余${c.op === 'below' ? '低于' : '恢复到'} ${c.pct}% 时`;
+  const pick = (repeat: Form['repeat']) => {
+    if (!form) return;
+    const error = repeat === 'error';
+    // after an API error it is mostly the one that stopped that has to go on
+    setForm({ ...form, repeat, every: form.every || 30, memberId: error ? 0 : form.memberId || (lead?.id ?? 0), value: String((got?.watches ?? []).find((w) => `w:${w.what}` === repeat)?.def || ''), who: 0, times: error ? '20' : form.repeat === 'error' ? '' : form.times, text: error ? form.text.trim() || '继续' : form.repeat === 'error' && form.text === '继续' ? '' : form.text });
   };
+  const watchOf = (what: string) => got?.watches.find((w) => w.what === what);
+  const setQuota = (p: Partial<Quota>) => form && setForm({ ...form, quota: { ...form.quota, ...p } });
   const state = (a: ProjectAlarm) => {
-    if (a.cond) return `${condText(a.cond)}${a.on ? (a.now ? `（${a.now}）` : '') : '，已停用'}`;
+    if (a.cond) return `${a.waits}${a.on ? (a.now ? `（${a.now}）` : '') : '，已停用'}`;
     const often = a.every ? '循环' : a.days ? daysText(a.days) : '';
-    if (a.on) return a.every ? (a.nextAt <= Date.now() ? '循环，等它空闲后发' : `循环，${inText(a.nextAt)}`) : often || dayText(a.nextAt, offset);
-    if (often) return `${often}，已停用`;
+    if (a.on) return (a.max ? `已发 ${a.sent}/${a.max} 次，` : '') + (a.every ? (a.nextAt <= Date.now() ? '循环，等它空闲后发' : `循环，${inText(a.nextAt)}`) : often || dayText(a.nextAt, offset));
+    if (often) return a.max && a.sent >= a.max ? `${often}，已发完 ${a.max} 次` : `${often}，已停用`;
     return a.lastErr || (a.lastAt ? `${dayText(a.lastAt, offset)}已发` : '已停用');
   };
 
-  const timed = !!form && !['every', 'error', 'quota'].includes(form.repeat);
+  const watch = form?.repeat.startsWith('w:') ? got?.watches.find((w) => `w:${w.what}` === form.repeat) : undefined;
+  const timed = !!form && !watch && !['every', 'error', 'quota'].includes(form.repeat);
+  /** goes on by itself: can be given a number of times */
+  const loops = !!form && (form.repeat === 'error' ? !!form.every : form.repeat === 'every' || (timed && form.repeat !== 'once'));
+  const watchOptions = (group: 'team' | 'host') =>
+    (got?.watches ?? [])
+      .filter((w) => w.group === group)
+      .map((w) => (
+        <option key={w.what} value={`w:${w.what}`} disabled={nowOf[w.what]?.ok === false && form?.repeat !== `w:${w.what}`}>
+          {w.label}
+          {nowOf[w.what]?.ok === false ? '（这台机器读不到）' : ''}
+        </option>
+      ));
+  const whoField = form && (
+    <label>
+      谁
+      <select value={String(form.who)} onChange={(e) => setForm({ ...form, who: Number((e.target as HTMLSelectElement).value) })}>
+        <option value="0">任何成员</option>
+        {detail.members.map((m) => (
+          <option key={m.id} value={String(m.id)}>
+            {m.roleTitle}
+          </option>
+        ))}
+        {!!form.who && !detail.members.some((m) => m.id === form.who) && <option value={String(form.who)}>已离队的成员</option>}
+      </select>
+    </label>
+  );
   const editor = form && (
     <form class="proj-kv-form alarm-form" onSubmit={save}>
       <div class="alarm-when">
         <label>
           什么时候
-          <select value={form.repeat} onChange={(e) => setForm({ ...form, repeat: (e.target as HTMLSelectElement).value as Form['repeat'] })}>
-            <option value="once">只一次</option>
-            <option value="1234567">每天</option>
-            <option value="12345">工作日</option>
-            <option value="own">自选星期</option>
-            <option value="every">每隔一段时间</option>
-            <option value="error">遇到 API 错误时</option>
-            <option value="quota">额度变化时</option>
+          <select value={form.repeat} onChange={(e) => pick((e.target as HTMLSelectElement).value as Form['repeat'])}>
+            <optgroup label="按时间">
+              <option value="once">只一次</option>
+              <option value="1234567">每天</option>
+              <option value="12345">工作日</option>
+              <option value="own">自选星期</option>
+              <option value="every">每隔一段时间</option>
+            </optgroup>
+            <optgroup label="团队">
+              <option value="error">遇到 API 错误</option>
+              <option value="quota">额度变化</option>
+              {watchOptions('team')}
+            </optgroup>
+            <optgroup label="机器">{watchOptions('host')}</optgroup>
           </select>
         </label>
-        {form.repeat === 'every' ? (
+        {form.repeat === 'error' && (
+          <label>
+            没恢复前
+            <select value={String(form.every)} onChange={(e) => setForm({ ...form, every: Number((e.target as HTMLSelectElement).value) })}>
+              {[...new Set([...EVERY, form.every || 30])].sort((a, b) => a - b).map((n) => (
+                <option key={n} value={String(n)}>
+                  {everyText(n)}发一次
+                </option>
+              ))}
+              <option value="0">只发一次</option>
+            </select>
+          </label>
+        )}
+        {watch?.member && whoField}
+        {watch ? (
+          watch.ask && (
+            <label>
+              {watch.ask}
+              <span class="alarm-pct">
+                <input type="number" inputMode="numeric" min={watch.min} max={watch.max} step={1} value={form.value} onInput={(e) => setForm({ ...form, value: (e.target as HTMLInputElement).value })} required />
+                {watch.unit}
+              </span>
+            </label>
+          )
+        ) : form.repeat === 'every' ? (
           <label>
             间隔
             <select value={String(form.every)} onChange={(e) => setForm({ ...form, every: Number((e.target as HTMLSelectElement).value) })}>
@@ -158,18 +222,7 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
             </select>
           </label>
         ) : form.repeat === 'error' ? (
-          <label>
-            谁出错
-            <select value={String(form.who)} onChange={(e) => setForm({ ...form, who: Number((e.target as HTMLSelectElement).value) })}>
-              <option value="0">任何成员</option>
-              {detail.members.map((m) => (
-                <option key={m.id} value={String(m.id)}>
-                  {m.roleTitle}
-                </option>
-              ))}
-              {!!form.who && !detail.members.some((m) => m.id === form.who) && <option value={String(form.who)}>已离队的成员</option>}
-            </select>
-          </label>
+          whoField
         ) : form.repeat === 'quota' ? (
           <>
             <label>
@@ -210,6 +263,7 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
         <label>
           发给
           <select value={String(form.memberId)} onChange={(e) => setForm({ ...form, memberId: Number((e.target as HTMLSelectElement).value) })}>
+            {form.repeat === 'error' && <option value="0">出错的成员自己</option>}
             {detail.members.map((m) => (
               <option key={m.id} value={String(m.id)}>
                 {m.roleTitle}
@@ -217,6 +271,12 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
             ))}
           </select>
         </label>
+        {loops && (
+          <label>
+            {form.repeat === 'error' ? '最多几次' : '次数'}
+            <input type="number" inputMode="numeric" min={1} max={10000} step={1} placeholder="不限" value={form.times} onInput={(e) => setForm({ ...form, times: (e.target as HTMLInputElement).value })} />
+          </label>
+        )}
         {form.repeat === 'once' && (
           <label>
             日期，可不填
@@ -238,16 +298,18 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
         </div>
       )}
       {away && form.time && timed && <p class="dim small alarm-mine">{zone(offset)} {form.time}，你这边是 {mine(form.time)}</p>}
-      <label class="proj-check">
+      {watch && nowOf[watch.what] && <p class="dim small alarm-mine">{nowOf[watch.what].now}</p>}
+      {form.repeat !== 'error' && <label class="proj-check">
         <input type="checkbox" checked={form.patrol} onChange={(e) => setForm({ ...form, patrol: (e.target as HTMLInputElement).checked })} />
         <span>巡查进度：附上成员状态和没完成的任务；都完成了就不发</span>
-      </label>
+      </label>}
       <label>
-        {form.patrol ? '另外交代什么，可不填' : timed || form.repeat === 'every' ? '到时间做什么' : '发生时做什么'}
-        <textarea rows={3} value={form.text} onInput={(e) => setForm({ ...form, text: (e.target as HTMLTextAreaElement).value })} placeholder={form.patrol ? '例如：重点看测试有没有卡住' : form.repeat === 'error' ? '例如：看看它卡在哪，先安排别人接手' : form.repeat === 'quota' ? '例如：额度快用完了，先提交代码，把进度写进看板' : '例如：限速结束了，开始下载模型并跑一遍测速'} maxLength={4000} required={!form.patrol} />
+        {form.repeat === 'error' ? '发什么' : form.patrol ? '另外交代什么，可不填' : timed || form.repeat === 'every' ? '到时间做什么' : '发生时做什么'}
+        <textarea rows={3} value={form.text} onInput={(e) => setForm({ ...form, text: (e.target as HTMLTextAreaElement).value })} placeholder={form.patrol ? '例如：重点看测试有没有卡住' : form.repeat === 'error' ? '例如：继续' : watch ? (watch.group === 'host' ? '例如：查一下是什么占用的，能清理就清理' : '例如：看看怎么回事，安排下一步') : form.repeat === 'quota' ? '例如：额度快用完了，先提交代码，把进度写进看板' : '例如：限速结束了，开始下载模型并跑一遍测速'} maxLength={4000} required={!form.patrol || form.repeat === 'error'} />
         {form.repeat === 'every' && <small class="dim">等它空闲了才发。每次都花额度，间隔别太短。</small>}
+        {watch && <small class="dim">每次发生只发一次，恢复后再发生才会再发，同时通知你。</small>}
         {(form.repeat === 'error' || form.repeat === 'quota') && (
-          <small class="dim">{form.repeat === 'error' ? '每次出错只发一次，恢复后再出错才会再发。' : '约 10 分钟看一次额度，到了只发一次。'}同时会通知你。</small>
+          <small class="dim">{form.repeat === 'error' ? (form.every ? '从出错起按这个间隔发，恢复了就停。出错时通知你一次。' : '出错时马上发，同时通知你。') : '约 10 分钟看一次额度，到了只发一次，同时通知你。'}</small>
         )}
       </label>
       <div class="proj-kv-form-foot doc-form-foot">
@@ -259,7 +321,7 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
         <button type="button" class="small-btn" onClick={() => setForm(null)}>
           取消
         </button>
-        <button type="submit" class="primary small-btn" disabled={busy || (!form.patrol && !form.text.trim()) || (timed && !form.time) || !form.memberId}>
+        <button type="submit" class="primary small-btn" disabled={busy || ((!form.patrol || form.repeat === 'error') && !form.text.trim()) || (timed && !form.time) || (!form.memberId && form.repeat !== 'error')}>
           {busy ? '保存中…' : '保存'}
         </button>
       </div>
@@ -293,7 +355,8 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
                 <button type="button" class="alarm-open" onClick={() => open(a)} title="修改">
                   {a.cond ? (
                     <b class="alarm-every">
-                      {a.cond.kind === 'error' ? <small>API 错误</small> : a.cond.pct}
+                      {a.cond.kind === 'error' ? <small>API 错误</small> : a.cond.kind === 'quota' ? a.cond.pct : a.cond.value || <small>{watchOf(a.cond.what)?.label}</small>}
+                      {a.cond.kind === 'watch' && !!a.cond.value && <small>{watchOf(a.cond.what)?.unit}</small>}
                       {a.cond.kind === 'quota' && <small>%{a.cond.op === 'below' ? '以下' : '以上'}</small>}
                     </b>
                   ) : a.every ? (
@@ -311,7 +374,7 @@ export function AlarmBoard({ detail }: { detail: ProjectDetail }) {
                     {a.on && a.lastErr && <span class={a.lastErr.startsWith('没有未完成') ? '' : 'alarm-bad'}>，上次{a.lastErr}</span>}
                   </span>
                 </button>
-                <button type="button" role="switch" aria-checked={a.on} class="alarm-switch" disabled={busy} aria-label={`启用 ${a.cond ? condText(a.cond) : a.every ? everyText(a.every) : a.time} 的定时任务`} title={a.on ? '停用' : '启用'} onClick={() => void send('PATCH', `/${a.id}`, { on: !a.on })}>
+                <button type="button" role="switch" aria-checked={a.on} class="alarm-switch" disabled={busy} aria-label={`启用 ${a.cond ? a.waits : a.every ? everyText(a.every) : a.time} 的定时任务`} title={a.on ? '停用' : '启用'} onClick={() => void send('PATCH', `/${a.id}`, { on: !a.on })}>
                   <i />
                 </button>
               </div>

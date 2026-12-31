@@ -1,3 +1,4 @@
+import { parseStats } from '../src/server/stats.js';
 import './helpers.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -1257,34 +1258,127 @@ test('alarms: the lead sets them for anybody, others for themselves; each goes o
     for (const a of await list()) await removeProjectAlarm(user, d.id, a.id);
     const dev2 = (await addProjectMember(user, d.id, { roleKeys: ['dev'], roleTitle: '开发二', agent: 'claude', useWorktree: false })).members.find((m) => m.roleTitle === '开发二')!;
     db.prepare('update sessions set agent_mail = 1 where owner_id = ?').run(user.id);
-    const world = { err: {} as Record<number, string>, st: 'idle' as any, left: 50 as number | null };
+    const world = { err: {} as Record<number, string>, retries: false, stats: parseStats(''), st: 'idle' as any, left: 50 as number | null };
     const look = {
       statusOf: () => world.st,
       errorOf: (id: number) => world.err[id] ?? '',
+      retries: () => world.retries,
+      stats: async () => world.stats,
       quota: async () => {
         if (world.left === null) throw new Error('查询太频繁');
         return [{ window: 'week' as const, label: '本周', left: world.left, resetsAt: '2027-01-03T00:00:00Z' }, { window: '5h' as const, label: '5 小时', left: 95, resetsAt: null }];
       },
     };
     const conds = () => (db.prepare("select text from agent_mail where to_id = ? and text like '【条件触发】%' order by rowid").all(boss.id) as { text: string }[]).map((x) => x.text);
-    assert.match((await agentAlarm(boss, 'add', { onError: 'any', text: '换人接手' })).text, /有成员遇到 API 错误时发给「经理」/);
+    // an API error: every so often to the one that stopped, until it has recovered
+    const min = 60_000;
+    const t = Date.now();
+    const plain = (id: number) => (db.prepare("select count(*) n from agent_mail where to_id = ? and text = '继续'").get(id) as { n: number }).n;
+    const arrived = () => db.prepare("update agent_mail set status = 'sent' where status = 'queued'").run();
+    assert.match((await agentAlarm(boss, 'add', { onError: 'any' })).text, /有成员遇到 API 错误时每 30 分钟一次，直到恢复，发给出错的成员自己/);
     await assert.rejects(() => agentAlarm(boss, 'add', { onError: '没这人', text: 'x' }), /没这人/);
-    assert.equal(await runConditions(true, look), 0);
-    world.err[dev2.sessionId!] = 'API Error: 529';
-    assert.equal(await runConditions(false, look), 1);
-    assert.match(conds()[0], /「开发二」遇到 API 错误（API Error: 529）。请现在做：\n换人接手/);
+    await assert.rejects(() => agentAlarm(row('开发二'), 'add', { onError: 'any' }), /只能给自己/);
+    const D2 = dev2.sessionId!;
+    arrived();
+    world.err[D2] = 'API Error: 529';
+    assert.equal(await runConditions(false, look, t), 0);
+    assert.equal(await runConditions(false, look, t + 29 * min), 0);
+    assert.equal(await runConditions(false, look, t + 30 * min), 1);
+    assert.deepEqual([plain(D2), plain(boss.id)], [1, 0]);
+    assert.match((await list())[0].now, /开发二正出错，已发 1 次/);
+    assert.equal(await runConditions(false, look, t + 60 * min), 0, 'the last one is not delivered yet');
+    arrived();
     world.err = {};
     world.st = 'busy';
-    assert.equal(await runConditions(false, look), 0);
-    world.err[dev2.sessionId!] = 'API Error: 529';
-    assert.equal(await runConditions(false, look), 0, 'tried again, the same trouble');
+    assert.equal(await runConditions(false, look, t + 61 * min), 0);
+    world.err[D2] = 'API Error: 529';
+    assert.equal(await runConditions(false, look, t + 62 * min), 1, 'tried again, the same trouble');
+    arrived();
+    world.retries = true;
+    assert.equal(await runConditions(false, look, t + 93 * min), 0, 'its session does it by itself');
+    world.retries = false;
     world.err = {};
     world.st = 'idle';
-    await runConditions(false, look);
+    await runConditions(false, look, t + 94 * min);
+    assert.equal((await list())[0].now, '');
     world.err[boss.id] = 'API Error: 500';
-    assert.equal(await runConditions(false, look), 1);
-    assert.equal(conds().length, 1, 'not to itself');
+    assert.equal(await runConditions(false, look, t + 95 * min), 0, 'from the start again');
+    assert.equal(await runConditions(false, look, t + 125 * min), 1);
+    assert.equal(plain(boss.id), 1, 'the lead too');
     world.err = {};
+    await runConditions(false, look, t + 126 * min);
+    arrived();
+    // to somebody else, just once
+    await addProjectAlarm(user, d.id, { cond: { kind: 'error', memberId: dev2.id, every: 0 }, text: '看一下' });
+    world.err[D2] = 'API Error: 529';
+    assert.equal(await runConditions(false, look, t + 127 * min), 1);
+    arrived();
+    assert.match(conds()[0], /「开发二」遇到 API 错误（API Error: 529）：\n看一下/);
+    world.err[D2] = 'API Error: 529';
+    assert.equal(await runConditions(false, look, t + 128 * min), 0);
+    world.err = {};
+
+    // a number of times, then it stops
+    for (const x of await list()) await removeProjectAlarm(user, d.id, x.id);
+    const thrice = (await addProjectAlarm(user, d.id, { every: 30, times: 2, text: '数数' })).alarms[0];
+    assert.equal(runAlarms(thrice.nextAt, idle) + runAlarms(thrice.nextAt + 31 * min, idle) + runAlarms(thrice.nextAt + 62 * min, idle), 2);
+    assert.deepEqual((await list()).map((x) => [x.on, x.sent, x.max]), [[false, 2, 2]]);
+    assert.match((await agentAlarm(boss, 'list')).text, /已发完 2 次/);
+    assert.deepEqual((await updateProjectAlarm(user, d.id, thrice.id, { on: true })).alarms.map((x) => [x.on, x.sent]), [[true, 0]]);
+    await assert.rejects(() => addProjectAlarm(user, d.id, { when: '+30m', times: 2, text: 'x' }), /不用写次数/);
+    await removeProjectAlarm(user, d.id, thrice.id);
+    await agentAlarm(boss, 'add', { onError: 'any', times: '1' });
+    world.err[D2] = 'API Error: 529';
+    for (const m of [200, 230, 260, 290]) await runConditions(false, look, t + m * min), arrived();
+    assert.match((await list())[0].now, /已发 [12]\/1 次/);
+    world.err = {};
+    for (const x of await list()) await removeProjectAlarm(user, d.id, x.id);
+
+    // the ready-made ones: once it lasts, once each time
+    const n0 = conds().length;
+    const st = (avail: number, ccd: number) => parseStats(`DF /dev/a 500000000 1 ${avail * 1024 * 1024} 1% /\nTEMP cpu 108000 Tctl\nTEMP cpu ${ccd}000 Tccd1\nMEM MemTotal: 1000 kB\nMEM MemAvailable: 300 kB`);
+    assert.equal(st(1, 58).temps.cpu, 58, "not the fans' figure");
+    await agentAlarm(boss, 'add', { what: 'disk', value: '50GB', text: '清理' });
+    await agentAlarm(boss, 'add', { what: 'cputemp', text: '降温' });
+    await agentAlarm(boss, 'add', { what: 'gpufree', text: '跑' });
+    await assert.rejects(() => agentAlarm(boss, 'add', { what: 'moon', text: 'x' }), /没有「moon」/);
+    await assert.rejects(() => agentAlarm(boss, 'add', { what: 'mem', value: '200', text: 'x' }), /1 到 99/);
+    world.stats = st(60, 58);
+    assert.equal(await runConditions(true, look, t), 0);
+    assert.deepEqual((await list()).map((x) => x.now), ['/ 剩 60 GB', '现在 58°C', '没有读到显卡']);
+    world.stats = st(40, 90);
+    assert.equal(await runConditions(true, look, t + min), 1, 'the heat has to last');
+    assert.equal(await runConditions(true, look, t + 2 * min), 1);
+    assert.match(conds()[n0], /硬盘 \/ 只剩 40 GB。请现在做：\n清理/);
+    assert.match(conds()[n0 + 1], /CPU 温度 90°C/);
+    world.stats = st(60, 58);
+    await runConditions(true, look, t + 3 * min);
+    world.stats = st(40, 58);
+    assert.equal(await runConditions(true, look, t + 4 * min), 0, 'up and down around the limit');
+    world.stats = st(60, 58);
+    await runConditions(true, look, t + 5 * min);
+    await runConditions(true, look, t + 16 * min);
+    world.stats = st(40, 58);
+    assert.equal(await runConditions(true, look, t + 17 * min), 1);
+    for (const x of await list()) await removeProjectAlarm(user, d.id, x.id);
+    const task = createTask(user, d.id, { title: '难题', assigneeMemberId: dev2.id });
+    for (const what of ['idle', 'blocked', 'alldone', 'dead']) await agentAlarm(boss, 'add', { what, text: what });
+    assert.equal(await runConditions(false, look, t), 0);
+    assert.equal(await runConditions(false, look, t + 31 * min), 1);
+    assert.match(conds().at(-1)!, /「开发二」空闲超过 30 分钟，还有 1 项任务没做完/);
+    db.prepare("update project_tasks set status = 'blocked' where title = '难题'").run();
+    assert.equal(await runConditions(false, look, t + 32 * min), 1);
+    assert.match(conds().at(-1)!, /「难题」受阻/);
+    db.prepare("update project_tasks set status = 'done'").run();
+    assert.equal(await runConditions(false, look, t + 33 * min), 1);
+    assert.match(conds().at(-1)!, /项任务全部完成/);
+    world.st = 'dead';
+    await runConditions(false, look, t + 34 * min);
+    assert.equal(await runConditions(false, look, t + 35 * min), 1);
+    world.st = 'idle';
+    void task;
+    for (const x of await list()) await removeProjectAlarm(user, d.id, x.id);
+    const q0 = conds().length;
 
     assert.match((await agentAlarm(boss, 'add', { quota: 'claude', below: '20%', text: '存进度' })).text, /Claude 额度剩余低于 20% 时/);
     await addProjectAlarm(user, d.id, { cond: { kind: 'quota', agent: 'claude', window: 'week', op: 'above', pct: 90 }, text: '继续干' });
@@ -1294,7 +1388,7 @@ test('alarms: the lead sets them for anybody, others for themselves; each goes o
     world.left = 18;
     assert.equal(await runConditions(false, look), 0, 'not read this time');
     assert.equal(await runConditions(true, look), 1);
-    assert.match(conds()[1], /Claude 的额度（本周）只剩 18%，\d\d-\d\d \d\d:\d\d 重置。请现在做：\n存进度/);
+    assert.match(conds()[q0], /Claude 的额度（本周）只剩 18%，\d\d-\d\d \d\d:\d\d 重置。请现在做：\n存进度/);
     world.left = null;
     assert.equal(await runConditions(true, look), 0);
     assert.match((await agentAlarm(boss, 'list')).text, /查询太频繁/);
@@ -1302,7 +1396,7 @@ test('alarms: the lead sets them for anybody, others for themselves; each goes o
     assert.equal(await runConditions(true, look), 0, 'still the same');
     world.left = 100;
     assert.equal(await runConditions(true, look), 1);
-    assert.match(conds()[2], /恢复到 100%[^]*继续干/);
+    assert.match(conds()[q0 + 1], /恢复到 100%[^]*继续干/);
     const back = (await list()).find((a) => a.cond?.kind === 'quota' && a.cond.op === 'above')!;
     assert.equal(back.now, '现在剩 100%');
     const timed = (await updateProjectAlarm(user, d.id, back.id, { cond: null, every: 0, days: '', when: '+30m' })).alarms.find((a) => a.id === back.id)!;

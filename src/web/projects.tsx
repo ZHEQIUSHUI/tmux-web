@@ -548,7 +548,7 @@ function PermFields({ perms, agent, leadFixed, onChange }: { perms: Perms; agent
     <div class="proj-field" role="group" aria-label="权限">
       <span>权限</span>
       <div class="proj-perms">
-        {check('lead', '主联系人', leadFixed ? '你的消息默认发给它，由它统一汇报。要换人，就在另一个成员那里勾上' : '你的消息默认发给它，由它统一汇报。每个团队只有一个', leadFixed)}
+        {check('lead', '主联系人', leadFixed ? '你的消息默认发给它，由它统一汇报。要换人，就在另一个成员那里打开' : '你的消息默认发给它，由它统一汇报。每个团队只有一个', leadFixed)}
         {check('canStaff', '增减人员', '你跟它说「加个测试」，或由它自己判断；做完裁掉，只能裁它自己加的，人数有上限')}
         {check('canBroadcast', '全员广播', '每广播一次，每个成员都要处理一遍')}
         {agent && check('subagents', '开子 Agent', perms.subagents || agent !== 'agy' ? subagentNote(agent) : 'AGY 关不掉，只能写进要求里，不能强制')}
@@ -2838,7 +2838,7 @@ const missed = tell.length - res.sent - res.same;
             {deleteSessions ? (
               <WorktreeNote members={detail.members} />
             ) : (
-              <p class="dim small">若不勾选，成员会话会保留在你的普通会话列表中，仅解除项目归属。</p>
+              <p class="dim small">不打开的话，成员会话会保留在你的普通会话列表中，仅解除项目归属。</p>
             )}
             <div class="proj-modal-foot">
               <button type="button" onClick={() => setDeleteOpen(false)} disabled={deleting}>
