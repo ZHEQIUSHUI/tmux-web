@@ -8,6 +8,7 @@ import { MAX_SESSIONS, saveChat } from './chat-store';
 import { PENDING_MS, readPending, reconcilePending, writePending, type Pending } from './pending';
 import { newClientMsgId, sendQueue, type SendPhase } from './send-queue';
 import { AGENT_LABEL, coarsePointer, quotePath, store } from './lib';
+import { leftLevel, leftOf } from './left';
 import { FilesView } from './files-view';
 import { followChat } from './streams';
 import { contactText } from './contact';
@@ -360,8 +361,6 @@ export interface AgyUsage {
   at: number;
 }
 
-const usageLevel = (pct: number) => (pct >= 90 ? 'hi' : pct >= 70 ? 'mid' : 'lo');
-
 /** "3 天后（11/4 周二 20:00）" / "2 小时 10 分后（20:00）" */
 export function resetText(iso: string | null): string {
   if (!iso) return '';
@@ -466,8 +465,8 @@ export function ClaudeBar({
     : undefined;
   const agyWeek = agyGroup?.buckets.find((b) => b.window === 'weekly') ?? agyGroup?.buckets[0];
   const agy5h = agyGroup?.buckets.find((b) => b.window === '5h');
-  const remLevel = (rem: number) => (rem <= 10 ? 'hi' : rem <= 30 ? 'mid' : 'lo');
   const week = agent === 'claude' ? usage?.week : undefined;
+  const weekLeft = week ? leftOf(week.pct) : 0;
   // always rendered (fixed height) so the chat below doesn't jump when the data arrives
   st ||= {};
   const mode = st.mode || st.permissionMode || '';
@@ -529,19 +528,19 @@ export function ClaudeBar({
           </span>
         )}
         {week && (
-          // this week's share of the plan; the panel has the 5-hour window and reset times
-          <span class={`cbar-quota ${usageLevel(week.pct)}`} title={`本周额度已用 ${week.pct}%${week.resetsAt ? `，${resetText(week.resetsAt)}` : ''}`}>
-            周 {week.pct}%
+          // what is left of the plan this week; the panel has the 5-hour window and reset times
+          <span class={`cbar-quota ${leftLevel(weekLeft)}`} title={`本周额度剩 ${weekLeft}%${week.resetsAt ? `，${resetText(week.resetsAt)}` : ''}`}>
+            周剩 {weekLeft}%
           </span>
         )}
         {isAgy && agy5h && (
-          <span class={`cbar-quota ${remLevel(agy5h.remainingPct)}`} title={`5 小时剩余 ${agy5h.remainingPct}%${agy5h.resetsAt ? `，${resetText(agy5h.resetsAt)}` : ''}`}>
-            5h余 {agy5h.remainingPct}%
+          <span class={`cbar-quota ${leftLevel(agy5h.remainingPct)}`} title={`5 小时额度剩 ${agy5h.remainingPct}%${agy5h.resetsAt ? `，${resetText(agy5h.resetsAt)}` : ''}`}>
+            5h剩 {agy5h.remainingPct}%
           </span>
         )}
         {isAgy && agyWeek && (
-          <span class={`cbar-quota ${remLevel(agyWeek.remainingPct)}`} title={`本周剩余 ${agyWeek.remainingPct}%${agyWeek.resetsAt ? `，${resetText(agyWeek.resetsAt)}` : ''}`}>
-            周余 {agyWeek.remainingPct}%
+          <span class={`cbar-quota ${leftLevel(agyWeek.remainingPct)}`} title={`本周额度剩 ${agyWeek.remainingPct}%${agyWeek.resetsAt ? `，${resetText(agyWeek.resetsAt)}` : ''}`}>
+            周剩 {agyWeek.remainingPct}%
           </span>
         )}
         {autoContinue?.enabled && (
@@ -698,17 +697,17 @@ function SubagentsBar({
 }
 
 /** Control sheet: everything else goes through Claude Code's own commands in the TUI. */
-function UsageRow({ label, w }: { label: string; w: UsageWindow }) {
+function UsageRow({ label, left, resetsAt }: { label: string; left: number; resetsAt: string | null }) {
   return (
     <div class="cp-usage">
       <div class="cp-usage-head">
         <span class="dim">{label}</span>
-        <b class={`cp-usage-pct ${usageLevel(w.pct)}`}>{w.pct}%</b>
+        <b class={`cp-usage-pct ${leftLevel(left)}`}>剩 {left}%</b>
       </div>
       <span class="cp-usage-meter">
-        <span class={`cbar-fill ${usageLevel(w.pct)}`} style={{ width: `${Math.min(100, w.pct)}%` }} />
+        <span class={`cbar-fill ${leftLevel(left)}`} style={{ width: `${left}%` }} />
       </span>
-      <span class="dim small">{resetText(w.resetsAt)}</span>
+      {resetsAt && <span class="dim small">{resetText(resetsAt)}</span>}
     </div>
   );
 }
@@ -809,10 +808,10 @@ export function ClaudePanel(props: {
         )}
         {isClaude && props.usage && (
           <div class="cp-usages">
-            {props.usage.week && <UsageRow label="本周额度" w={props.usage.week} />}
-            {props.usage.weekOpus && <UsageRow label="本周 Opus" w={props.usage.weekOpus} />}
-            {props.usage.weekSonnet && <UsageRow label="本周 Sonnet" w={props.usage.weekSonnet} />}
-            {props.usage.fiveHour && <UsageRow label="5 小时额度" w={props.usage.fiveHour} />}
+            {props.usage.week && <UsageRow label="本周额度" left={leftOf(props.usage.week.pct)} resetsAt={props.usage.week.resetsAt} />}
+            {props.usage.weekOpus && <UsageRow label="本周 Opus" left={leftOf(props.usage.weekOpus.pct)} resetsAt={props.usage.weekOpus.resetsAt} />}
+            {props.usage.weekSonnet && <UsageRow label="本周 Sonnet" left={leftOf(props.usage.weekSonnet.pct)} resetsAt={props.usage.weekSonnet.resetsAt} />}
+            {props.usage.fiveHour && <UsageRow label="5 小时额度" left={leftOf(props.usage.fiveHour.pct)} resetsAt={props.usage.fiveHour.resetsAt} />}
             {props.usage.error && <span class="dim small">套餐额度：{props.usage.error}</span>}
             <div class="cp-usage-foot">
               {!props.usage.error && <span class="dim small">{Math.max(1, Math.round((Date.now() - props.usage.at) / 60000))} 分钟前查询，每半小时更新</span>}
@@ -827,21 +826,14 @@ export function ClaudePanel(props: {
         {isAgy && (
           <div class="cp-usages">
             {(props.agyUsage?.groups || []).map((g) =>
-              g.buckets.map((b) => {
-                const lvl = b.remainingPct <= 10 ? 'hi' : b.remainingPct <= 30 ? 'mid' : 'lo';
-                return (
-                  <div class="cp-usage" key={`${g.name}-${b.id}`}>
-                    <div class="cp-usage-head">
-                      <span class="dim">{`${g.name.replace(/ models?$/i, '')} · ${b.window === 'weekly' ? '本周剩余' : b.window === '5h' ? '5 小时剩余' : b.name}`}</span>
-                      <b class={`cp-usage-pct ${lvl}`}>余 {b.remainingPct}%</b>
-                    </div>
-                    <span class="cp-usage-meter">
-                      <span class={`cbar-fill ${lvl}`} style={{ width: `${Math.min(100, b.remainingPct)}%` }} />
-                    </span>
-                    {b.resetsAt && <span class="dim small">{resetText(b.resetsAt)}</span>}
-                  </div>
-                );
-              }),
+              g.buckets.map((b) => (
+                <UsageRow
+                  key={`${g.name}-${b.id}`}
+                  label={`${g.name.replace(/ models?$/i, '')} · ${b.window === 'weekly' ? '本周额度' : b.window === '5h' ? '5 小时额度' : b.name}`}
+                  left={b.remainingPct}
+                  resetsAt={b.resetsAt}
+                />
+              )),
             )}
             {!props.agyUsage && <span class="dim small">账号额度：读取中…</span>}
             {props.agyUsage?.error && <span class="dim small">账号额度：{props.agyUsage.error}</span>}

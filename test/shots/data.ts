@@ -1,6 +1,6 @@
 // What the pages are filled with, made up. The types are the page's own: when the API changes, tsc says so here.
 import type { AutoContinueState, ChatItem, Folder, Group, HostInfo, Me, Page, ProjectAlarms, ProjectDetail, ProjectDoc, ProjectMemberInfo, ProjectSummary, ProjectTask, SessionInfo, Status, WaitingMail } from '../../src/web/api';
-import type { ClaudeState, ClaudeUsage } from '../../src/web/chat';
+import type { AgyUsage, ClaudeState, ClaudeUsage } from '../../src/web/chat';
 
 /** 2026-03-18 14:30 in Shanghai: the time it is on every page */
 export const NOW = Date.UTC(2026, 2, 18, 6, 30);
@@ -48,6 +48,9 @@ const chat: Page = {
 };
 const claude: ClaudeState = { model: 'claude-opus', contextTokens: 84_000, contextWindow: 200_000, permissionMode: 'default', mode: 'default' };
 const usage: ClaudeUsage = { fiveHour: { pct: 42, resetsAt: new Date(NOW + 130 * MIN).toISOString() }, week: { pct: 73, resetsAt: new Date(NOW + 3 * 24 * 60 * MIN).toISOString() }, at: ago(6) };
+const bucket = (id: string, window: string, remainingPct: number, minutes: number) => ({ id, name: id, window, pct: 100 - remainingPct, remainingPct, resetsAt: new Date(NOW + minutes * MIN).toISOString() });
+/** one nearly used up, one with plenty left */
+const agyUsage: AgyUsage = { groups: [{ name: 'Gemini models', buckets: [bucket('w', 'weekly', 80, 4 * 24 * 60), bucket('h', '5h', 8, 95)] }], at: ago(6) };
 
 const member = (id: number, sessionId: number, roleKey: string, roleTitle: string, duty: string, more: Partial<ProjectMemberInfo> = {}): ProjectMemberInfo => {
   const s = sessions.find((x) => x.id === sessionId)!;
@@ -145,6 +148,7 @@ export const ANSWERS: [RegExp, unknown][] = [
   [/^sessions\/4\/mail$/, [{ uid: 'a1', from: '商城·负责人', text: '结算页改完了吗？改完先跑一遍测试。', at: ago(3), why: '一直没看到输入框，消息打不进去。可能被菜单或别的界面盖住了，也可能 agent 已经退出。请到「终端」里看一下：关掉菜单，或重新启动 agent，输入框出来后会自动送达', stuck: true, paused: false, sent: false } satisfies WaitingMail]],
   [/^sessions\/\d+\/(mail|subagents)$/, []],
   [/^sessions\/\d+\/\w+-state$/, claude],
+  [/^sessions\/\d+\/agy-usage$/, agyUsage],
   [/^sessions\/\d+\/\w+-usage$/, usage],
   [/^sessions\/\d+\/worktree$/, { isWorktree: false }],
   [/^sessions\/\d+\/files$/, files],

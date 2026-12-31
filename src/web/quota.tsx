@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, type ProjectDetail, type SessionInfo } from './api';
 import { resetText, type AgyUsage, type ClaudeState, type ClaudeUsage } from './chat';
+import { leftLevel, leftOf } from './left';
 import { AGENT_LABEL } from './lib';
 
 // What is left of the plans the members of a project run on. A plan belongs to the account a machine is
@@ -26,12 +27,10 @@ export interface Shown {
   note: string;
 }
 
-const left = (used: number) => Math.max(0, Math.min(100, Math.round(100 - used)));
-
 export function claudeLeft(u: ClaudeUsage | null): Shown {
   const limits: Left[] = [];
-  if (u?.fiveHour) limits.push({ label: '5 小时', left: left(u.fiveHour.pct), resetsAt: u.fiveHour.resetsAt });
-  if (u?.week) limits.push({ label: '本周', left: left(u.week.pct), resetsAt: u.week.resetsAt });
+  if (u?.fiveHour) limits.push({ label: '5 小时', left: leftOf(u.fiveHour.pct), resetsAt: u.fiveHour.resetsAt });
+  if (u?.week) limits.push({ label: '本周', left: leftOf(u.week.pct), resetsAt: u.week.resetsAt });
   return { pools: limits.length ? [{ name: '', limits }] : [], note: limits.length ? '' : u?.error || '没有额度信息' };
 }
 
@@ -51,7 +50,7 @@ export function codexLeft(states: (ClaudeState | null)[], now = Date.now()): Sho
   const limits = (newest?.limits ?? []).map((l) => {
     const over = !!l.resetsAt && Date.parse(l.resetsAt) <= now; // started over since it was noted
     const h = l.minutes / 60;
-    return { label: h >= 24 * 6 && h <= 24 * 8 ? '本周' : h >= 24 ? `${Math.round(h / 24)} 天` : `${Math.round(h)} 小时`, left: over ? 100 : left(l.pct), resetsAt: over ? null : l.resetsAt };
+    return { label: h >= 24 * 6 && h <= 24 * 8 ? '本周' : h >= 24 ? `${Math.round(h / 24)} 天` : `${Math.round(h)} 小时`, left: over ? 100 : leftOf(l.pct), resetsAt: over ? null : l.resetsAt };
   });
   const models = [...new Set(states.map((s) => s?.model && [s.model, s.provider].filter(Boolean).join('，')).filter(Boolean))];
   return { pools: limits.length ? [{ name: '', limits }] : [], note: limits.length ? '' : models.join('；') || '没有额度信息' };
@@ -123,7 +122,7 @@ export function Quota({ detail, sessions }: { detail: ProjectDetail; sessions: S
             </b>
             <div class="quota-limits">
               {p.limits.map((l) => (
-                <div key={l.label} class={l.left <= 10 ? 'hi' : l.left <= 30 ? 'mid' : ''} title={resetText(l.resetsAt)}>
+                <div key={l.label} class={leftLevel(l.left)} title={resetText(l.resetsAt)}>
                   <span>
                     {l.label} <strong>剩 {l.left}%</strong>
                   </span>

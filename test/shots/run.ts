@@ -63,6 +63,8 @@ const PAGES: Shot[] = [
   { name: '对话', hash: '#/s/1', dark: true, go: (t) => t.see('.msg table') },
   { name: '没删掉的会话', hash: '#/s/5', dark: true, go: (t) => t.see('.del-pending') },
   { name: '会话设置', hash: '#/s/1', go: async (t) => (await t.see('.msg table'), await t.click('设置', '.pane-head'), await t.see('.overlay form')) },
+  { name: 'Claude 状态面板', hash: '#/s/1', go: async (t) => (await t.see('.cbar-quota'), await t.eval(`document.querySelector('.cbar-main').click()`), await t.see('.cp-usage')) },
+  { name: 'AGY 状态面板', hash: '#/s/3', go: async (t) => (await t.see('.cbar-quota'), await t.eval(`document.querySelector('.cbar-main').click()`), await t.see('.cp-usage')) },
   { name: '文件', hash: '#/s/1', go: async (t) => (await t.click('文件', '.pane-head'), await t.click('checkout.tsx'), await t.see('.pane pre, .pane code')) },
   { name: '项目看板', dark: true, go: openProject },
   { name: '项目其他看板', go: async (t) => (await openProject(t), await t.scrollTo('定时看板')) },
