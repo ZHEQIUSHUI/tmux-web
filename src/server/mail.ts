@@ -94,12 +94,13 @@ const FOOT_FIRST = /^\n\n\[(?:回复请运行：|对方在等答案：)[^\n]*\]/
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const oneLine = (s: string) => s.replace(/[\r\n\]]+/g, ' ');
 
-export function envelope(m: Pick<MailRow, 'uid' | 'from_id' | 'from_name' | 'from_peer' | 'text' | 'ask' | 'answers' | 'created_at'>): string {
+export function envelope(m: Pick<MailRow, 'uid' | 'from_id' | 'from_name' | 'from_peer' | 'to_id' | 'text' | 'ask' | 'answers' | 'created_at'>): string {
   const agent = m.from_id || m.from_peer;
   const name = oneLine(m.from_name);
   const who = agent ? ` agent 会话「${name}」` : `用户的「${name}」`;
   const asked = m.answers ? q.mailByUid.get(m.answers) : undefined;
-  const what = asked ? `，回答你问的「${oneLine(asked.text).slice(0, 60)}」` : '';
+  const open = !asked && !m.ask && m.from_id && m.to_id ? q.askedOpen.get(m.to_id, m.from_id, m.created_at - 24 * 3600_000) : undefined;
+  const what = asked ? `，回答你问的「${oneLine(asked.text).slice(0, 60)}」` : open ? `，你问它的「${oneLine(open.text).slice(0, 60)}」还没答完，答案会另外送来` : '';
   const mins = Math.floor((Date.now() - m.created_at) / 60_000);
   const late = mins >= 2 ? `，这是 ${mins < 120 ? `${mins} 分钟` : `${Math.floor(mins / 60)} 小时`}前写的，情况可能已经变了，先核对现状，已经解决的不用再处理` : '';
   // an answer ends the exchange: nothing to do about it unless the agent has more to say
@@ -265,12 +266,9 @@ export function send(from: Sender, to: string, text: string, opts: SendOptions =
   recent.set(who, [...times, Date.now()]);
   const toName = row ? row.name : `${far!.peer.name}/${far!.name}`;
   const fromName = from.peer ? `${from.peer.name}/${from.label}` : (from.row?.name ?? from.label);
-  // told with `tw send` while the other waits for the answer to its question: that is the answer
-  const asked = opts.answers
-    ? q.mailByUid.get(opts.answers)
-    : from.row && !opts.ask
-      ? q.openAsks.all(from.row.id).find((a) => (row ? a.from_id === row.id : a.from_peer === far!.peer.id && a.from_name === toName))
-      : undefined;
+  // Only what says so is an answer. A `tw send` to someone waiting for one may be about anything: it goes as
+  // the message it is, and what the agent says last in its turn is the answer, as always (see answer).
+  const asked = opts.answers ? q.mailByUid.get(opts.answers) : undefined;
   const answersOurs = asked && (from.peer ? asked.to_peer === from.peer.id && asked.from_id === row!.id : asked.to_id === from.row?.id);
   const uid = opts.uid ?? newUid();
   q.insertMail.run({
@@ -404,7 +402,10 @@ async function collectAnswers(id: number) {
   }
 }
 
-function answer(ask: MailRow, text: string) {
+export function answer(ask: MailRow, text: string) {
+  // it may have answered with `tw send` and ended with "told it": then this says where to look
+  const aside = ask.from_id || ask.from_peer ? q.mailAside.all(ask.to_id!, ask.from_id, ask.from_peer, ask.from_name, ask.sent_at ?? ask.created_at) : [];
+  if (aside.length) text += `\n\n（回答之前它还单独给你发过消息 ${aside.map((m) => `#${m.uid}`).join('、')}，答案也可能在那里）`;
   q.setAnswer.run(text, ask.uid);
   if (!ask.from_id && !ask.from_peer) return void waiters.get(ask.uid)?.();
   const uid = newUid();

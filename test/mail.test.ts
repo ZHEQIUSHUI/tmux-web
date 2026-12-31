@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { db, freeName, q, separateNames } from '../src/server/db.js';
 import { Host } from '../src/server/host.js';
-import { awaitAnswer, envelope, inLog, findSession, repliesTo, DEFAULT_ROUNDS, holdUp, markMail, nextBatch, send, sessionOfToken, sessionToken } from '../src/server/mail.js';
+import { answer, awaitAnswer, envelope, inLog, findSession, repliesTo, DEFAULT_ROUNDS, holdUp, markMail, nextBatch, send, sessionOfToken, sessionToken } from '../src/server/mail.js';
 import { TW_SCRIPT } from '../src/server/mail-cli.js';
 import { Screen } from '../src/server/screen.js';
 import { contactText } from '../src/web/contact.js';
@@ -192,20 +192,46 @@ test('a question: the answer reaches the asker, by command or as a message', asy
   assert.match(envelope(ask), /直接回答就行/);
   assert.equal(markMail(other.id, [{ id: '1:0', role: 'user', text: envelope(ask) }])[0].text, '几点了');
   q.mailSent.run(Date.now(), ask.uid);
-  // it used `tw send` instead of just answering: counts as the answer
+  // it has done: what it said last is the answer
   const waiting = awaitAnswer(ask.uid, 2000, new AbortController().signal);
-  const back = send({ ownerId: a, row: other, label: '' }, 'asker', '三点');
-  assert.equal(back.answers, ask.uid);
+  answer(ask, '三点');
   assert.equal(await waiting, '三点');
-  assert.equal(q.mailByUid.get(back.uid)!.status, 'sent'); // not typed in as well
+  const back = q.mailHistory.all(a, Date.now() + 1, 1)[0];
+  assert.deepEqual([back.answers, back.status], [ask.uid, 'sent']); // not typed in as well
   // nobody waiting any more: it stays queued to be typed in
   const late = send({ ownerId: a, row: me, label: '' }, 'expert', '几号了', { ask: true });
   q.mailSent.run(Date.now(), late.uid);
   assert.equal(await awaitAnswer(late.uid, 10, AbortSignal.abort()), null);
-  const said = send({ ownerId: a, row: other, label: '' }, 'asker', '23 号');
-  assert.equal(q.mailByUid.get(said.uid)!.status, 'queued');
+  answer(late, '23 号');
+  const said = q.mailHistory.all(a, Date.now() + 1, 1)[0];
+  assert.equal(said.status, 'queued');
   assert.match(envelope(said), /回答你问的「几号了」/);
   assert.doesNotMatch(envelope(said), /回复请运行/);
+});
+
+test('sent with `tw send` while a question is open: a message like any other, not the answer; neither is lost', () => {
+  const a = user();
+  const [me, other] = [session(a, '问的人'), session(a, '被问的')];
+  const ask = send({ ownerId: a, row: me, label: '' }, '被问的', '接口改好了吗', { ask: true });
+  q.mailSent.run(Date.now() - 1000, ask.uid);
+  const aside = send({ ownerId: a, row: other, label: '' }, '问的人', '顺便说一下：构建机要重启');
+  assert.equal(aside.answers, null);
+  assert.equal(q.mailByUid.get(ask.uid)!.answer, null, '问题还开着');
+  assert.equal(aside.status, 'queued');
+  // the asker is told what it is not
+  assert.match(envelope(aside), /你问它的「接口改好了吗」还没答完，答案会另外送来/);
+  assert.match(envelope(aside), /构建机要重启/);
+  answer(ask, '改好了');
+  const got = q.mailHistory.all(a, Date.now() + 1, 1)[0];
+  assert.equal(got.answers, ask.uid);
+  // it may have answered by that message, and ended with "told it": so the asker is pointed there
+  assert.ok(got.text.startsWith('改好了') && got.text.includes(`#${aside.uid}`), got.text);
+  assert.doesNotMatch(envelope(aside), /还没答完/);
+  // nothing sent on the side: only the answer
+  const next = send({ ownerId: a, row: me, label: '' }, '被问的', '还有吗', { ask: true });
+  q.mailSent.run(Date.now() + 1000, next.uid);
+  answer(q.mailByUid.get(next.uid)!, '没有了');
+  assert.equal(q.mailByUid.get(next.uid)!.answer, '没有了');
 });
 
 test('other devices: addressed by name, a repeated message counts once', () => {

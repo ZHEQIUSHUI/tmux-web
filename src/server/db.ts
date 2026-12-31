@@ -690,6 +690,12 @@ export const q = {
        or (from_id = @me and ((@other is not null and to_id = @other) or (@other is null and to_peer is not null and to_name = @name))))`,
   ),
   openAsks: db.prepare<[number], MailRow>("select * from agent_mail where to_id = ? and ask = 1 and answer is null and status = 'sent' order by sent_at"),
+  /** what `from` has asked `to` and got no answer to yet */
+  askedOpen: db.prepare<[number, number, number], MailRow>("select * from agent_mail where from_id = ? and to_id = ? and ask = 1 and answer is null and status = 'sent' and sent_at > ? order by created_at limit 1"),
+  /** what was sent to the asker besides, while the question was open */
+  mailAside: db.prepare<[number, number | null, number | null, string, number], { uid: string }>(
+    'select uid from agent_mail where from_id = ? and to_id is ? and to_peer is ? and (to_id is not null or to_name = ?) and ask = 0 and answers is null and created_at >= ? order by created_at',
+  ),
   setAnswer: db.prepare('update agent_mail set answer = ? where uid = ? and answer is null'),
   mailHistory: db.prepare<[number, number, number], MailRow>('select * from agent_mail where owner_id = ? and created_at < ? order by created_at desc, rowid desc limit ?'),
   peersOf: db.prepare<[number], PeerRow>('select * from peers where owner_id = ? order by name'),
