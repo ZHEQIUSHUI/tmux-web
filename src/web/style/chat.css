@@ -170,26 +170,23 @@
     box-shadow: 0 0 0 3px transparent;
   }
 }
-/* ↓ back to the latest: stays at the bottom right of the visible part while scrolled up */
+/* ↓ back to the latest, while scrolled up: a line without height right below the conversation, and
+   the button stands on it at the right of the text */
 .to-bottom-wrap {
-  position: sticky;
-  bottom: 0;
+  flex: none;
+  position: relative;
   height: 0;
-  max-width: 860px;
-  margin: 0 auto;
-  display: flex;
-  justify-content: flex-end;
   pointer-events: none;
 }
 .to-bottom {
   pointer-events: auto;
-  position: relative;
+  position: absolute;
+  bottom: 14px;
+  right: calc(max(0px, (100% - 860px) / 2) + 16px);
   width: 40px;
   height: 40px;
   padding: 0;
   border-radius: 50%;
-  margin: 0 16px 0 0;
-  transform: translateY(calc(-100% - 14px));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -212,7 +209,7 @@
 @keyframes to-bottom-in {
   from {
     opacity: 0;
-    transform: translateY(calc(-100% - 6px));
+    transform: translateY(8px);
   }
 }
 .messages {
@@ -713,12 +710,12 @@
   transform: scale(var(--pinch));
   transform-origin: 0 0;
 }
-/* buttons stay as big as a finger needs */
-[data-pinch='whole'] :is(.to-bottom-wrap, .fv-file-head, .fv-tools, .fv-crumbs) {
+/* these scroll along with the list: as big as a finger needs all the same. What stays in place
+   while the rest scrolls belongs beside the element, not in it: WebKit loses its place */
+[data-pinch='whole'] :is(.fv-tools, .fv-crumbs) {
   zoom: calc(1 / var(--pinch));
 }
-[data-pinch] > .messages,
-[data-pinch] > .to-bottom-wrap {
+[data-pinch] > .messages {
   max-width: none;
 }
 [data-pinch] .live pre {

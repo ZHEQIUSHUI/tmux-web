@@ -126,6 +126,9 @@ export function Markdown({ sid, id, text }: { sid: number; id: string; text: str
   return <div ref={ref} class="md" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
+/** How wide its scroll bar is: 0 where it lies over the text. */
+const barOf = (el: HTMLElement | null) => (el ? el.offsetWidth - el.clientWidth : 0);
+
 /** When a message was written: just the time today, with the date before that; hover for the full one. */
 function Time({ at }: { at?: number }) {
   if (!at) return null;
@@ -1969,6 +1972,7 @@ export function ChatView({
   const toBottom = () => {
     const el = scroller.current;
     if (!el) return;
+    byHand();
     stick.current = true;
     setUnseen(false);
     // a long way: jump most of it, glide the rest
@@ -2270,16 +2274,24 @@ export function ChatView({
             </div>
           )}
         </div>
-        {away && (
-          <div class="to-bottom-wrap">
-            <button class={`to-bottom${unseen ? ' unseen' : ''}`} onClick={toBottom} title={unseen ? '有新消息，回到最下面' : '回到最下面'} aria-label="回到最下面">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 5v14M6 13l6 6 6-6" />
-              </svg>
-            </button>
-          </div>
-        )}
       </div>
+      {away && (
+        // beside what two fingers make smaller or bigger, not in it: there an iPhone lost its place
+        <div
+          class="to-bottom-wrap"
+          style={{ marginRight: `${barOf(scroller.current)}px` }}
+          onWheel={(e) => {
+            byHand();
+            scroller.current?.scrollBy(0, e.deltaY);
+          }}
+        >
+          <button class={`to-bottom${unseen ? ' unseen' : ''}`} onClick={toBottom} title={unseen ? '有新消息，回到最下面' : '回到最下面'} aria-label="回到最下面">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 5v14M6 13l6 6 6-6" />
+            </svg>
+          </button>
+        </div>
+      )}
       {error && (
         <div class="banner error" onClick={() => setError('')}>
           {error}

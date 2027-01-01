@@ -155,36 +155,41 @@ export function FilesView({ target }: { target: FilesTarget }) {
           </div>
         )}
       </div>
-      <PinchZoom name={sizeName} />
-      <div class="fv-body">
-        {doc?.kind === 'file' ? (
-          <FileViewer api={target.api} path={doc.path} sizeName={sizeName} onBack={() => (setDoc(null), top())} onActions={() => setActions({ path: doc.path, dir: false })} />
-        ) : doc?.kind === 'diff' ? (
-          <DiffViewer
-            api={target.api}
-            view={doc}
-            canAnnotate={canAnnotate}
-            notes={notes.filter((n) => n.file === doc.path)}
-            onAddNote={(n) => updateNotes((cur) => [...cur, n])}
-            onEditNote={(id, comment) => updateNotes((cur) => cur.map((n) => (n.id === id ? { ...n, comment } : n)))}
-            onToggleResolve={(id) => updateNotes((cur) => cur.map((n) => (n.id === id ? { ...n, resolved: !n.resolved } : n)))}
-            onDeleteNote={(id) => updateNotes((cur) => cur.filter((n) => n.id !== id))}
-            onBack={() => (setDoc(null), top())}
-            onActions={() => setActions({ path: doc.path, dir: false })}
-          />
-        ) : mode === 'changes' ? (
-          <ChangeList target={target} dir={dir} notes={notes} onOpen={openDoc} />
-        ) : (
-          <DirList
-            target={target}
-            path={dir}
-            onRoot={setRoot}
-            onDir={openDir}
-            onFile={(p) => (target.onPick ? target.onPick(p, false) : openDoc({ kind: 'file', path: p }))}
-            onActions={(path, d) => setActions({ path, dir: d })}
-          />
-        )}
-      </div>
+      {doc?.kind === 'file' ? (
+        <FileViewer api={target.api} path={doc.path} sizeName={sizeName} onBack={() => (setDoc(null), top())} onActions={() => setActions({ path: doc.path, dir: false })} />
+      ) : doc?.kind === 'diff' ? (
+        <DiffViewer
+          api={target.api}
+          view={doc}
+          sizeName={sizeName}
+          canAnnotate={canAnnotate}
+          notes={notes.filter((n) => n.file === doc.path)}
+          onAddNote={(n) => updateNotes((cur) => [...cur, n])}
+          onEditNote={(id, comment) => updateNotes((cur) => cur.map((n) => (n.id === id ? { ...n, comment } : n)))}
+          onToggleResolve={(id) => updateNotes((cur) => cur.map((n) => (n.id === id ? { ...n, resolved: !n.resolved } : n)))}
+          onDeleteNote={(id) => updateNotes((cur) => cur.filter((n) => n.id !== id))}
+          onBack={() => (setDoc(null), top())}
+          onActions={() => setActions({ path: doc.path, dir: false })}
+        />
+      ) : (
+        <>
+          <PinchZoom name={sizeName} />
+          <div class="fv-body">
+            {mode === 'changes' ? (
+              <ChangeList target={target} dir={dir} notes={notes} onOpen={openDoc} />
+            ) : (
+              <DirList
+                target={target}
+                path={dir}
+                onRoot={setRoot}
+                onDir={openDir}
+                onFile={(p) => (target.onPick ? target.onPick(p, false) : openDoc({ kind: 'file', path: p }))}
+                onActions={(path, d) => setActions({ path, dir: d })}
+              />
+            )}
+          </div>
+        </>
+      )}
       {a && (
         <Modal title={full(a.path)} onClose={() => setActions(null)}>
           <div class="sheet-list">
@@ -382,6 +387,7 @@ function Row({ name, dir, meta, onOpen, onActions, onPick }: { name: string; dir
   );
 }
 
+/** What is in a file. Its head stays where it is: beside what scrolls and what two fingers make smaller, not in it. */
 export function FileViewer({
   api: base,
   path,
@@ -449,7 +455,7 @@ export function FileViewer({
   const img = `${base}/file-image?path=${q(path)}`;
 
   return (
-    <div class="fv-file">
+    <>
       <div class="fv-file-head">
         <button class="icon-btn fv-back" onClick={onBack} aria-label={standalone ? '返回会话' : '返回列表'} title={standalone ? '返回会话' : '返回列表'}>
           <Icon.back />
@@ -489,44 +495,49 @@ export function FileViewer({
           </button>
         )}
       </div>
-      {error && <p class="error pad">{error}</p>}
-      {rich ? (
-        <RichFile api={base} path={path} size={sizeName} text={(t) => <pre class={`fv-text ${wrap ? 'wrap' : ''}`}>{t}</pre>} onView={(_, n) => setTotal(n)} />
-      ) : !bytes ? (
-        !error && <p class="dim small pad">加载中…</p>
-      ) : binary ? (
-        <div class="pad fv-binary">
-          <p class="dim">二进制文件，不能直接显示。</p>
-          <a class="btn" href={downloadHref(base, path)} download={baseName(path)}>
-            下载（{size(total)}）
-          </a>
-        </div>
-      ) : (
-        <>
-          {from > 0 && (
-            <p class="dim small pad">
-              从第 {size(from)} 处开始显示（文件末尾部分）。
-              <button class="link" onClick={() => load(0, false)}>
-                从头看
-              </button>
-            </p>
-          )}
-          {html ? <div class="md fv-md" dangerouslySetInnerHTML={{ __html: html }} /> : <pre class={`fv-text ${wrap ? 'wrap' : ''}`}>{text}</pre>}
-          {end < total && (
-            <div class="fv-more-bar">
-              <button class="ghost small" disabled={loading} onClick={() => load(end, true)}>
-                {loading ? '加载中…' : `继续加载（还有 ${size(total - end)}）`}
-              </button>
-              {from === 0 && total > CHUNK * 2 && (
-                <button class="ghost small" disabled={loading} onClick={() => load(Math.max(0, total - CHUNK), false)}>
-                  看末尾
-                </button>
-              )}
+      <PinchZoom name={sizeName} />
+      <div class="fv-body">
+        <div class="fv-file">
+          {error && <p class="error pad">{error}</p>}
+          {rich ? (
+            <RichFile api={base} path={path} size={sizeName} text={(t) => <pre class={`fv-text ${wrap ? 'wrap' : ''}`}>{t}</pre>} onView={(_, n) => setTotal(n)} />
+          ) : !bytes ? (
+            !error && <p class="dim small pad">加载中…</p>
+          ) : binary ? (
+            <div class="pad fv-binary">
+              <p class="dim">二进制文件，不能直接显示。</p>
+              <a class="btn" href={downloadHref(base, path)} download={baseName(path)}>
+                下载（{size(total)}）
+              </a>
             </div>
+          ) : (
+            <>
+              {from > 0 && (
+                <p class="dim small pad">
+                  从第 {size(from)} 处开始显示（文件末尾部分）。
+                  <button class="link" onClick={() => load(0, false)}>
+                    从头看
+                  </button>
+                </p>
+              )}
+              {html ? <div class="md fv-md" dangerouslySetInnerHTML={{ __html: html }} /> : <pre class={`fv-text ${wrap ? 'wrap' : ''}`}>{text}</pre>}
+              {end < total && (
+                <div class="fv-more-bar">
+                  <button class="ghost small" disabled={loading} onClick={() => load(end, true)}>
+                    {loading ? '加载中…' : `继续加载（还有 ${size(total - end)}）`}
+                  </button>
+                  {from === 0 && total > CHUNK * 2 && (
+                    <button class="ghost small" disabled={loading} onClick={() => load(Math.max(0, total - CHUNK), false)}>
+                      看末尾
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
           )}
-        </>
-      )}
-    </div>
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -536,10 +547,7 @@ export function FilePreviewPage({ sid, path, hostId, cwd, onBack }: { sid: numbe
   return (
     <section class="pane preview-page">
       <div class="files">
-        <PinchZoom name={sizeName} />
-        <div class="fv-body">
-          <FileViewer api={`/_tw/api/sessions/${sid}`} path={path} sizeName={sizeName} onBack={onBack} standalone />
-        </div>
+        <FileViewer api={`/_tw/api/sessions/${sid}`} path={path} sizeName={sizeName} onBack={onBack} standalone />
       </div>
     </section>
   );
@@ -609,6 +617,7 @@ function lineAnchor(l: DiffLine): { line: number; side: 'new' | 'old' } | null {
 function DiffViewer({
   api: base,
   view,
+  sizeName,
   canAnnotate,
   notes,
   onAddNote,
@@ -620,6 +629,7 @@ function DiffViewer({
 }: {
   api: string;
   view: Extract<Doc, { kind: 'diff' }>;
+  sizeName?: string | null;
   canAnnotate: boolean;
   notes: DiffNote[];
   onAddNote: (n: DiffNote) => void;
@@ -719,7 +729,7 @@ function DiffViewer({
   }, [draft, lines]);
 
   return (
-    <div class="fv-file">
+    <>
       <div class="fv-file-head">
         <button class="icon-btn fv-back" onClick={onBack} aria-label="返回改动列表" title="返回改动列表">
           <Icon.back />
@@ -731,142 +741,147 @@ function DiffViewer({
           <Icon.more />
         </button>
       </div>
-      {canAnnotate && text && (
-        <div class="dn-hint dim small">点任意代码行即可添加批注（Shift+点选多行），完成后点上方「发给对话」打包发给 Agent</div>
-      )}
-      {error && <p class="error pad">{error}</p>}
-      {text === null && !error && <p class="dim small pad">加载中…</p>}
-      {text !== null && !text.trim() && <p class="dim pad">没有可显示的文本差异（可能是二进制文件或目录）。</p>}
-      {text && (
-        <div class="fv-diff dn-diff">
-          {lines.map((l) => {
-            const anchor = lineAnchor(l);
-            const selected = !!draft && l.idx >= draft.fromIdx && l.idx <= draft.toIdx;
-            const lineNotes = notesByIdx.map.get(l.idx);
-            return (
-              <div key={l.idx} class="dn-row-wrap">
-                <div
-                  class={`dn-line ${l.kind}${selected ? ' sel' : ''}${canAnnotate && anchor ? ' pickable' : ''}`}
-                  onClick={(e) => pickLine(l, e.shiftKey)}
-                >
-                  <span class="dn-num">{l.oldLine ?? ''}</span>
-                  <span class="dn-num">{l.newLine ?? ''}</span>
-                  {canAnnotate && <span class="dn-plus">{anchor ? '+' : ''}</span>}
-                  <span class="dn-code">{l.text || ' '}</span>
-                </div>
-                {draft && draft.toIdx === l.idx && (
-                  <div class="dn-editor" onClick={(e) => e.stopPropagation()}>
-                    <div class="dn-editor-head">
-                      <span class="mono small">
-                        {baseName(view.path)}:{draftRangeLabel}
-                      </span>
-                      <span class="dn-range-btns">
-                        <button type="button" class="ghost small" onClick={() => stepRange(-1)} disabled={draft.toIdx <= draft.fromIdx} title="减少一行">
-                          -1行
-                        </button>
-                        <button type="button" class="ghost small" onClick={() => stepRange(1)} disabled={draft.toIdx + 1 >= lines.length || !lineAnchor(lines[draft.toIdx + 1])} title="多选下一行">
-                          +1行
-                        </button>
-                      </span>
+      <PinchZoom name={sizeName} />
+      <div class="fv-body">
+        <div class="fv-file">
+          {canAnnotate && text && (
+            <div class="dn-hint dim small">点任意代码行即可添加批注（Shift+点选多行），完成后点上方「发给对话」打包发给 Agent</div>
+          )}
+          {error && <p class="error pad">{error}</p>}
+          {text === null && !error && <p class="dim small pad">加载中…</p>}
+          {text !== null && !text.trim() && <p class="dim pad">没有可显示的文本差异（可能是二进制文件或目录）。</p>}
+          {text && (
+            <div class="fv-diff dn-diff">
+              {lines.map((l) => {
+                const anchor = lineAnchor(l);
+                const selected = !!draft && l.idx >= draft.fromIdx && l.idx <= draft.toIdx;
+                const lineNotes = notesByIdx.map.get(l.idx);
+                return (
+                  <div key={l.idx} class="dn-row-wrap">
+                    <div
+                      class={`dn-line ${l.kind}${selected ? ' sel' : ''}${canAnnotate && anchor ? ' pickable' : ''}`}
+                      onClick={(e) => pickLine(l, e.shiftKey)}
+                    >
+                      <span class="dn-num">{l.oldLine ?? ''}</span>
+                      <span class="dn-num">{l.newLine ?? ''}</span>
+                      {canAnnotate && <span class="dn-plus">{anchor ? '+' : ''}</span>}
+                      <span class="dn-code">{l.text || ' '}</span>
                     </div>
-                    <textarea
-                      rows={2}
-                      value={draft.comment}
-                      placeholder="写下你的修改意见（Ctrl/Cmd+Enter 保存）…"
-                      autoFocus
-                      onInput={(e) => setDraft({ ...draft, comment: (e.target as HTMLTextAreaElement).value })}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape') setDraft(null);
-                        else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                          e.preventDefault();
-                          saveDraft();
-                        }
-                      }}
-                    />
-                    <div class="dn-actions">
-                      <button type="button" class="ghost small" onClick={() => setDraft(null)}>
-                        取消
-                      </button>
-                      <button type="button" class="primary small-btn" disabled={!draft.comment.trim()} onClick={saveDraft}>
-                        保存批注
-                      </button>
-                    </div>
-                  </div>
-                )}
-                {lineNotes?.map((n) => (
-                  <div key={n.id} class={`dn-card${n.resolved ? ' resolved' : ''}`} onClick={(e) => e.stopPropagation()}>
-                    <div class="dn-card-head">
-                      <span class="mono small">
-                        L{n.startLine === n.endLine ? n.startLine : `${n.startLine}-${n.endLine}`}
-                        {n.side === 'old' ? '（删除行）' : ''}
-                      </span>
-                      <span class="dn-card-ops">
-                        <button type="button" class="link" onClick={() => onToggleResolve(n.id)}>
-                          {n.resolved ? '重开' : '已解决'}
-                        </button>
-                        <button type="button" class="link" onClick={() => setEditing({ id: n.id, comment: n.comment })}>
-                          编辑
-                        </button>
-                        <button type="button" class="link" onClick={() => onDeleteNote(n.id)}>
-                          删除
-                        </button>
-                      </span>
-                    </div>
-                    {editing?.id === n.id ? (
-                      <div class="dn-edit-inline">
+                    {draft && draft.toIdx === l.idx && (
+                      <div class="dn-editor" onClick={(e) => e.stopPropagation()}>
+                        <div class="dn-editor-head">
+                          <span class="mono small">
+                            {baseName(view.path)}:{draftRangeLabel}
+                          </span>
+                          <span class="dn-range-btns">
+                            <button type="button" class="ghost small" onClick={() => stepRange(-1)} disabled={draft.toIdx <= draft.fromIdx} title="减少一行">
+                              -1行
+                            </button>
+                            <button type="button" class="ghost small" onClick={() => stepRange(1)} disabled={draft.toIdx + 1 >= lines.length || !lineAnchor(lines[draft.toIdx + 1])} title="多选下一行">
+                              +1行
+                            </button>
+                          </span>
+                        </div>
                         <textarea
                           rows={2}
-                          value={editing.comment}
-                          onInput={(e) => setEditing({ ...editing, comment: (e.target as HTMLTextAreaElement).value })}
+                          value={draft.comment}
+                          placeholder="写下你的修改意见（Ctrl/Cmd+Enter 保存）…"
+                          autoFocus
+                          onInput={(e) => setDraft({ ...draft, comment: (e.target as HTMLTextAreaElement).value })}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') setDraft(null);
+                            else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                              e.preventDefault();
+                              saveDraft();
+                            }
+                          }}
                         />
                         <div class="dn-actions">
-                          <button type="button" class="ghost small" onClick={() => setEditing(null)}>
+                          <button type="button" class="ghost small" onClick={() => setDraft(null)}>
                             取消
                           </button>
-                          <button
-                            type="button"
-                            class="primary small-btn"
-                            disabled={!editing.comment.trim()}
-                            onClick={() => {
-                              onEditNote(n.id, editing.comment.trim());
-                              setEditing(null);
-                            }}
-                          >
-                            保存
+                          <button type="button" class="primary small-btn" disabled={!draft.comment.trim()} onClick={saveDraft}>
+                            保存批注
                           </button>
                         </div>
                       </div>
-                    ) : (
-                      <div class="dn-card-body">{n.comment}</div>
                     )}
+                    {lineNotes?.map((n) => (
+                      <div key={n.id} class={`dn-card${n.resolved ? ' resolved' : ''}`} onClick={(e) => e.stopPropagation()}>
+                        <div class="dn-card-head">
+                          <span class="mono small">
+                            L{n.startLine === n.endLine ? n.startLine : `${n.startLine}-${n.endLine}`}
+                            {n.side === 'old' ? '（删除行）' : ''}
+                          </span>
+                          <span class="dn-card-ops">
+                            <button type="button" class="link" onClick={() => onToggleResolve(n.id)}>
+                              {n.resolved ? '重开' : '已解决'}
+                            </button>
+                            <button type="button" class="link" onClick={() => setEditing({ id: n.id, comment: n.comment })}>
+                              编辑
+                            </button>
+                            <button type="button" class="link" onClick={() => onDeleteNote(n.id)}>
+                              删除
+                            </button>
+                          </span>
+                        </div>
+                        {editing?.id === n.id ? (
+                          <div class="dn-edit-inline">
+                            <textarea
+                              rows={2}
+                              value={editing.comment}
+                              onInput={(e) => setEditing({ ...editing, comment: (e.target as HTMLTextAreaElement).value })}
+                            />
+                            <div class="dn-actions">
+                              <button type="button" class="ghost small" onClick={() => setEditing(null)}>
+                                取消
+                              </button>
+                              <button
+                                type="button"
+                                class="primary small-btn"
+                                disabled={!editing.comment.trim()}
+                                onClick={() => {
+                                  onEditNote(n.id, editing.comment.trim());
+                                  setEditing(null);
+                                }}
+                              >
+                                保存
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div class="dn-card-body">{n.comment}</div>
+                        )}
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            );
-          })}
-          {notesByIdx.orphan.length > 0 && (
-            <div class="dn-orphans">
-              <div class="dim small">已记录的其他批注（行号已变动）：</div>
-              {notesByIdx.orphan.map((n) => (
-                <div key={n.id} class={`dn-card${n.resolved ? ' resolved' : ''}`}>
-                  <div class="dn-card-head">
-                    <span class="mono small">L{n.startLine === n.endLine ? n.startLine : `${n.startLine}-${n.endLine}`}</span>
-                    <span class="dn-card-ops">
-                      <button type="button" class="link" onClick={() => onToggleResolve(n.id)}>
-                        {n.resolved ? '重开' : '已解决'}
-                      </button>
-                      <button type="button" class="link" onClick={() => onDeleteNote(n.id)}>
-                        删除
-                      </button>
-                    </span>
-                  </div>
-                  <div class="dn-card-body">{n.comment}</div>
+                );
+              })}
+              {notesByIdx.orphan.length > 0 && (
+                <div class="dn-orphans">
+                  <div class="dim small">已记录的其他批注（行号已变动）：</div>
+                  {notesByIdx.orphan.map((n) => (
+                    <div key={n.id} class={`dn-card${n.resolved ? ' resolved' : ''}`}>
+                      <div class="dn-card-head">
+                        <span class="mono small">L{n.startLine === n.endLine ? n.startLine : `${n.startLine}-${n.endLine}`}</span>
+                        <span class="dn-card-ops">
+                          <button type="button" class="link" onClick={() => onToggleResolve(n.id)}>
+                            {n.resolved ? '重开' : '已解决'}
+                          </button>
+                          <button type="button" class="link" onClick={() => onDeleteNote(n.id)}>
+                            删除
+                          </button>
+                        </span>
+                      </div>
+                      <div class="dn-card-body">{n.comment}</div>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
           )}
         </div>
-      )}
-    </div>
+      </div>
+    </>
   );
 }

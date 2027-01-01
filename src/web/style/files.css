@@ -128,9 +128,7 @@
   background: var(--accent);
 }
 .fv-file-head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;

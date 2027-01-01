@@ -140,6 +140,42 @@ const WATCH = `(() => {
   };
   requestAnimationFrame(look);
 })()`;
+/** Further up in a long conversation, by hand: ↓ is there. */
+async function readUp(t: Tab) {
+  await t.see('.msg table');
+  await t.rest();
+  await t.eval(`(() => {
+    const more = document.createElement('div');
+    more.style.cssText = 'flex: none; height: 6000px';
+    document.querySelector('.messages').append(more);
+    const e = document.querySelector('.scroller');
+    e.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    e.scrollTop = 200;
+  })()`);
+  await t.see('.to-bottom');
+  await t.rest();
+}
+/** It is at the same place, as big as before, in every frame while two fingers make what is under it this many times as big. */
+async function unmoved(t: Tab, what: string, zoomed: string, times: number) {
+  await t.eval(`(() => {
+    const e = document.querySelector(${JSON.stringify(what)}), seen = (window.places = new Set());
+    if (e.closest('[data-pinches]')) seen.add('在缩放的那层里，iPhone 上会乱动');
+    window.watching = true;
+    const look = () => {
+      const r = e.getBoundingClientRect();
+      seen.add([r.left, r.top, r.width, r.height].map((n) => n.toFixed(1)).join(' '));
+      if (window.watching) requestAnimationFrame(look);
+    };
+    look();
+  })()`);
+  await t.pinch(zoomed, times);
+  await sized(t, zoomed, times);
+  await t.rest();
+  const places = await t.eval<string[]>(`(window.watching = false, [...places])`);
+  if (places.length !== 1) throw new Error(`缩放到 ${times} 倍时 ${what} 动了：${places.slice(0, 4).join('；')}`);
+}
+/** ↓ stands this far from the corner of its conversation: from its right edge, and from what is below. */
+const cornered = (t: Tab) => t.until('右下角的 ↓', `(() => { const b = document.querySelector('.to-bottom').getBoundingClientRect(), c = document.querySelector('.to-bottom').closest('.chat'), r = c.getBoundingClientRect(), below = c.querySelector('.composer').getBoundingClientRect(); return b.width === 40 && Math.abs(below.top - b.bottom - 14) < 2 && Math.abs(r.right - Math.max(0, r.width - 860) / 2 - b.right - 16) < 1; })()`);
 const termFont = (t: Tab, px: number) => t.until(`终端字号 ${px}`, `Math.abs(parseFloat(getComputedStyle(document.querySelector('.xterm-rows')).fontSize) - ${px}) < 0.01`);
 const PAGES: Shot[] = [
   { name: '登录', out: true, go: (t) => t.see('.login-form') },
@@ -214,6 +250,56 @@ const PAGES: Shot[] = [
         await atEnd(t);
         await t.until('排满这块地方', `(() => { const e = document.querySelector('.scroller'), r = e.getBoundingClientRect(), p = e.parentElement.getBoundingClientRect(); return Math.abs(r.width - p.width) < 2 && Math.abs(r.bottom - e.nextElementSibling.getBoundingClientRect().top) < 3; })()`);
       }
+    },
+  },
+  { name: '往上翻时的「↓」', hash: '#/s/1', dark: true, go: async (t) => (await readUp(t), await cornered(t)) },
+  {
+    name: '分屏时的「↓」',
+    hash: '#/s/1',
+    go: async (t, phone) => {
+      if (phone) return;
+      await t.reload(`localStorage.setItem('tw:multi', JSON.stringify([{ id: 'v1', grid: [[1, 2]] }]))`);
+      await t.eval(`location.hash = '#/m/v1'`);
+      await t.see('.multi-cell');
+      await readUp(t);
+      await cornered(t);
+    },
+  },
+  ...[0.42, 2].map((times): Shot => ({
+    name: `缩放到 ${times * 100}% 时的「↓」`,
+    hash: '#/s/1',
+    phone: true,
+    go: async (t) => {
+      await readUp(t);
+      await unmoved(t, '.to-bottom', '.scroller', times);
+      await cornered(t);
+      // over a keyboard, on its side, with more lines in the box
+      for (const [w, h] of [[PHONE.width, 450], [PHONE.height, PHONE.width], [PHONE.width, PHONE.height]]) {
+        await t.size(PHONE, w, h);
+        await t.until('新的尺寸', `innerWidth === ${w} && innerHeight === ${h}`);
+        if (w > h) await t.see('.sidebar');
+        await readUp(t);
+        await cornered(t);
+      }
+      await t.type('.composer textarea', '第一行\n第二行\n第三行');
+      await t.rest();
+      await cornered(t);
+      // a wheel over it turns the conversation too
+      await t.eval(`(() => { const e = document.querySelector('.scroller'); window.wasAt = e.scrollTop; document.querySelector('.to-bottom').dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50 })); })()`);
+      await t.until('滚轮翻动', `document.querySelector('.scroller').scrollTop > wasAt`);
+      await t.press('.to-bottom');
+      await t.until('↓ 收起', `!document.querySelector('.to-bottom')`);
+      await atEnd(t);
+      await readUp(t);
+    },
+  })),
+  {
+    name: '缩放时的文件标题栏',
+    hash: '#/file/1?path=src/a.ts',
+    phone: true,
+    go: async (t) => {
+      await t.see('.fv-text');
+      await unmoved(t, '.fv-file-head', '.fv-body', 0.42);
     },
   },
   {
