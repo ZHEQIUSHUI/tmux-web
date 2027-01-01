@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, type ProjectDetail, type SessionInfo } from './api';
-import { resetText, type AgyUsage, type ClaudeState, type ClaudeUsage } from './chat';
+import { resetText, type AgyUsage, type ClaudeState, type ClaudeUsage } from './agent-state';
 import { leftLevel, leftOf } from './left';
 import { AGENT_LABEL } from './lib';
 

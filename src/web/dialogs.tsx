@@ -3,7 +3,7 @@ import { api, type CodexProfile, type Folder, type Group, type HostInfo, type Me
 import { AGENT_LABEL, coarsePointer, copyText, fullName, relTime, shortPath, store } from './lib';
 import { codexProfileOf, setCodexProfile } from './codex-profile';
 import { Modal } from './ui';
-import { restartAgent } from './chat';
+import { restartAgent } from './agent-bar';
 
 export function useGroups(me: Me) {
   const [groups, setGroups] = useState<Group[]>([]);
