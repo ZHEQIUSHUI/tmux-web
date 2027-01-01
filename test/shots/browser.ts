@@ -47,14 +47,17 @@ const STILL = (now: number) => `(() => {
   window.clearTimeout = (id) => (soon.delete(id), never(id));
   // live streams that haven't told yet what they open with; the server ends that with "said"
   const quiet = new Set();
+  const streams = (window.__streams = new Set());
   window.EventSource = class extends EventSource {
     constructor(...a) {
       super(...a);
       quiet.add(this);
+      streams.add(this);
       this.addEventListener('said', () => quiet.delete(this));
     }
     close() {
       quiet.delete(this);
+      streams.delete(this);
       super.close();
     }
   };

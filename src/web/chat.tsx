@@ -3,7 +3,6 @@ import { api, resolveJumpItemId, type AgySubagent, type AutoContinueState, type 
 import { saveChat } from './chat-store';
 import { type Pending } from './pending';
 import { newClientMsgId, sendQueue } from './send-queue';
-import { coarsePointer } from './lib';
 import { followChat } from './streams';
 import { PinchZoom } from './pinch';
 import { useHand } from './hand';
@@ -11,6 +10,8 @@ import { ToolGroup, Message, groupItems } from './chat-message';
 import { ChatSearch, useHighlight } from './chat-search';
 import { type ChatState, type Choices, type ClaudeState, type ClaudeUsage, type AgyUsage } from './agent-state';
 import { ChatBanners, ProjectChatBar, type ProjectChatCtx } from './chat-banners';
+import { ChoiceMenu } from './chat-choices';
+import { LiveScreen, useLiveScreen } from './chat-live';
 import { MailBubbles, PendingBubbles, useWaitingMail } from './chat-waiting';
 import { type Restart, ClaudeBar, SubagentsBar, ClaudePanel, restartAgent } from './agent-bar';
 import { isInteractive, Composer } from './composer';
@@ -101,79 +102,7 @@ export function ChatView({
     const t = setInterval(() => setAcTick((x) => x + 1), 15_000);
     return () => clearInterval(t);
   }, [acArmed]);
-  // the live screen grows at the bottom: follow it unless the user scrolls up to read;
-  // after LIVE_RESUME_MS of no interaction, glide back to the bottom automatically
-  const LIVE_RESUME_MS = 15_000;
-  const livePre = useRef<HTMLPreElement>(null);
-  const liveStick = useRef(true);
-  const liveAutoUntil = useRef(0);
-  const liveResumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [livePaused, setLivePaused] = useState(false);
-  const [liveTall, setLiveTall] = useState(false);
-  // and it doesn't shrink back while it is up: a line coming and going made the chat jump
-  const liveBox = useRef<HTMLDivElement>(null);
-  const clearLiveTimer = () => {
-    if (liveResumeTimer.current) {
-      clearTimeout(liveResumeTimer.current);
-      liveResumeTimer.current = null;
-    }
-  };
-  const resumeLiveScroll = (smooth = true) => {
-    clearLiveTimer();
-    liveStick.current = true;
-    setLivePaused(false);
-    const el = livePre.current;
-    if (!el) return;
-    liveAutoUntil.current = Date.now() + (smooth ? 650 : 120);
-    if (smooth) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-    else el.scrollTop = el.scrollHeight;
-  };
-  const scheduleLiveResume = () => {
-    clearLiveTimer();
-    liveResumeTimer.current = setTimeout(() => {
-      liveResumeTimer.current = null;
-      resumeLiveScroll(true);
-    }, LIVE_RESUME_MS);
-  };
-  const onLiveInteract = () => {
-    liveAutoUntil.current = 0;
-    if (!liveStick.current) scheduleLiveResume();
-  };
-  const onLiveScroll = () => {
-    const el = livePre.current;
-    if (!el) return;
-    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (gap <= 24) {
-      clearLiveTimer();
-      liveStick.current = true;
-      setLivePaused(false);
-      return;
-    }
-    if (liveStick.current && Date.now() < liveAutoUntil.current) return;
-    liveStick.current = false;
-    setLivePaused(true);
-    scheduleLiveResume();
-  };
-  useEffect(() => {
-    return () => clearLiveTimer();
-  }, []);
-  useEffect(() => {
-    if (state.status !== 'busy' && state.status !== 'waiting') {
-      clearLiveTimer();
-      liveStick.current = true;
-      setLivePaused(false);
-      setLiveTall(false);
-    }
-  }, [state.status, session.id]);
-  useLayoutEffect(() => {
-    const el = livePre.current;
-    if (el && liveStick.current) {
-      liveAutoUntil.current = Date.now() + 120;
-      el.scrollTop = el.scrollHeight;
-    }
-    const box = liveBox.current;
-    if (box && box.offsetHeight > parseFloat(box.style.minHeight || '0')) box.style.minHeight = `${box.offsetHeight}px`;
-  }, [state.preview]);
+  const screen = useLiveScreen(session.id, state);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState('');
   const [online, setOnline] = useState(true);
@@ -496,44 +425,6 @@ export function ChatView({
     };
   }, [id, hasSubs, hasRunningSub, state.status, loadSubagents]);
 
-  const [customChoice, setCustomChoice] = useState<{ n: number; text: string } | null>(null);
-  useEffect(() => {
-    if (state.status !== 'waiting' || !state.choices) setCustomChoice(null);
-  }, [state.status, !!state.choices]);
-  const pickChoice = async (o: Choices['options'][number]) => {
-    const ch = state.choices;
-    if (!ch) return;
-    if (o.custom && !ch.multi) {
-      setCustomChoice({ n: o.n, text: '' });
-      return;
-    }
-    if (ch.arrow || ch.multi) {
-      const cur = ch.options.find((x) => x.selected)?.n ?? 1;
-      const diff = o.n - cur;
-      const moves = Array.from({ length: Math.min(18, Math.abs(diff)) }, () => (diff > 0 ? 'Down' : 'Up'));
-      await sendKeys([...moves, ch.multi ? 'Space' : 'Enter']);
-    } else {
-      await sendKeys([String(o.n)]);
-    }
-  };
-  const submitCustomChoice = async (e: Event) => {
-    e.preventDefault();
-    const ch = state.choices;
-    if (!ch || !customChoice || !customChoice.text.trim()) return;
-    const text = customChoice.text.trim();
-    const targetN = customChoice.n;
-    setCustomChoice(null);
-    if (ch.arrow) {
-      const cur = ch.options.find((x) => x.selected)?.n ?? 1;
-      const diff = targetN - cur;
-      const moves = Array.from({ length: Math.min(18, Math.abs(diff)) }, () => (diff > 0 ? 'Down' : 'Up'));
-      await sendKeys([...moves, 'Enter']);
-    } else {
-      await sendKeys([String(targetN)]);
-    }
-    await new Promise((r) => setTimeout(r, 200));
-    await api('POST', `/_tw/api/sessions/${id}/input`, { text }).catch((err) => setError(err.message));
-  };
   const runCommand = (cmd: string) =>
     new Promise<void>((resolve) => {
       sendQueue.enqueue({
@@ -872,6 +763,7 @@ export function ChatView({
   const messages = useRef<HTMLDivElement>(null);
   useHighlight(messages, search ? query : '', [blocks]);
   const live = state.status === 'busy' || state.status === 'waiting';
+  const menu = state.status === 'waiting' && !!state.choices;
   const runningSubs = useMemo(() => (hasSubs ? subagents.filter((s) => s.status === 'running') : []), [hasSubs, subagents]);
 
   return (
@@ -957,92 +849,11 @@ export function ChatView({
           {blocks.map((b) => (b.kind === 'tools' ? <ToolGroup key={b.items[0].id} sid={id} items={b.items} onExpand={expand} /> : <Message key={b.it.id} sid={id} it={b.it} hit={b.it.id === hit} onExpand={expand} onRewind={canRewind ? rewind : undefined} />))}
           <PendingBubbles {...{ id, session, state, pending, resend, forget }} />
           <MailBubbles {...{ id, session, state, mail, setMail, setError, onOpenTerminal }} />
-          {live && state.status === 'waiting' && state.choices ? (
-            // a menu on screen: show it as buttons; supports numbered, arrow, multi-select, and Other custom text
-            <div class="live waiting">
-              <div class="live-head">
-                <span class="dot waiting" />
-                {state.choices.multi ? '等待你选择（可多选，勾选后点确认）' : '等待你选择'}
-              </div>
-              {state.choices.question && <div class="choice-q">{state.choices.question}</div>}
-              <div class="choices">
-                {state.choices.options.map((o) => (
-                  <button
-                    key={o.n}
-                    class={`${o.selected ? 'sel' : ''} ${o.checked ? 'checked' : ''}`}
-                    disabled={session.access !== 'control'}
-                    onClick={() => void pickChoice(o)}
-                  >
-                    <b>{o.checked !== undefined ? (o.checked ? '☑' : '☐') : state.choices?.arrow ? (o.selected ? '›' : o.n) : o.n}</b>
-                    <span>{o.label}</span>
-                  </button>
-                ))}
-              </div>
-              {state.choices.multi && session.access === 'control' && (
-                <div class="choice-multi-foot">
-                  <button type="button" class="primary small-btn" onClick={() => sendKeys(['Enter'])}>
-                    确认提交
-                  </button>
-                </div>
-              )}
-              {customChoice && session.access === 'control' && (
-                <form class="choice-custom" onSubmit={submitCustomChoice}>
-                  <input
-                    value={customChoice.text}
-                    onInput={(e) => setCustomChoice({ ...customChoice, text: (e.target as HTMLInputElement).value })}
-                    placeholder="输入自定义回复，回车发送…"
-                    autoFocus={!coarsePointer}
-                  />
-                  <button type="submit" class="primary small-btn" disabled={!customChoice.text.trim()}>
-                    发送
-                  </button>
-                  <button type="button" class="small-btn" onClick={() => setCustomChoice(null)}>
-                    取消
-                  </button>
-                </form>
-              )}
-              {state.preview && (
-                <details class="raw">
-                  <summary>查看原始画面</summary>
-                  <pre>{state.preview}</pre>
-                </details>
-              )}
+          {live && (
+            // one box for both: as tall for a menu as the screen was before it
+            <div class={menu ? 'live waiting' : `live ${state.status}${screen.liveTall ? ' tall' : ''}`} ref={menu ? undefined : screen.liveBox}>
+              {menu ? <ChoiceMenu {...{ id, session, state, sendKeys, setError }} /> : <LiveScreen state={state} screen={screen} />}
             </div>
-          ) : (
-            live && (
-              <div class={`live ${state.status}${liveTall ? ' tall' : ''}`} ref={liveBox}>
-                <div class="live-head">
-                  <span class={`dot ${state.status}`} />
-                  <span>{state.status === 'waiting' ? '等待你确认（可用下方快捷键，或切到终端）' : '实时画面'}</span>
-                  <span class="live-head-actions">
-                    {livePaused && (
-                      <button type="button" class="link live-resume" onClick={() => resumeLiveScroll(true)}>
-                        回到底部 ↓
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      class="link live-resume"
-                      onClick={() => {
-                        if (liveBox.current) liveBox.current.style.minHeight = '';
-                        setLiveTall((v) => !v);
-                      }}
-                    >
-                      {liveTall ? '收起' : '展开'}
-                    </button>
-                  </span>
-                </div>
-                <pre
-                  ref={livePre}
-                  onScroll={onLiveScroll}
-                  onWheel={onLiveInteract}
-                  onTouchStart={onLiveInteract}
-                  onPointerDown={onLiveInteract}
-                >
-                  {state.preview || '思考中…'}
-                </pre>
-              </div>
-            )
           )}
           {hasSubs && !live && runningSubs.length > 0 && (
             <div class="live subagents">

@@ -88,6 +88,8 @@ async function lying(t: Tab, box: string, bar: string) {
 /** The keys the page sends from now on, in the order they went. */
 const watchKeys = (t: Tab) => t.eval(`(() => { const was = fetch; window.sent = []; window.fetch = (u, o) => { if (/\\/(keys|input)$/.test(u)) sent.push(...Object.values(JSON.parse(o.body)).flat()); return was(u, o); }; })()`);
 const sent = (t: Tab, ...keys: string[]) => t.until(`按键 ${keys.join(' ')}`, `sent.join(' ') === ${JSON.stringify(keys.join(' '))}`);
+/** The server says what a session is at now. */
+const tells = (t: Tab, sid: number, data: object) => t.eval(`__streams.forEach((s) => s.dispatchEvent(new MessageEvent('state', { data: ${JSON.stringify(JSON.stringify({ sid, data }))} })))`);
 /** What is asked of the server from now on, but for reading: none of it goes there. `say`: what it answers, or nothing for no connection. */
 const watchAsks = (t: Tab, say: string | null = '[]', status = 200) =>
   t.eval(`(() => { const was = fetch; window.asked = []; window.fetch = async (u, o) => { if (!o?.method || o.method === 'GET') return was(u, o); asked.push(o.method + ' ' + String(u).replace(/^.*?\\/sessions\\//, '') + ' ' + (o.body ?? '')); ${say === null ? "throw new TypeError('Failed to fetch')" : `return new Response(${JSON.stringify(say)}, { status: ${status}, headers: { 'content-type': 'application/json' } })`}; }; })()`);
@@ -790,6 +792,25 @@ const PAGES: Shot[] = [
       await t.eval(`(() => { const e = document.querySelector('.live pre'); e.dispatchEvent(new WheelEvent('wheel', { bubbles: true })); e.scrollTop = 0; })()`);
       await t.until('可以回到底部', `document.querySelector('.live').innerText.includes('回到底部')`);
       await t.show('.live', 'start');
+    },
+  },
+  {
+    // the box stays as tall as it was; what was being filled in is gone with the menu
+    name: '实时画面变成选项',
+    hash: '#/s/21',
+    go: async (t) => {
+      const menu = { status: 'waiting', preview: '', choices: { question: '付款失败时怎么提示？', options: [{ n: 1, label: '留在原地', selected: true }, { n: 2, label: 'Type something.', selected: false, custom: true }] } };
+      const tall = `document.querySelector('.live').offsetHeight`;
+      await t.until('它的画面', `document.querySelector('.live pre')?.textContent.includes('第 40 步')`);
+      const before = await t.eval<number>(tall);
+      await tells(t, 21, menu);
+      await t.press('.choices button:last-child');
+      await t.type('.choice-custom input', '写到一半');
+      await t.until('和原来一样高', `${tall} === ${before}`);
+      await tells(t, 21, { status: 'busy', preview: '只剩一行' });
+      await t.until('还是一样高', `document.querySelector('.live pre')?.textContent === '只剩一行' && ${tall} === ${before}`);
+      await tells(t, 21, menu);
+      await t.until('没写完的不留着', `document.querySelector('.choices') && !document.querySelector('.choice-custom')`);
     },
   },
   {
