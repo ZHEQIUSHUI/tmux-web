@@ -133,8 +133,10 @@
 .doc-row:first-child {
   border-top: 0;
 }
-.doc-row:hover .doc-title {
-  color: var(--accent);
+@media (hover: hover) {
+  .doc-row:hover .doc-title {
+    color: var(--accent);
+  }
 }
 .doc-title,
 .doc-note {

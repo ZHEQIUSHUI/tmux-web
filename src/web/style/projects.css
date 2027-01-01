@@ -56,17 +56,24 @@
   touch-action: manipulation;
   transition: background 0.14s ease, color 0.14s ease;
 }
-.proj-icon-act:hover,
 .proj-icon-act.on {
   background: color-mix(in srgb, var(--text) 8%, transparent);
   color: var(--text);
 }
+@media (hover: hover) {
+  .proj-icon-act:hover {
+    background: color-mix(in srgb, var(--text) 8%, transparent);
+    color: var(--text);
+  }
+}
 .proj-icon-act.on {
   color: var(--accent);
 }
-.proj-icon-act.danger:hover {
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  color: var(--danger);
+@media (hover: hover) {
+  .proj-icon-act.danger:hover {
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+    color: var(--danger);
+  }
 }
 
 .proj-check {
@@ -147,8 +154,10 @@
   text-align: left;
   cursor: pointer;
 }
-.proj-role-menu-item:hover {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+@media (hover: hover) {
+  .proj-role-menu-item:hover {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
 }
 /* where a new project works */
 .proj-dir {
@@ -205,9 +214,11 @@
   touch-action: manipulation;
   transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
 }
-.proj-tpl-item:hover {
-  color: var(--text);
-  border-color: color-mix(in srgb, var(--text) 25%, var(--line));
+@media (hover: hover) {
+  .proj-tpl-item:hover {
+    color: var(--text);
+    border-color: color-mix(in srgb, var(--text) 25%, var(--line));
+  }
 }
 .proj-tpl-item.on {
   border-color: var(--accent);

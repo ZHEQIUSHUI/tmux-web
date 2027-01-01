@@ -315,8 +315,10 @@ b.warn {
   background: transparent;
   text-align: left;
 }
-.gantt-row > button:hover {
-  background: color-mix(in srgb, var(--text) 4%, transparent);
+@media (hover: hover) {
+  .gantt-row > button:hover {
+    background: color-mix(in srgb, var(--text) 4%, transparent);
+  }
 }
 .gantt-name {
   display: flex;

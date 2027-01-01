@@ -59,8 +59,10 @@
   font-size: 12px;
   text-decoration: none;
 }
-.md-media-dl:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .md-media-dl:hover {
+    text-decoration: underline;
+  }
 }
 .msg-images .md-media {
   flex-basis: 100%;
@@ -85,8 +87,10 @@
   color: var(--text);
   overflow: hidden;
 }
-.chat-att:hover {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+@media (hover: hover) {
+  .chat-att:hover {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  }
 }
 .chat-att-image.md-img {
   display: block;

@@ -1,0 +1,58 @@
+/* A finger has no hover: a browser leaves it on what was touched last. So every :hover is inside
+   @media (hover: hover) (test/style-files.test.ts looks), and here is what a finger sees instead,
+   only for as long as it presses. Last, as it goes over whatever the thing looks like otherwise. */
+@media (hover: none) {
+  /* a tint on top of its own background */
+  .m-row.waiting:active,
+  .session-item:active,
+  .side-proj-head:active,
+  .side-mem:active,
+  button.crew-main:active:not(:disabled),
+  .gantt-row > button:active,
+  .feed-card.clickable:active,
+  .fv-open:active,
+  .agent-card:active,
+  .agent-pill:active,
+  .proj-tpl-item:active,
+  .proj-role-menu-item:active,
+  .proj-icon-act:active,
+  .new-menu-item:active,
+  .cs-list li:active,
+  .cbar-main:active,
+  .cbar-sub:active,
+  .sub-card-head:active,
+  .live-sub-row:active,
+  .chat-att-file:active,
+  .dn-line.pickable:active,
+  .copy-btn:not(.link):active,
+  .md-copy:active {
+    background-image: linear-gradient(rgb(128 128 128 / 0.16), rgb(128 128 128 / 0.16));
+    -webkit-tap-highlight-color: transparent;
+  }
+  .lb-btn:active {
+    background: rgb(255 255 255 / 0.2);
+  }
+  .chat-att-image:active {
+    filter: brightness(0.9);
+  }
+  .doc-open:active .doc-title {
+    color: var(--accent);
+  }
+  .say-last:active,
+  .side-clear:active,
+  .recent-x:active {
+    color: var(--text);
+  }
+  .md-media-dl:active,
+  .copy-btn.link:active {
+    opacity: 0.6;
+  }
+  .copy-btn:not(.link):active,
+  .md-copy:active,
+  .folder-edit:active,
+  .pane-close:active,
+  .view-item .view-remove:active,
+  .login-moment:active {
+    opacity: 1;
+  }
+}

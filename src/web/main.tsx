@@ -136,6 +136,8 @@ function App() {
 // (not with a forced layout: the page is scaled to the screen, and keeps its full height)
 if (window.visualViewport && coarsePointer && layoutPref() === 'auto') followKeyboard(window.visualViewport);
 
+// Safari shows what :active says only on a page that listens for touches
+document.addEventListener('touchstart', () => {}, { passive: true });
 applyLayout();
 followTurns();
 render(<App />, document.getElementById('app')!);

@@ -117,8 +117,10 @@
   position: relative;
   border-radius: 9px;
 }
-.side-proj-head:hover {
-  background: color-mix(in srgb, var(--text) 5%, transparent);
+@media (hover: hover) {
+  .side-proj-head:hover {
+    background: color-mix(in srgb, var(--text) 5%, transparent);
+  }
 }
 .side-proj.on > .side-proj-head {
   background: var(--panel);
@@ -196,8 +198,10 @@
   font-size: 13px;
   text-align: left;
 }
-.side-mem:hover {
-  background: color-mix(in srgb, var(--text) 5%, transparent);
+@media (hover: hover) {
+  .side-mem:hover {
+    background: color-mix(in srgb, var(--text) 5%, transparent);
+  }
 }
 .side-mem.on {
   background: color-mix(in srgb, var(--accent) 14%, transparent);

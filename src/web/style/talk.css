@@ -111,8 +111,10 @@
 .say-last time {
   flex: none;
 }
-.say-last:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .say-last:hover {
+    color: var(--text);
+  }
 }
 .say-who {
   display: flex;

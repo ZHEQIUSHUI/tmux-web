@@ -68,8 +68,10 @@
   border-color: color-mix(in srgb, var(--warn, #d97706) 55%, var(--line));
   background: color-mix(in srgb, var(--warn, #d97706) 6%, var(--panel));
 }
-.feed-card.clickable:hover {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+@media (hover: hover) {
+  .feed-card.clickable:hover {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  }
 }
 .feed-card-head {
   display: flex;

@@ -82,8 +82,10 @@
   height: 28px;
   opacity: 0.6;
 }
-.folder-edit:hover {
-  opacity: 1;
+@media (hover: hover) {
+  .folder-edit:hover {
+    opacity: 1;
+  }
 }
 .folder-note {
   width: 100%;
@@ -381,20 +383,26 @@
   box-shadow: 0 0 0 1px var(--line);
   z-index: -1;
 }
-.recent-x:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .recent-x:hover {
+    color: var(--text);
+  }
 }
-/* computer: only while the mouse is over the row */
 .recent-item {
   position: relative;
 }
 .recent-item .recent-x {
   width: 26px;
   height: 26px;
-  opacity: 0;
 }
-.recent-item:hover .recent-x {
-  opacity: 1;
+/* with a mouse: only while it is over the row */
+@media (hover: hover) {
+  .recent-item .recent-x {
+    opacity: 0;
+  }
+  .recent-item:hover .recent-x {
+    opacity: 1;
+  }
 }
 .recent-item .view-open {
   padding-right: 8px;
@@ -520,8 +528,10 @@
   text-align: left;
   cursor: pointer;
 }
-.new-menu-item:hover {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+@media (hover: hover) {
+  .new-menu-item:hover {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+  }
 }
 .new-menu-item b {
   font-size: 13.5px;

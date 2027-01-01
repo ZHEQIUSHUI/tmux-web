@@ -39,8 +39,10 @@
 .fv-diff.dn-diff .dn-line.pickable {
   cursor: pointer;
 }
-.fv-diff.dn-diff .dn-line.pickable:hover {
-  outline: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+@media (hover: hover) {
+  .fv-diff.dn-diff .dn-line.pickable:hover {
+    outline: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  }
 }
 .fv-diff.dn-diff .dn-line.sel {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
@@ -64,9 +66,13 @@
   font-weight: 700;
   user-select: none;
 }
-.dn-line.pickable:hover .dn-plus,
 .dn-line.sel .dn-plus {
   opacity: 1;
+}
+@media (hover: hover) {
+  .dn-line.pickable:hover .dn-plus {
+    opacity: 1;
+  }
 }
 .dn-code {
   white-space: pre;

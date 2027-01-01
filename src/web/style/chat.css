@@ -101,9 +101,13 @@
   cursor: pointer;
   font-size: 14px;
 }
-.cs-list li:hover,
 .cs-list li.on {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+@media (hover: hover) {
+  .cs-list li:hover {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
 }
 .cs-who {
   flex: none;
@@ -637,7 +641,6 @@
   font-size: 12px;
   padding: 2px 4px 0;
 }
-.msg.user:hover .msg-actions,
 .msg.user.show-actions .msg-actions {
   display: block;
 }

@@ -18,6 +18,9 @@ function findChrome(): string {
   throw new Error('没有找到 Chrome：装一个，或用环境变量 CHROME 指定它的位置');
 }
 
+/** A mouse, also where none is plugged in: otherwise a computer's pages are drawn as on a touch screen. (A phone's view takes it away again.) */
+const MOUSE = '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4';
+
 /** What makes two looks at the same page the same: the time stands still, nothing moves, chance is not one. */
 const STILL = (now: number) => `(() => {
   const Real = Date;
@@ -124,7 +127,7 @@ export class Browser {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-shots-chrome-'));
     const child = spawn(
       findChrome(),
-      ['--headless', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--force-color-profile=srgb', '--font-render-hinting=none', '--disable-lcd-text', '--disable-partial-raster', '--disable-skia-runtime-opts', '--disable-threaded-animation', '--disable-threaded-scrolling', '--run-all-compositor-stages-before-draw', '--remote-debugging-port=0', `--user-data-dir=${dir}`, `--host-resolver-rules=MAP banyan.test:80 127.0.0.1:${port}`, 'about:blank'],
+      ['--headless', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--force-color-profile=srgb', '--font-render-hinting=none', '--disable-lcd-text', '--disable-partial-raster', '--disable-skia-runtime-opts', '--disable-threaded-animation', '--disable-threaded-scrolling', '--run-all-compositor-stages-before-draw', MOUSE, '--remote-debugging-port=0', `--user-data-dir=${dir}`, `--host-resolver-rules=MAP banyan.test:80 127.0.0.1:${port}`, 'about:blank'],
       { stdio: ['ignore', 'ignore', 'pipe'] },
     );
     const url = await new Promise<string>((ok, no) => {
@@ -200,6 +203,11 @@ export class Tab {
     await this.send('Page.addScriptToEvaluateOnNewDocument', { source: STILL(now) });
   }
 
+  /** Whether the page has a mouse to go by is what it should be: what shows only under one depends on it. */
+  async hasMouse(yes: boolean) {
+    if ((await this.eval(`matchMedia('(hover: hover)').matches`)) !== yes) throw new Error(yes ? '这里应该有鼠标' : '这里应该是触屏');
+  }
+
   async eval<T = any>(expression: string): Promise<T> {
     const r = await this.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
@@ -233,6 +241,51 @@ export class Tab {
     if (lift) await this.lift();
   }
   lift = () => this.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+  /**
+   * A finger on it: a tap, a swipe that starts there, and held for a while. Nothing of that is to be seen once it
+   * has gone, though a browser leaves :hover on what was touched last; and while it is pressed, that shows.
+   * What a tap does is left out.
+   */
+  async finger(selector: string) {
+    // brought there each time: a swipe may have scrolled
+    const aim = async () => {
+      await this.show(selector);
+      await this.rest();
+      const [x, y, hit] = await this.eval<[number, number, boolean]>(`(() => {
+        if (!window.noClicks) addEventListener('click', (e) => (e.preventDefault(), e.stopImmediatePropagation()), (window.noClicks = true));
+        const e = document.querySelector(${JSON.stringify(selector)}), r = e.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + Math.min(r.height / 2, 24);
+        return [x, y, e.contains(document.elementFromPoint(x, y))];
+      })()`);
+      if (!hit) throw new Error(`手指点不到 ${selector}`);
+      return { x, y };
+    };
+    await aim();
+    const look = () => this.eval<string[]>(`[...document.querySelectorAll('#app *')].map((e) => { const s = getComputedStyle(e); return [String(e.className).trim(), s.backgroundColor, s.backgroundImage, s.borderColor, s.color, s.opacity, s.filter, s.outline, s.textDecorationLine, s.visibility, s.display].join(' '); })`);
+    const was = await look();
+    for (const how of ['点', '滑', '长按']) {
+      const { x, y } = await aim();
+      await this.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      if (how === '长按') await sleep(700);
+      if (how === '滑') for (let i = 1; i <= 6; i++) await this.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - i * 12 }] });
+      // (a phone takes a long press for itself, and tells the page that it is over)
+      if (how === '长按') await this.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+      else await this.lift();
+      await sleep(250); // Chrome shows a tap as pressed for 0.15 s after it
+      await this.rest();
+      const is = await look();
+      const left = is.findIndex((l, i) => l !== was[i]);
+      if (left >= 0) throw new Error(`${how}过 ${selector} 以后还留着：${was[left]} → ${is[left]}`);
+    }
+    // Chrome doesn't make a touch sent like this :active; the button of a mouse does
+    const at = await aim();
+    const mouse = (type: string) => this.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
+    await mouse('mousePressed');
+    const pressed = await look();
+    await mouse('mouseReleased');
+    if (pressed.join() === was.join()) throw new Error(`按住 ${selector} 时看不出来`);
+  }
 
   async until(what: string, expression: string) {
     for (const end = Date.now() + 8000; Date.now() < end; await sleep(40)) if (await this.eval(expression).catch(() => false)) return;

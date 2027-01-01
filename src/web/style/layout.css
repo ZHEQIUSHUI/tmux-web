@@ -56,8 +56,10 @@
   padding: 7px 8px;
   border-radius: 7px;
 }
-.session-item:hover {
-  background: color-mix(in srgb, var(--text) 6%, transparent);
+@media (hover: hover) {
+  .session-item:hover {
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+  }
 }
 .session-item.active {
   background: var(--panel);

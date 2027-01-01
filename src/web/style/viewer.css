@@ -52,8 +52,10 @@
   text-decoration: none;
   cursor: pointer;
 }
-.lb-btn:hover {
-  background: rgb(255 255 255 / 0.2);
+@media (hover: hover) {
+  .lb-btn:hover {
+    background: rgb(255 255 255 / 0.2);
+  }
 }
 .lb-stage {
   position: relative;
@@ -98,8 +100,10 @@
   line-height: 1;
   cursor: pointer;
 }
-.lb-nav:hover {
-  background: rgb(255 255 255 / 0.18);
+@media (hover: hover) {
+  .lb-nav:hover {
+    background: rgb(255 255 255 / 0.18);
+  }
 }
 .lb-nav.prev {
   left: 10px;

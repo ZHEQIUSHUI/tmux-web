@@ -84,9 +84,13 @@
   opacity: 0.55;
   transition: opacity 0.2s;
 }
-.login-moment:hover,
 .login-moment:has(:focus-visible) {
   opacity: 1;
+}
+@media (hover: hover) {
+  .login-moment:hover {
+    opacity: 1;
+  }
 }
 .login-moment > div {
   display: flex;

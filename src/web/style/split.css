@@ -46,9 +46,13 @@
   cursor: col-resize;
   z-index: 5;
 }
-.side-resizer:hover,
 body.resizing .side-resizer {
   background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+@media (hover: hover) {
+  .side-resizer:hover {
+    background: color-mix(in srgb, var(--accent) 35%, transparent);
+  }
 }
 body.resizing {
   user-select: none;
@@ -97,16 +101,22 @@ body.resizing .xterm {
   height: 4px;
   cursor: row-resize;
 }
-.splitter:hover,
 body.resizing .splitter:active {
   background: var(--accent);
+}
+@media (hover: hover) {
+  .splitter:hover {
+    background: var(--accent);
+  }
 }
 .pane-close {
   font-size: 14px;
   opacity: 0.6;
 }
-.pane-close:hover {
-  opacity: 1;
+@media (hover: hover) {
+  .pane-close:hover {
+    opacity: 1;
+  }
 }
 /* drop zones while a session is dragged over a pane */
 .drop-zones {
@@ -199,13 +209,19 @@ body.resizing .splitter:active {
   width: 24px;
   height: 24px;
   font-size: 12px;
-  opacity: 0;
-}
-.view-item:hover .view-remove {
   opacity: 0.6;
 }
-.view-item:hover .view-remove:hover {
-  opacity: 1;
+/* with a mouse: only while it is over the row */
+@media (hover: hover) {
+  .view-remove {
+    opacity: 0;
+  }
+  .view-item:hover .view-remove {
+    opacity: 0.6;
+  }
+  .view-item:hover .view-remove:hover {
+    opacity: 1;
+  }
 }
 
 .side-user {

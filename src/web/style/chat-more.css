@@ -136,13 +136,15 @@
 .copy-btn:not(.ghost):not(.link) {
   opacity: 0.6;
 }
-.copy-btn:not(.ghost):not(.link):hover {
-  opacity: 1;
-  border-color: var(--line);
-  background: var(--panel);
-}
-.copy-btn:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .copy-btn:not(.ghost):not(.link):hover {
+    opacity: 1;
+    border-color: var(--line);
+    background: var(--panel);
+  }
+  .copy-btn:hover {
+    color: var(--text);
+  }
 }
 .copy-btn.ok {
   color: var(--idle);
@@ -169,12 +171,19 @@
     background 0.15s,
     border-color 0.15s;
 }
-.md-copy:hover,
 .md-copy:focus-visible {
   opacity: 1;
   background: var(--panel);
   border-color: var(--line);
   color: var(--text);
+}
+@media (hover: hover) {
+  .md-copy:hover {
+    opacity: 1;
+    background: var(--panel);
+    border-color: var(--line);
+    color: var(--text);
+  }
 }
 .md-copy.ok {
   opacity: 1;

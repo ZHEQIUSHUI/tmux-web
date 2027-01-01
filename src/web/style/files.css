@@ -70,8 +70,10 @@
   text-align: left;
   color: inherit;
 }
-.fv-open:hover {
-  background: var(--code);
+@media (hover: hover) {
+  .fv-open:hover {
+    background: var(--code);
+  }
 }
 .fv-icon {
   display: flex;

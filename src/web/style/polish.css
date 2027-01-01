@@ -25,8 +25,10 @@ button,
 }
 
 /* status bar agent dot, hover & extra mode tints */
-.cbar-main:hover {
-  background: color-mix(in srgb, var(--text) 4%, transparent);
+@media (hover: hover) {
+  .cbar-main:hover {
+    background: color-mix(in srgb, var(--text) 4%, transparent);
+  }
 }
 .cbar-dot {
   width: 7px;
@@ -100,8 +102,10 @@ button,
   font-size: 12px;
   line-height: 1;
 }
-.side-clear:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .side-clear:hover {
+    color: var(--text);
+  }
 }
 .agent-pills {
   flex: none;
@@ -130,9 +134,11 @@ button,
   opacity: 0.72;
   font-variant-numeric: tabular-nums;
 }
-.agent-pill:hover {
-  color: var(--text);
-  border-color: color-mix(in srgb, var(--dim) 50%, var(--line));
+@media (hover: hover) {
+  .agent-pill:hover {
+    color: var(--text);
+    border-color: color-mix(in srgb, var(--dim) 50%, var(--line));
+  }
 }
 .agent-pill.on {
   background: color-mix(in srgb, var(--accent) 13%, var(--panel));
@@ -183,9 +189,11 @@ button,
   background: var(--panel);
   text-align: left;
 }
-.agent-card:hover {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-  background: color-mix(in srgb, var(--accent) 4%, var(--panel));
+@media (hover: hover) {
+  .agent-card:hover {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+    background: color-mix(in srgb, var(--accent) 4%, var(--panel));
+  }
 }
 .agent-card.on {
   border-color: var(--accent);

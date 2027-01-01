@@ -76,10 +76,15 @@
   cursor: pointer;
   transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
-.cbar-sub:hover,
 .cbar-sub.open {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
   color: var(--text);
+}
+@media (hover: hover) {
+  .cbar-sub:hover {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+    color: var(--text);
+  }
 }
 .cbar-sub.running {
   border-color: color-mix(in srgb, var(--busy) 55%, var(--line));
@@ -221,8 +226,10 @@
   text-align: left;
   cursor: pointer;
 }
-.sub-card-head:hover {
-  background: color-mix(in srgb, var(--accent) 5%, transparent);
+@media (hover: hover) {
+  .sub-card-head:hover {
+    background: color-mix(in srgb, var(--accent) 5%, transparent);
+  }
 }
 .sub-role {
   font-weight: 600;
@@ -377,8 +384,10 @@
   text-align: left;
   cursor: pointer;
 }
-.live-sub-row:hover {
-  border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+@media (hover: hover) {
+  .live-sub-row:hover {
+    border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+  }
 }
 .live-sub-role {
   font-weight: 600;

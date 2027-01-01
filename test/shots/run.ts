@@ -120,6 +120,10 @@ const grow = (t: Tab, what: string) => t.eval(`(() => { const e = document.creat
 /** How big two fingers have made it. */
 const sized = (t: Tab, what: string, z: number) => t.until(`${what} 的大小 ${z}`, `Math.abs((+document.querySelector(${JSON.stringify(what)}).style.getPropertyValue('--pinch') || 1) - ${z}) < 0.03`);
 const chip = (t: Tab, yes: boolean) => t.until(yes ? '「复原」' : '「复原」淡出', `(() => { const e = document.querySelector('.pinch-chip'); return (!!e && getComputedStyle(e).visibility === 'visible') === ${yes}; })()`);
+/** Tapped, swiped and held, these look afterwards as they did before; pressed, they don't. */
+async function touched(t: Tab, ...what: string[]) {
+  for (const w of what) await t.finger(w);
+}
 const atEnd = (t: Tab) => t.until('最新一条', `(() => { const e = document.querySelector('.scroller'); return e.querySelector('.msg') && e.scrollHeight - e.clientHeight - e.scrollTop < 5; })()`);
 /** Notes for every frame that is drawn from the start on whether the messages are at another size, or not at their end. */
 const WATCH = `(() => {
@@ -156,6 +160,23 @@ const PAGES: Shot[] = [
       await t.click('会话');
       await t.type('.pager > :last-child input[type=search]', '商城');
       await t.until('两边的都有', `(() => { const s = document.body.innerText; return [...document.querySelectorAll('.s-main, .m-main')].some((e) => e.innerText.startsWith('测试') && e.innerText.includes('商城改版')) && s.includes('商城重构'); })()`);
+    },
+  },
+  { name: '手指碰过的会话', phone: true, go: async (t) => (await t.click('会话'), await touched(t, '.m-row.waiting', '.m-row.idle', '.kind-recent .recent-x', '.folder-edit', '.agent-pill')) },
+  { name: '手指碰过的项目', phone: true, go: async (t) => (await t.click('项目'), await t.press('.side-proj-fold'), await t.see('.side-mem'), await touched(t, '.side-proj-open', '.side-proj-fold', '.side-mem')) },
+  { name: '手指碰过的成员、任务和文档', phone: true, go: async (t) => (await openProject(t), await touched(t, 'button.crew-main', '.crew-row .icon-btn', '.gantt-row > button', '.doc-open', '.say-last')) },
+  { name: '手指碰过的文件', hash: '#/s/1', phone: true, go: async (t) => (await t.click('文件', '.pane-head'), await touched(t, '.fv-open')) },
+  { name: '手指碰过的对话', hash: '#/s/1', phone: true, go: async (t) => (await t.see('.msg table'), await touched(t, '.md-copy', '.msg.assistant .copy-btn', '.cbar-main')) },
+  {
+    // a tablet has the computer's layout and no mouse: what comes up under a mouse there has to be there all the time
+    name: '平板上的侧栏',
+    phone: true,
+    go: async (t) => {
+      await t.reload(`localStorage.setItem('tw:multi', JSON.stringify([{ id: 'v1', grid: [[1, 2]] }]))`);
+      await t.size(PHONE, 1180, 820);
+      await t.click('会话', '.sidebar');
+      for (const x of ['.recent-item .recent-x', '.view-remove']) await t.until(`看得见的 ${x}`, `+getComputedStyle(document.querySelector(${JSON.stringify(x)})).opacity > 0.5`);
+      await touched(t, '.recent-item .view-open', '.recent-item .recent-x', '.view-remove', 'button.session-item', '.agent-pill');
     },
   },
   { name: '对话', hash: '#/s/1', dark: true, go: (t) => t.see('.msg table') },
@@ -775,6 +796,7 @@ async function take(browser: Browser, p: Shot, v: View, side: Side): Promise<{ p
   try {
     await t.goto(HOME + (p.hash ?? ''));
     await p.go?.(t, v.phone);
+    await t.hasMouse(!v.phone);
     const png = await t.shot();
     return { png, error: t.errors.join('；') };
   } catch (e: any) {

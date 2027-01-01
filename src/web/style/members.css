@@ -88,8 +88,10 @@
   background: transparent;
   text-align: left;
 }
-.crew-main:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--text) 5%, transparent);
+@media (hover: hover) {
+  .crew-main:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--text) 5%, transparent);
+  }
 }
 .crew-who {
   flex: 1;
