@@ -1,7 +1,6 @@
 // What the pages are filled with, made up. The types are the page's own: when the API changes, tsc says so here.
 import type { AutoContinueState, ChatItem, Folder, Group, HostInfo, Me, Page, ProjectAlarms, ProjectDetail, ProjectDoc, ProjectMemberInfo, ProjectSummary, ProjectTask, SessionInfo, Status, WaitingMail } from '../../src/web/api';
-import type { Choices } from '../../src/web/chat';
-import type { AgyUsage, ClaudeState, ClaudeUsage } from '../../src/web/agent-state';
+import type { AgyUsage, Choices, ClaudeState, ClaudeUsage } from '../../src/web/agent-state';
 
 /** 2026-03-18 14:30 in Shanghai: the time it is on every page */
 export const NOW = Date.UTC(2026, 2, 18, 6, 30);

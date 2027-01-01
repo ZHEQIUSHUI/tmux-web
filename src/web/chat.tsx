@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { api, resolveJumpItemId, type AgySubagent, type AutoContinueState, type ChatItem, type JumpTarget, type Page, type ProjectRoleKey, type SessionInfo, type Status, type WaitingMail } from './api';
+import { api, resolveJumpItemId, type AgySubagent, type AutoContinueState, type ChatItem, type JumpTarget, type Page, type SessionInfo, type Status } from './api';
 import { saveChat } from './chat-store';
 import { type Pending } from './pending';
 import { newClientMsgId, sendQueue } from './send-queue';
-import { AGENT_LABEL, coarsePointer } from './lib';
+import { coarsePointer } from './lib';
 import { followChat } from './streams';
 import { PinchZoom } from './pinch';
 import { useHand } from './hand';
-import { ChatContent, ToolGroup, Message, groupItems } from './chat-message';
+import { ToolGroup, Message, groupItems } from './chat-message';
 import { ChatSearch, useHighlight } from './chat-search';
-import { type ClaudeState, type ClaudeUsage, type AgyUsage } from './agent-state';
+import { type ChatState, type Choices, type ClaudeState, type ClaudeUsage, type AgyUsage } from './agent-state';
+import { ChatBanners, ProjectChatBar, type ProjectChatCtx } from './chat-banners';
+import { MailBubbles, PendingBubbles, useWaitingMail } from './chat-waiting';
 import { type Restart, ClaudeBar, SubagentsBar, ClaudePanel, restartAgent } from './agent-bar';
 import { isInteractive, Composer } from './composer';
 import { updatePending, clearPending, applySendPhase, arrived, usePending } from './chat-pending';
@@ -19,32 +21,6 @@ import { type ChatCache, chatCache, putCache, dropCache, offsetOf, joinTail, cac
 
 /** How wide its scroll bar is: 0 where it lies over the text. */
 const barOf = (el: HTMLElement | null) => (el ? el.offsetWidth - el.clientWidth : 0);
-
-/** Messages from other agents that wait to be typed in. */
-function useWaitingMail(id: number, n: number) {
-  const [list, setList] = useState<WaitingMail[]>([]);
-  useEffect(() => {
-    if (!n) return setList([]);
-    let gone = false;
-    const load = () =>
-      void api<WaitingMail[]>('GET', `/_tw/api/sessions/${id}/mail`).then((l) => !gone && setList((old) => (JSON.stringify(old) === JSON.stringify(l) ? old : l)), () => {});
-    load();
-    const t = setInterval(load, 5000);
-    return () => {
-      gone = true;
-      clearInterval(t);
-    };
-  }, [id, n]);
-  return [list, setList] as const;
-}
-
-/** A menu on the agent's screen (see server/screen.ts findChoices). */
-export interface Choices {
-  question: string;
-  options: { n: number; label: string; selected: boolean; checked?: boolean; custom?: boolean }[];
-  arrow?: boolean;
-  multi?: boolean;
-}
 
 const scaleOf = (el: HTMLElement) => el.getBoundingClientRect().width / (el.offsetWidth || 1) || 1;
 /** What is read at the top of a conversation. */
@@ -71,24 +47,6 @@ const sameState = (
   a.suggestion === b.suggestion &&
   JSON.stringify(a.choices ?? null) === JSON.stringify(b.choices ?? null) &&
   JSON.stringify(a.autoContinue ?? null) === JSON.stringify(b.autoContinue ?? null);
-
-export interface ProjectChatCtx {
-  projectId: number;
-  projectName: string;
-  roleTitle: string;
-  roleKey: ProjectRoleKey;
-}
-
-function ProjectChatBar({ ctx, onOpenProject }: { ctx: ProjectChatCtx; onOpenProject?: (projectId: number) => void }) {
-  return (
-    <div class="proj-chat-bar">
-      <button type="button" class="proj-chat-back" onClick={() => onOpenProject?.(ctx.projectId)} title={`返回项目「${ctx.projectName}」`}>
-        ← 项目：{ctx.projectName}
-      </button>
-      <span class={`proj-chat-role tag role-${ctx.roleKey}`}>{ctx.roleTitle}</span>
-    </div>
-  );
-}
 
 export function ChatView({
   session,
@@ -129,11 +87,9 @@ export function ChatView({
   // shown right away when you press send; removed once the agent's log has the message
   const pending = usePending(session.id);
   const [mail, setMail] = useWaitingMail(session.id, session.mailWaiting ?? 0);
-  const canPush = (m: WaitingMail) => session.access === 'control' && !m.sent;
-  const mailNow = (uid?: string) => void api<WaitingMail[]>('POST', `/_tw/api/sessions/${session.id}/mail/now`, { uid }).then(setMail, (e) => setError(e.message));
   const [page, setPage] = useState<ChatCache['page'] | null>(cached?.page ?? null);
   const endRef = useRef(cached?.end ?? 0);
-  const [state, setState] = useState<{ status: Status; preview: string; error?: string; choices?: Choices | null; suggestion?: string; autoContinue?: AutoContinueState }>({
+  const [state, setState] = useState<ChatState>({
     status: session.status,
     preview: '',
   });
@@ -597,14 +553,6 @@ export function ChatView({
       });
     });
   const sendKeys = (keys: string[]) => api('POST', `/_tw/api/sessions/${id}/keys`, { keys }).catch((e) => setError(e.message));
-  // its program has ended: all of the session is started again, on with the conversation
-  const [reviving, setReviving] = useState(false);
-  const revive = async () => {
-    if (session.adopted && !confirm(`重启会关闭原 tmux 会话「${session.tmux}」并重新创建，对话会接着来。确定重启？`)) return;
-    setReviving(true);
-    await api('POST', `/_tw/api/sessions/${id}/restart`, {}).catch((e) => setError(e.message));
-    setReviving(false);
-  };
   // restart feedback: "重启中…" at once, "✓ 已重启" when Claude is back (or after a while), "重启失败"
   const [restart, setRestart] = useState<Restart>('');
   // the server answers once Claude is back up (its input box is on screen), usually a few seconds
@@ -1007,73 +955,8 @@ export function ChatView({
           )}
           {!page && !error && <div class="empty">加载中…</div>}
           {blocks.map((b) => (b.kind === 'tools' ? <ToolGroup key={b.items[0].id} sid={id} items={b.items} onExpand={expand} /> : <Message key={b.it.id} sid={id} it={b.it} hit={b.it.id === hit} onExpand={expand} onRewind={canRewind ? rewind : undefined} />))}
-          {pending.map((p) => (
-            <div key={p.key} class={`msg user pending${p.lost ? ' lost' : p.retrying ? ' retrying' : ''}`}>
-              <div class="bubble">
-                <ChatContent sid={id} text={p.text} />
-                {p.lost ? (
-                  <span class="pending-tag lost">
-                    <span class="why">{p.unsure ? p.error : p.error ? `发送失败：${p.error}` : `${AGENT_LABEL[session.agent]} 好像没收到这条`}</span>
-                    <button onClick={() => resend(p)}>{p.unsure ? '再发一次' : '重发'}</button>
-                    <button onClick={() => forget(p)}>不要了</button>
-                  </span>
-                ) : p.retrying ? (
-                  <span class="pending-tag retrying">
-                    网络异常，正在重试…
-                    <button onClick={() => sendQueue.poke(id)}>立即重试</button>
-                    <button onClick={() => forget(p)}>取消</button>
-                  </span>
-                ) : p.queued ? (
-                  <span class="pending-tag queued">
-                    等待上一条发出…
-                    <button onClick={() => forget(p)}>取消</button>
-                  </span>
-                ) : (
-                  <span class="pending-tag">{!p.sent ? '发送中…' : state.status === 'busy' ? '已发送，忙完手头这一步就会读' : '已发送'}</span>
-                )}
-              </div>
-            </div>
-          ))}
-          {mail.map((m, i) => (
-            <div key={m.uid} class={`msg user pending mail${m.sent ? ' delivered' : ''}`}>
-              <div class="bubble">
-                <div class="from-name">来自 {m.from}</div>
-                <ChatContent sid={id} text={m.text} />
-                <span class={`pending-tag queued${m.stuck ? ' stuck' : ''}`}>
-                  {m.sent ? (
-                    <span>✓ 已送达，{m.why || '等它读'}</span>
-                  ) : (
-                    <span>
-                      <b>未送达</b>，{m.why || '马上送达'}
-                      {Date.now() - m.at > 60_000 && `，已等 ${Math.floor((Date.now() - m.at) / 60_000)} 分钟`}
-                    </span>
-                  )}
-                  {canPush(m) && m.paused && (
-                    <button onClick={() => api('POST', `/_tw/api/sessions/${id}/mail/continue`).catch((e) => setError(e.message))}>继续</button>
-                  )}
-                  {m.stuck && <button onClick={onOpenTerminal}>打开终端</button>}
-                  {canPush(m) && state.status !== 'dead' && !m.paused && !m.stuck && (
-                    <button onClick={() => mailNow(m.uid)} title="现在就插入对话">
-                      直接发送
-                    </button>
-                  )}
-                  {canPush(m) && state.status !== 'dead' && !m.stuck && mail.filter(canPush).length > 1 && i === mail.length - 1 && <button onClick={() => mailNow()}>全部直接发送</button>}
-                  {canPush(m) && (
-                    <button
-                      onClick={() =>
-                        api('DELETE', `/_tw/api/sessions/${id}/mail/${m.uid}`).then(
-                          () => setMail((l) => l.filter((x) => x.uid !== m.uid)),
-                          (e) => setError(e.message),
-                        )
-                      }
-                    >
-                      取消
-                    </button>
-                  )}
-                </span>
-              </div>
-            </div>
-          ))}
+          <PendingBubbles {...{ id, session, state, pending, resend, forget }} />
+          <MailBubbles {...{ id, session, state, mail, setMail, setError, onOpenTerminal }} />
           {live && state.status === 'waiting' && state.choices ? (
             // a menu on screen: show it as buttons; supports numbered, arrow, multi-select, and Other custom text
             <div class="live waiting">
@@ -1218,86 +1101,7 @@ export function ChatView({
           </button>
         </div>
       )}
-      {error && (
-        <div class="banner error" onClick={() => setError('')}>
-          {error}
-        </div>
-      )}
-      {!online && <div class="banner">连接中断，正在重连…</div>}
-      {online && state.status === 'dead' && !session.deleting && (
-        <div class="banner error">
-          {AGENT_LABEL[session.agent]} 已退出，消息送不进去。重启后会接着原来的对话
-          {session.access === 'control' && (
-            <>
-              {' '}
-              <button type="button" class="small-btn" disabled={reviving} onClick={() => void revive()}>
-                {reviving ? '重启中…' : '重启'}
-              </button>
-            </>
-          )}
-        </div>
-      )}
-      {online && state.status === 'offline' && !session.deleting && <div class="banner error">主机离线{state.error ? `：${state.error}` : ''}，恢复后会自动重连</div>}
-      {state.autoContinue && (state.autoContinue.nextAt || state.autoContinue.paused) && (
-        <div class="banner ac-banner">
-          <div class="ac-banner-text">
-            {state.autoContinue.nextAt ? (
-              <>
-                <b>检测到 API 错误</b> · 约 {Math.max(1, Math.ceil((state.autoContinue.nextAt - Date.now()) / 60000))} 分钟后自动发送「{state.autoContinue.prompt.slice(0, 24)}」
-                {state.autoContinue.maxRetries > 0 ? `（第 ${state.autoContinue.attempts + 1}/${state.autoContinue.maxRetries} 次）` : ''}
-              </>
-            ) : (
-              <>
-                <b>检测到 API 错误</b> · 已达连续自动重试上限（{state.autoContinue.maxRetries} 次）
-              </>
-            )}
-            {state.autoContinue.apiError && <span class="ac-banner-err">{state.autoContinue.apiError}</span>}
-          </div>
-          {session.access === 'control' && (
-            <div class="ac-banner-ops">
-              <button
-                type="button"
-                class="primary small-btn"
-                onClick={() => api('POST', `/_tw/api/sessions/${id}/auto-continue/action`, { action: 'send-now' }).catch((e) => setError(e.message))}
-              >
-                立即发送
-              </button>
-              {state.autoContinue.nextAt && (
-                <button
-                  type="button"
-                  class="ghost small"
-                  onClick={() => api('POST', `/_tw/api/sessions/${id}/auto-continue/action`, { action: 'cancel' }).catch((e) => setError(e.message))}
-                >
-                  取消本次
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-      {state.autoContinue && !state.autoContinue.inProject && state.autoContinue.apiError && !state.autoContinue.nextAt && !state.autoContinue.paused && (
-        <div class="banner ac-banner">
-          <div class="ac-banner-text">
-            <b>出错停下了</b> · 可以直接再发一条让它继续
-            <span class="ac-banner-err">{state.autoContinue.apiError}</span>
-          </div>
-        </div>
-      )}
-      {state.autoContinue?.inProject && state.autoContinue.apiError && (
-        <div class="banner ac-banner">
-          <div class="ac-banner-text">
-            <b>检测到 API 错误</b> · {state.autoContinue.alarmSet ? '由项目的定时看板处理' : '项目里还没有设自动继续'}
-            <span class="ac-banner-err">{state.autoContinue.apiError}</span>
-          </div>
-          {projectCtx && (
-            <div class="ac-banner-ops">
-              <button type="button" class="ghost small" onClick={() => onOpenAlarms?.(projectCtx.projectId, !state.autoContinue?.alarmSet)}>
-                {state.autoContinue.alarmSet ? '定时看板' : '设置自动继续'}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+      <ChatBanners {...{ id, session, state, error, setError, online, projectCtx, onOpenAlarms }} />
       {session.access === 'control' ? (
         <Composer
           sessionId={id}

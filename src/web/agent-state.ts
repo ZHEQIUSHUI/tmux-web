@@ -1,5 +1,5 @@
 // What the bar above a conversation says of its agent: the state and limits the server reports, and the words for them.
-
+import { type AutoContinueState, type Status } from './api';
 
 export interface ClaudeState {
   model?: string;
@@ -113,3 +113,21 @@ export function modelName(id?: string, extraEffort?: string): string {
 }
 
 export const fmtTokens = (n: number) => (n >= 1e6 ? `${+(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+
+/** A menu on the agent's screen (see server/screen.ts findChoices). */
+export interface Choices {
+  question: string;
+  options: { n: number; label: string; selected: boolean; checked?: boolean; custom?: boolean }[];
+  arrow?: boolean;
+  multi?: boolean;
+}
+
+/** What the agent is at, as the stream of a conversation says it. */
+export interface ChatState {
+  status: Status;
+  preview: string;
+  error?: string;
+  choices?: Choices | null;
+  suggestion?: string;
+  autoContinue?: AutoContinueState;
+}
