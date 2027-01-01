@@ -45,8 +45,13 @@ export const LONG_CHAT = `(() => {
     const out = (long.seenMoves = []);
     long.watching = true;
     let was = new Map();
+    const tops = () => new Map(long.seen().map((e) => [e.dataset.id, e.getBoundingClientRect().top]));
+    // Counted from when the page is told of the finger: nothing moves with it before that, and a page kept busy may
+    // still follow the output until then.
+    const told = () => { if (long.seenMoves === out) { out.length = 0; was = tops(); } };
+    addEventListener('touchstart', told, { capture: true, passive: true, once: true });
     const look = () => {
-      const now = new Map(long.seen().map((e) => [e.dataset.id, e.getBoundingClientRect().top]));
+      const now = tops();
       const both = [...now].filter(([id]) => was.has(id));
       // nothing left of what was on screen a frame ago: gone somewhere else
       if (was.size) out.push(both.length ? Math.round((both[0][1] - was.get(both[0][0])) * 10) / 10 : 'JUMP');
@@ -55,5 +60,5 @@ export const LONG_CHAT = `(() => {
     };
     look();
   };
-  long.moves = () => { long.watching = false; return long.seenMoves; };
+  long.moves = () => { long.watching = false; const out = long.seenMoves; long.seenMoves = null; return out; };
 })()`;
