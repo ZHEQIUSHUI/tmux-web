@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ProjectDetail, ProjectMemberInfo, ProjectSummary, ProjectTaskStatus } from './api';
-import { Markdown } from './chat';
+import { Markdown } from './chat-message';
 import { keepInView } from './keep-in-view';
 import { ago } from './lib';
 import { countTasks, Face, TASK_STATES, TaskBar, TaskColumns, TaskEdit, type TaskPatch, useKept } from './project-parts';

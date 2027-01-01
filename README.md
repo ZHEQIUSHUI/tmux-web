@@ -131,6 +131,7 @@ src/server/          Node 服务（esbuild 打包成 dist/server.js）
 src/web/             Preact 前端
   lib.ts             工具、主题、数据流（liveStream）    ui.tsx      图标、弹窗
   chat.tsx           对话视图、输入框、Claude 状态栏      lists.tsx   侧边栏、手机首页、文件夹、提醒
+  chat-message.tsx   对话里的消息、图片、工具调用
   chat-store.ts      对话记录的本地缓存（IndexedDB）      mermaid*.ts 流程图（按需加载）
   files-view.tsx     文件标签（浏览、查看、改动）          （服务端：src/server/files.ts）
   dialogs.tsx        新建会话、设置、账号、令牌等对话框    shell.tsx   整体布局与导航

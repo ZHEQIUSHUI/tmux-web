@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, type ProjectDetail, type ProjectDoc } from './api';
 import { classifyPath } from './attachment';
 import { FileKindIcon } from './attachments';
-import { Markdown } from './chat';
+import { Markdown } from './chat-message';
 import { ago, coarsePointer } from './lib';
 import { BoardCard } from './project-board';
 import { type DocView } from './doc-kind';
