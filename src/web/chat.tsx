@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { api, resolveJumpItemId, type AgySubagent, type AutoContinueState, type ChatItem, type JumpTarget, type Page, type SessionInfo, type Status } from './api';
+import { api, resolveJumpItemId, type AutoContinueState, type ChatItem, type JumpTarget, type Page, type SessionInfo, type Status } from './api';
 import { saveChat } from './chat-store';
 import { type Pending } from './pending';
 import { newClientMsgId, sendQueue } from './send-queue';
@@ -8,12 +8,14 @@ import { PinchZoom } from './pinch';
 import { useHand } from './hand';
 import { ToolGroup, Message, groupItems } from './chat-message';
 import { ChatSearch, useHighlight } from './chat-search';
-import { type ChatState, type Choices, type ClaudeState, type ClaudeUsage, type AgyUsage } from './agent-state';
+import { type ChatState, type Choices, type ClaudeState } from './agent-state';
 import { ChatBanners, ProjectChatBar, type ProjectChatCtx } from './chat-banners';
 import { ChoiceMenu } from './chat-choices';
 import { LiveScreen, useLiveScreen } from './chat-live';
 import { MailBubbles, PendingBubbles, useWaitingMail } from './chat-waiting';
 import { type Restart, ClaudeBar, SubagentsBar, ClaudePanel, restartAgent } from './agent-bar';
+import { useUsage } from './use-usage';
+import { RunningSubagents, useSubagents } from './use-subagents';
 import { isInteractive, Composer } from './composer';
 import { updatePending, clearPending, applySendPhase, arrived, usePending } from './chat-pending';
 import { type ChatCache, chatCache, putCache, dropCache, offsetOf, joinTail, cacheUsable } from './chat-cache';
@@ -83,7 +85,6 @@ export function ChatView({
   const isCodex = session.agent === 'codex';
   const isAgy = session.agent === 'agy';
   const hasBar = isClaude || isCodex || isAgy;
-  const hasUsage = isClaude || isAgy;
   const hasSubs = isClaude || isAgy;
   // shown right away when you press send; removed once the agent's log has the message
   const pending = usePending(session.id);
@@ -334,97 +335,9 @@ export function ChatView({
     return () => clearTimeout(t);
   }, [id, lastAssistant, state.status === 'idle']);
 
-  // plan limits: no polling. They only move while the agent works, so ask when the session opens and
-  // when it finishes a turn; the server looks it up at most every half hour per machine
-  const [usage, setUsage] = useState<ClaudeUsage | null>(null);
-  const [agyUsageData, setAgyUsageData] = useState<AgyUsage | null>(null);
-  const [refreshingUsage, setRefreshingUsage] = useState(false);
-  const loadUsage = useCallback(
-    (force = false) => {
-      if (!hasUsage) return Promise.resolve();
-      const qs = force ? '?refresh=1' : '';
-      if (force) setRefreshingUsage(true);
-      const req = isAgy
-        ? api<AgyUsage | null>('GET', `/_tw/api/sessions/${id}/agy-usage${qs}`).then(
-            (u) => setAgyUsageData((old) => (u && !u.error ? u : old && !old.error && !force ? old : u)),
-            () => {},
-          )
-        : api<ClaudeUsage | null>('GET', `/_tw/api/sessions/${id}/claude-usage${qs}`).then(
-            (u) => setUsage((old) => (u && !u.error ? u : old && !old.error && !force ? old : u)),
-            () => {},
-          );
-      return req.finally(() => force && setRefreshingUsage(false));
-    },
-    [id, isAgy, hasUsage],
-  );
-  useEffect(() => {
-    if (isClaude) setUsage(null);
-    if (isAgy) setAgyUsageData(null);
-  }, [id]);
-  const idle = state.status === 'idle';
-  useEffect(() => {
-    if (hasUsage && document.visibilityState === 'visible') void loadUsage();
-  }, [id, idle]);
-
-  // AGY's and Claude's subagents: track live status & progress from parent + subagent transcripts
-  const [subagents, setSubagents] = useState<AgySubagent[]>([]);
-  const [subOpen, setSubOpen] = useState(false);
-  const [subExpanded, setSubExpanded] = useState<string | null>(null);
-  const [subRefreshing, setSubRefreshing] = useState(false);
-  const subInFlight = useRef(false);
-  const subFull = useRef(''); // the one that is open: only it comes with its long texts
-  const loadSubagents = useCallback(
-    (manual = false) => {
-      if (!hasSubs) return Promise.resolve();
-      if (subInFlight.current && !manual) return Promise.resolve();
-      subInFlight.current = true;
-      if (manual) setSubRefreshing(true);
-      return api<{ subagents: AgySubagent[] }>('GET', `/_tw/api/sessions/${id}/subagents${subFull.current ? `?full=${encodeURIComponent(subFull.current)}` : ''}`)
-        .then((res) => {
-          const list = (Array.isArray(res?.subagents) ? res.subagents : []).filter((s) => s.status !== 'killed');
-          setSubagents(list); // never opens the panel by itself: it covers the conversation
-        })
-        .catch(() => {})
-        .finally(() => {
-          subInFlight.current = false;
-          if (manual) setSubRefreshing(false);
-        });
-    },
-    [id, hasSubs],
-  );
-  useEffect(() => {
-    setSubagents([]);
-    setSubOpen(false);
-    setSubExpanded(null);
-    subFull.current = '';
-    if (hasSubs) void loadSubagents();
-  }, [id, hasSubs, loadSubagents]);
-  useEffect(() => {
-    if (!hasSubs) return;
-    const t = setTimeout(() => {
-      if (document.visibilityState === 'visible') void loadSubagents();
-    }, 450);
-    return () => clearTimeout(t);
-  }, [id, hasSubs, lastAssistant, state.status, loadSubagents]);
-  const hasRunningSub = hasSubs && subagents.some((s) => s.status === 'running');
-  useEffect(() => {
-    if (!hasSubs) return;
-    const intervalMs = hasRunningSub ? 2500 : state.status === 'busy' ? 4000 : 0;
-    const onVis = () => {
-      if (document.visibilityState === 'visible') void loadSubagents();
-    };
-    document.addEventListener('visibilitychange', onVis);
-    const t = intervalMs
-      ? setInterval(() => {
-          if (document.visibilityState === 'visible') void loadSubagents();
-        }, intervalMs)
-      : null;
-    return () => {
-      document.removeEventListener('visibilitychange', onVis);
-      if (t) clearInterval(t);
-    };
-  }, [id, hasSubs, hasRunningSub, state.status, loadSubagents]);
-
+  const { usage, agyUsageData, refreshingUsage, loadUsage } = useUsage(id, session.agent, state);
+  const subs = useSubagents(id, hasSubs, lastAssistant, state);
+  const { subagents, subOpen, setSubOpen, subExpanded, setSubExpanded, subRefreshing, subFull, loadSubagents, runningSubs } = subs;
   const runCommand = (cmd: string) =>
     new Promise<void>((resolve) => {
       sendQueue.enqueue({
@@ -764,7 +677,6 @@ export function ChatView({
   useHighlight(messages, search ? query : '', [blocks]);
   const live = state.status === 'busy' || state.status === 'waiting';
   const menu = state.status === 'waiting' && !!state.choices;
-  const runningSubs = useMemo(() => (hasSubs ? subagents.filter((s) => s.status === 'running') : []), [hasSubs, subagents]);
 
   return (
     <div class="chat">
@@ -856,42 +768,7 @@ export function ChatView({
             </div>
           )}
           {hasSubs && !live && runningSubs.length > 0 && (
-            <div class="live subagents">
-              <div class="live-head">
-                <span class="sub-dot running" />
-                <span>{runningSubs.length} 个子 Agent 正在后台执行…</span>
-                <span class="live-head-actions">
-                  <button
-                    type="button"
-                    class="link live-resume"
-                    onClick={() => {
-                      setSubOpen(true);
-                    }}
-                  >
-                    查看详情
-                  </button>
-                </span>
-              </div>
-              <div class="live-sub-list">
-                {runningSubs.map((sub) => (
-                  <button
-                    key={sub.id}
-                    type="button"
-                    class="live-sub-row"
-                    onClick={() => {
-                      subFull.current = sub.id;
-                      setSubOpen(true);
-                      setSubExpanded(sub.id);
-                      void loadSubagents(true);
-                    }}
-                  >
-                    <span class="live-sub-role">{sub.role}</span>
-                    {sub.steps ? <span class="live-sub-steps">{sub.steps}步</span> : null}
-                    <span class="live-sub-act">{sub.activity || '执行中…'}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+            <RunningSubagents subs={subs} />
           )}
         </div>
       </div>
