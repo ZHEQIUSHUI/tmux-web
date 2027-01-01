@@ -5,7 +5,7 @@ import { applyLayout, coarsePointer, followTurns, layoutPref } from './lib';
 import { Shell } from './shell';
 import { followKeyboard } from './viewport';
 import { applyRecentPref } from './lists';
-import { chatCache, type ChatCache } from './chat';
+import { chatCache, type ChatCache } from './chat-cache';
 import { clearChats, loadChats } from './chat-store';
 import { forgetProjects } from './project-store';
 import { clearSessionSnapshot } from './session-store';

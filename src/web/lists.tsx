@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { leftTeam, Pager, ProjectSection, SideSwitch, useSide } from './project-parts';
 import { api, type Folder, type Notice, type Me, type ProjectSummary, type SessionInfo, type Status } from './api';
 import { AGENT_LABEL, LAYOUT_LABEL, STATUS_LABEL, ago, fullName, nameHay, shownName, coarsePointer, layoutPref, setLayout, shortPath, store, type LayoutPref } from './lib';
-import { prefetchAll, prefetchChat } from './chat';
+import { prefetchAll, prefetchChat } from './chat-cache';
 import { Chevron, Icon, Modal, ThemeSwitch } from './ui';
 
 // ---------------- shell ----------------

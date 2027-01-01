@@ -135,7 +135,7 @@ src/web/             Preact 前端
   chat-search.tsx    对话内搜索
   agent-bar.tsx      对话上方的状态栏、子 Agent、设置面板；agent-state.ts 它用的数据和文字
   composer.tsx       输入框、快捷键、斜杠命令
-  chat-pending.ts    刚发出、还没进对话记录的消息
+  chat-pending.ts    刚发出、还没进对话记录的消息      chat-cache.ts 看过的对话留着，常用的提前取
   chat-store.ts      对话记录的本地缓存（IndexedDB）      mermaid*.ts 流程图（按需加载）
   files-view.tsx     文件标签（浏览、查看、改动）          （服务端：src/server/files.ts）
   dialogs.tsx        新建会话、设置、账号、令牌等对话框    shell.tsx   整体布局与导航

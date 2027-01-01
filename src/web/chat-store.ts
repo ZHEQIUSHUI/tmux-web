@@ -1,4 +1,4 @@
-import type { ChatCache } from './chat';
+import type { ChatCache } from './chat-cache';
 
 // Chat views kept in IndexedDB, so reopening the page shows every chat at once and only what's
 // new since is fetched. Per account; cleared on logout.
