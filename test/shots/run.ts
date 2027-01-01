@@ -88,6 +88,10 @@ async function lying(t: Tab, box: string, bar: string) {
 /** The keys the page sends from now on, in the order they went. */
 const watchKeys = (t: Tab) => t.eval(`(() => { const was = fetch; window.sent = []; window.fetch = (u, o) => { if (/\\/(keys|input)$/.test(u)) sent.push(...Object.values(JSON.parse(o.body)).flat()); return was(u, o); }; })()`);
 const sent = (t: Tab, ...keys: string[]) => t.until(`按键 ${keys.join(' ')}`, `sent.join(' ') === ${JSON.stringify(keys.join(' '))}`);
+/** What is asked of the server from now on, but for reading: none of it goes there. `say`: what it answers, or nothing for no connection. */
+const watchAsks = (t: Tab, say: string | null = '[]', status = 200) =>
+  t.eval(`(() => { const was = fetch; window.asked = []; window.fetch = async (u, o) => { if (!o?.method || o.method === 'GET') return was(u, o); asked.push(o.method + ' ' + String(u).replace(/^.*?\\/sessions\\//, '') + ' ' + (o.body ?? '')); ${say === null ? "throw new TypeError('Failed to fetch')" : `return new Response(${JSON.stringify(say)}, { status: ${status}, headers: { 'content-type': 'application/json' } })`}; }; })()`);
+const asked = (t: Tab, ...what: string[]) => t.until(`发出 ${what.join('、')}`, `${JSON.stringify(what)}.every((w, i) => asked[i]?.startsWith(w)) && asked.length === ${what.length}`);
 /** On a phone the quick keys are there only if asked for; on a computer always. */
 const keysShown = (t: Tab, yes: boolean) => t.until(yes ? '快捷键' : '快捷键收着', `!!document.querySelector('.composer .keys') === ${yes}`);
 /** Holds back what the page asks for from now on, if its address has this in it, until `late` lets it in. */
@@ -213,7 +217,7 @@ const PAGES: Shot[] = [
     name: '会话按类型筛选',
     go: async (t) => {
       await t.click('会话');
-      await t.until('不算项目成员的数目', `(() => { const n = [...document.querySelectorAll('.agent-pill .ap-n')].map((e) => +e.textContent); return n.length > 2 && n[0] === n.slice(1).reduce((a, b) => a + b) && n[0] === 8; })()`);
+      await t.until('不算项目成员的数目', `(() => { const n = [...document.querySelectorAll('.agent-pill .ap-n')].map((e) => +e.textContent); return n.length > 2 && n[0] === n.slice(1).reduce((a, b) => a + b) && n[0] === 12; })()`);
       await t.click('Codex', '.agent-pills');
       await t.until('只有列着的会话', `(() => { const s = document.body.innerText; return s.includes('接口文档') && ![...document.querySelectorAll('.s-name, .m-name')].some((e) => e.textContent.trim() === '测试'); })()`);
     },
@@ -759,6 +763,97 @@ const PAGES: Shot[] = [
     },
   },
   { name: '打不进去的消息', hash: '#/s/4', go: (t) => t.see('.pending-tag.stuck') },
+  {
+    name: '别的 agent 发来、还没读的消息',
+    hash: '#/s/21',
+    go: async (t) => {
+      await t.until('四条消息', `document.querySelectorAll('.msg.mail').length === 4`);
+      await watchAsks(t, JSON.stringify([]), 500);
+      for (const [b, n] of [['继续', 3], ['直接发送', 2], ['全部直接发送', 4], ['取消', 2]] as const) {
+        await t.until(b, `(() => { const e = [...document.querySelectorAll('.msg.mail')][${n - 1}]; const x = [...e.querySelectorAll('button')].find((y) => y.textContent.trim() === ${JSON.stringify(b)}); x?.click(); return !!x; })()`);
+      }
+      await asked(t, 'POST 21/mail/continue', 'POST 21/mail/now {"uid":"b2"}', 'POST 21/mail/now {}', 'DELETE 21/mail/b2');
+      await t.see('.banner.error');
+      await t.show('.msg.mail', 'start');
+    },
+  },
+  {
+    name: '正在输出的画面',
+    hash: '#/s/21',
+    go: async (t) => {
+      await t.until('在最后一行', `(() => { const e = document.querySelector('.live pre'); return e && e.scrollHeight > e.clientHeight + 50 && e.scrollHeight - e.clientHeight - e.scrollTop < 2; })()`);
+      await t.eval(`(() => { const e = document.querySelector('.live pre'); e.dispatchEvent(new WheelEvent('wheel', { bubbles: true })); e.scrollTop = 0; })()`);
+      await t.click('回到底部 ↓', '.live');
+      await t.until('又在最后一行', `(() => { const e = document.querySelector('.live pre'); return e.scrollHeight - e.clientHeight - e.scrollTop < 2 && !document.querySelector('.live').innerText.includes('回到底部'); })()`);
+      await t.click('展开', '.live');
+      await t.see('.live.tall');
+      await t.eval(`(() => { const e = document.querySelector('.live pre'); e.dispatchEvent(new WheelEvent('wheel', { bubbles: true })); e.scrollTop = 0; })()`);
+      await t.until('可以回到底部', `document.querySelector('.live').innerText.includes('回到底部')`);
+      await t.show('.live', 'start');
+    },
+  },
+  {
+    name: '后台的子 Agent',
+    hash: '#/s/22',
+    go: async (t) => {
+      await t.until('两个在跑', `document.querySelectorAll('.live-sub-row').length === 2`);
+    },
+  },
+  {
+    name: '点开后台的子 Agent',
+    hash: '#/s/22',
+    go: async (t) => {
+      await t.see('.live-sub-row');
+      await t.press('.live-sub-row');
+      await t.until('它做的事', `document.querySelector('.chat').innerText.includes('找出所有用到 useCheckout 的地方')`);
+    },
+  },
+  {
+    name: '等着自动重试',
+    hash: '#/s/23',
+    go: async (t) => {
+      await t.see('.ac-banner');
+      await watchAsks(t);
+      await t.click('立即发送', '.ac-banner');
+      await t.click('取消本次', '.ac-banner');
+      await asked(t, 'POST 23/auto-continue/action {"action":"send-now"}', 'POST 23/auto-continue/action {"action":"cancel"}');
+    },
+  },
+  { name: '离线的会话', hash: '#/s/24', go: (t) => t.until('离线的提示', `document.querySelector('.banner.error')?.innerText.includes('主机离线：Connection refused')`) },
+  {
+    name: '没发出去的消息',
+    hash: '#/s/1',
+    go: async (t) => {
+      await atEnd(t);
+      await watchAsks(t, JSON.stringify({ error: '会话已停止' }), 409);
+      await t.type('.composer textarea', '第一句');
+      await t.click('发送', '.composer');
+      await t.see('.pending-tag.lost');
+      await t.click('重发');
+      await t.until('又发了一次', `asked.length === 2`);
+      await t.type('.composer textarea', '第二句');
+      await t.click('发送', '.composer');
+      await t.until('两条都没发出去', `document.querySelectorAll('.pending-tag.lost').length === 2`);
+      await t.click('不要了');
+      await t.until('只剩一条', `document.querySelectorAll('.pending-tag.lost').length === 1 && !document.querySelector('.messages').innerText.includes('第一句')`);
+      await atEnd(t);
+    },
+  },
+  {
+    name: '断网时发的消息',
+    hash: '#/s/1',
+    go: async (t) => {
+      await atEnd(t);
+      await watchAsks(t, null);
+      await t.type('.composer textarea', '第一句');
+      await t.click('发送', '.composer');
+      await t.see('.pending-tag.retrying');
+      await t.type('.composer textarea', '第二句');
+      await t.click('发送', '.composer');
+      await t.see('.pending-tag.queued');
+      await atEnd(t);
+    },
+  },
   { name: '已经退出的会话', hash: '#/s/13', go: (t) => t.until('退出的提示', `[...document.querySelectorAll('.banner.error button')].some((b) => b.textContent === '重启')`) },
   {
     name: '挡住输入框的问卷',

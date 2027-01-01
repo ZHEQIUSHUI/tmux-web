@@ -1,5 +1,5 @@
 // What the pages are filled with, made up. The types are the page's own: when the API changes, tsc says so here.
-import type { AutoContinueState, ChatItem, Folder, Group, HostInfo, Me, Page, ProjectAlarms, ProjectDetail, ProjectDoc, ProjectMemberInfo, ProjectSummary, ProjectTask, SessionInfo, Status, WaitingMail } from '../../src/web/api';
+import type { AgySubagent, AutoContinueState, ChatItem, Folder, Group, HostInfo, Me, Page, ProjectAlarms, ProjectDetail, ProjectDoc, ProjectMemberInfo, ProjectSummary, ProjectTask, SessionInfo, Status, WaitingMail } from '../../src/web/api';
 import type { AgyUsage, Choices, ClaudeState, ClaudeUsage } from '../../src/web/agent-state';
 
 /** 2026-03-18 14:30 in Shanghai: the time it is on every page */
@@ -28,6 +28,10 @@ const sessions: SessionInfo[] = [
   session(11, '商城·负责人', 'busy', 1, { member: { title: '负责人', project: '商城改版' }, inProject: true }),
   session(12, '商城·前端', 'idle', 12, { member: { title: '前端', project: '商城改版' }, inProject: true }),
   session(13, '商城·测试', 'waiting', 7, { member: { title: '测试', project: '商城改版' }, agent: 'codex' }),
+  session(21, '正在改代码', 'busy', 60 * 24 * 5, { mailWaiting: 4 }),
+  session(22, '派了子 Agent', 'idle', 60 * 24 * 6),
+  session(23, '等着重试', 'idle', 60 * 24 * 7),
+  session(24, '离线的会话', 'offline', 60 * 24 * 8, { hostId: 2, host: '训练机' }),
 ];
 const folders: Folder[] = [{ id: 1, name: '商城', note: '', position: 0 }, { id: 2, name: '空文件夹', note: '', position: 1 }];
 
@@ -167,6 +171,25 @@ export const ANSWERS: [RegExp, unknown][] = [
   [/^sessions\/1\/messages$/, chat],
   [/^sessions\/\d+\/messages$/, { items: [], start: 0, end: 0, hasMore: false } satisfies Page],
   [/^sessions\/4\/mail$/, [{ uid: 'a1', from: '商城·负责人', text: '结算页改完了吗？改完先跑一遍测试。', at: ago(3), why: '一直没看到输入框，消息打不进去。可能被菜单或别的界面盖住了，也可能 agent 已经退出。请到「终端」里看一下：关掉菜单，或重新启动 agent，输入框出来后会自动送达', stuck: true, paused: false, sent: false } satisfies WaitingMail]],
+  [
+    /^sessions\/21\/mail$/,
+    [
+      { uid: 'b1', from: '接口文档', text: '返回里多了 reason。', at: ago(1), why: '', sent: true, paused: false },
+      { uid: 'b2', from: '商城·测试', text: '回归都过了。', at: ago(0), why: '', sent: false, paused: false },
+      { uid: 'b3', from: '商城·前端', text: '按钮改成蓝色了，你看看。', at: ago(6), why: '两边来回很久了，要你点继续', sent: false, paused: true },
+      { uid: 'b4', from: '商城·负责人', text: '改完告诉我。', at: ago(2), why: '等它忙完这一步', sent: false, paused: false },
+    ] satisfies WaitingMail[],
+  ],
+  [
+    /^sessions\/22\/subagents$/,
+    {
+      subagents: [
+        { id: 's1', role: '查资料', type: 'research', status: 'running', activity: '正在读 checkout.tsx', steps: 12, prompt: '找出所有用到 useCheckout 的地方', startedAt: ago(4), updatedAt: ago(0) },
+        { id: 's2', role: '跑测试', type: 'general', status: 'running', startedAt: ago(2), updatedAt: ago(0) },
+        { id: 's3', role: '写文档', type: 'general', status: 'done', steps: 8, lastMessage: '写好了。', startedAt: ago(20), updatedAt: ago(9) },
+      ] satisfies AgySubagent[],
+    },
+  ],
   [/^sessions\/\d+\/(mail|subagents)$/, []],
   [/^sessions\/\d+\/\w+-state$/, claude],
   [/^sessions\/\d+\/agy-usage$/, agyUsage],
@@ -193,6 +216,12 @@ const unknownMenu = `  Teach auto mode about your environment?
 
   ↑/↓ to navigate · space to toggle · esc to cancel`;
 
+/** what an agent at work has on its screen: more than fits */
+const atWork = Array.from({ length: 40 }, (_, i) => `● 第 ${i + 1} 步：改 src/pages/checkout.tsx`).join('\n');
+const retry = { enabled: true, intervalMin: 30, prompt: '继续', maxRetries: 16, apiError: 'API Error: 529 Overloaded', nextAt: NOW + 12 * MIN, attempts: 2, lastSentAt: ago(18), paused: false } satisfies AutoContinueState;
+/** more of what a session is at */
+const more: Record<number, object> = { 21: { preview: atWork }, 23: { autoContinue: retry }, 24: { error: 'Connection refused' } };
+
 /** what has just changed, with the lists still as they were: one that has ended, one with AGY's survey up */
 const now: Record<number, Status> = { 13: 'dead', 11: 'waiting' };
 menus[11] = { question: 'AGY 弹出了使用体验问卷，挡住了输入框，跳过后才收得到消息', options: [{ n: 0, label: '跳过', selected: false }] };
@@ -204,6 +233,6 @@ export function live(path: string, query: URLSearchParams): [string, unknown][] 
     const sid = Number(s.split(':')[0]);
     const row = sessions.find((x) => x.id === sid);
     const stopped = sid === 12 && { autoContinue: { enabled: false, intervalMin: 30, prompt: '继续', maxRetries: 16, apiError: 'API Error: 529 Overloaded', nextAt: null, attempts: 0, lastSentAt: null, paused: false, inProject: true, alarmSet: false } satisfies AutoContinueState };
-    return row ? [['state', { sid, data: { status: now[sid] ?? row.status, preview: sid === 3 ? unknownMenu : '', error: '', ...stopped, ...(menus[sid] && { choices: menus[sid] }) } }]] : [];
+    return row ? [['state', { sid, data: { status: now[sid] ?? row.status, preview: sid === 3 ? unknownMenu : '', error: '', ...stopped, ...more[sid], ...(menus[sid] && { choices: menus[sid] }) } }]] : [];
   });
 }
