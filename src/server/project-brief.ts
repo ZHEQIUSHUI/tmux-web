@@ -1,6 +1,6 @@
 // What a member is told about its place in the team: all of it when it joins, later only what changed.
 // Other words alone are not sent again; for that a thing's version goes up (FEATURES).
-import { db, type ProjectMemberRow, type ProjectRow, q } from './db.js';
+import { type ProjectMemberRow, type ProjectRow, q } from './db.js';
 import { FIRST, folderOf } from './project-folder.js';
 import { type OwnRole, ownRoles } from './roles.js';
 import { devLimitOf, dutiesOf, DUTY_ZH, HIREABLE, keeperOf, leadOf, rolesOf, SUBAGENT_RULE } from './project-roles.js';
@@ -86,24 +86,28 @@ export const noteTold = (proj: ProjectRow, m: ProjectMemberRow, members: Project
   q.setMemberTold.run(JSON.stringify({ ...brief, ...versionsOf([...Object.keys(brief), ...(m.can_staff ? ['tidy'] : [])]) }), m.id);
 };
 
-/** What it was told so far. From before that was noted: what its last instructions say. */
-export function toldTo(m: ProjectMemberRow, now: Record<string, string>): Record<string, string> {
+/** What it was told so far. */
+export function toldTo(m: Pick<ProjectMemberRow, 'told'>): Record<string, string> {
   try {
-    if (m.told) return JSON.parse(m.told);
+    return JSON.parse(m.told || '{}');
   } catch {
-    /* as if not noted */
+    return {};
   }
-  const last = m.session_id
-    ? db
-        .prepare<[number], { text: string }>(
-          `select text from agent_mail where to_id = ? and from_id is null and status = 'sent' and (text like '%【项目文档有更新%' or text like '%你已加入多 Agent 协作项目%') order by created_at desc, rowid desc limit 1`,
-        )
-        .get(m.session_id)?.text
-    : '';
-  if (!last) return {};
-  // by its command, whatever the words around it were
-  const command: Record<string, string> = { alarm: 'tw alarm add', every: '--every', cond: '--on-error' };
-  return Object.fromEntries(Object.entries(now).flatMap(([k, v]) => (command[k] ? (last.includes(command[k]) ? [[k, v]] : []) : k === 'goal' || k === 'name' || k === 'duty' ? (last.includes(v) ? [[k, v]] : []) : [[k, v.split('\n').filter((l) => last.includes(l.trim())).join('\n')]])));
+}
+
+/** One that comes back knows its place, but of how things work only what it knew when it left: the rest is news to it. */
+export const noteBack = (proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[], had: Record<string, string>) => {
+  noteTold(proj, m, members);
+  const then = Object.keys(FEATURES).filter((k) => had[k] || had[`${k}#v`]).map((k) => [`${k}#v`, had[`${k}#v`] ?? '1']);
+  const now = toldTo(q.projectMemberById.get(m.id)!);
+  q.setMemberTold.run(JSON.stringify({ ...now, files: had.files ?? '', 'talk#v': '0', ...Object.fromEntries(then) }), m.id);
+};
+
+/** What was raised in FEATURES since it was told of it, by part. */
+export function newsFor(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]): Record<string, string> {
+  const was = toldTo(m);
+  const now: Record<string, string> = { ...briefOf(proj, m, members), ...(m.can_staff ? { tidy: `- ${TIDYING}` } : {}) };
+  return Object.fromEntries(Object.keys(FEATURES).filter((k) => now[k] && (was[k] || was[`${k}#v`]) && !knows(was, k)).map((k) => [k, now[k]]));
 }
 
 const NO_LONGER: Record<string, string> = {
@@ -119,7 +123,7 @@ const NO_LONGER: Record<string, string> = {
 /** What is new for it since it was last told, a line each; nothing if all is as it knows it. */
 export function changesFor(proj: ProjectRow, m: ProjectMemberRow, members: ProjectMemberRow[]): string[] {
   const now = briefOf(proj, m, members);
-  const was = toldTo(m, now);
+  const was = toldTo(m);
   const out: string[] = [];
   for (const [k, v] of Object.entries(now)) {
     if (v === was[k] || (FEATURES[k] && knows(was, k))) continue;

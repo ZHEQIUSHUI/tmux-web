@@ -19,10 +19,8 @@ import {
   setBoardParts,
   sessionOps,
   settleFolders,
-  tellAlarms,
   tellFolders,
-  tellTalk,
-  tellTidying,
+  tellNews,
   formerMate,
   recallMember,
   broadcastProject,
@@ -399,47 +397,51 @@ test('how to write to each other is in the instructions once, and those who were
     });
     const ids = detail.members.map((m) => m.sessionId!);
     const mails = (id: number) => (db.prepare("select text from agent_mail where to_id = ? order by rowid").all(id) as { text: string }[]).map((m) => m.text);
-    const news = (id: number) => mails(id).filter((t) => t.startsWith('项目成员之间互发消息不再有条数上限'));
+    const news = (id: number) => mails(id).filter((t) => t.startsWith('用法有更新'));
     for (const id of ids) {
       const text = mails(id)[0];
       assert.equal(text.split('给队友发消息').length, 2);
       assert.equal(text.split('消耗对方的额度').length, 2, '只说一处');
       assert.doesNotMatch(text, /熔断/);
     }
-    tellTalk();
+    tellNews();
     assert.deepEqual(ids.map((id) => news(id).length), [0, 0, 0], '新成员的说明里已经有');
 
-    // from before: told of everything else, or from when that wasn't noted
-    const old = (text: string) => text.split('\n').filter((l) => !l.includes('给队友发消息')).join('\n');
-    for (const id of ids) {
-      db.prepare("update agent_mail set text = ?, status = 'sent' where to_id = ?").run(old(mails(id)[0]), id);
-      const m = db.prepare('select id, told from project_members where session_id = ?').get(id) as { id: number; told: string };
-      const { talk, 'talk#v': v, ...told } = JSON.parse(m.told);
-      assert.ok(talk && v);
-      db.prepare('update project_members set told = ?, created_at = 1 where id = ?').run(id === ids[2] ? '' : JSON.stringify(told), m.id);
-    }
+    // told of it as it was in the version before
+    const row = (id: number) => db.prepare('select id, told from project_members where session_id = ?').get(id) as { id: number; told: string };
+    const toldBefore = (id: number) => q.setMemberTold.run(JSON.stringify({ ...JSON.parse(row(id).told), talk: '旧的说法', 'talk#v': '0' }), row(id).id);
+    ids.forEach(toldBefore);
     db.prepare('update sessions set agent_mail = 0 where id = ?').run(ids[1]);
     db.prepare("update projects set status = 'paused' where id = ?").run(detail.id);
-    tellTalk();
+    tellNews();
     assert.deepEqual(ids.map((id) => news(id).length), [0, 0, 0], '暂停的项目先不打扰');
     db.prepare("update projects set status = 'active' where id = ?").run(detail.id);
-    tellTalk();
-    tellTalk();
+    tellNews();
+    tellNews();
     assert.deepEqual(ids.map((id) => news(id).length), [1, 0, 1]);
     db.prepare('update sessions set agent_mail = 1 where id = ?').run(ids[1]);
-    tellTalk();
-    tellTalk();
+    tellNews();
+    tellNews();
     assert.deepEqual(ids.map((id) => news(id).length), [1, 1, 1], '能收消息了再告诉它');
-    assert.match(news(ids[0])[0], /不需要回复就写明「不用回」[^]*知道就行，不用回复。$/);
+    assert.match(news(ids[0])[0], /^用法有更新，知道就行，不用回复：\n- 给队友发消息[^]*不需要回复就写明「不用回」/);
 
-    // left and called back: it has heard
-    db.prepare("update agent_mail set status = 'sent' where to_id = ?").run(ids[1]);
-    const dev = detail.members[1];
-    await removeProjectMember(user, detail.id, dev.id);
-    await addProjectMember(user, detail.id, { sessionId: ids[1], roleKey: 'dev', roleTitle: '开发' } as any);
-    db.prepare('update project_members set created_at = 1 where session_id = ?').run(ids[1]);
-    tellTalk();
+    // left and called back: it has heard, unless that was before this was said
+    const leaveAndReturn = async () => {
+      await removeProjectMember(user, detail.id, row(ids[1]).id);
+      await recallMember(user, detail.id, ids[1]);
+      tellNews();
+      tellNews();
+    };
+    await leaveAndReturn();
     assert.equal(news(ids[1]).length, 1);
+    toldBefore(ids[1]);
+    await leaveAndReturn();
+    assert.equal(news(ids[1]).length, 2, '离队期间变了的，回来后说一次');
+    const { talk, 'talk#v': v, ...without } = JSON.parse(row(ids[1]).told);
+    assert.ok(talk && v);
+    q.setMemberTold.run(JSON.stringify(without), row(ids[1]).id);
+    await leaveAndReturn();
+    assert.equal(news(ids[1]).length, 3, '离队前没听过的也一样');
   } finally {
     setProjectSessionOpsForTest();
     await docsSettled();
@@ -730,9 +732,7 @@ test('messages to the team: one member can be asked to report, and in a group on
     updateProjectMember(user, d.id, qa.id, { canBroadcast: false });
     await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [qa.id] });
     assert.match(last(qa), /不能再全员广播了/);
-    // from before it was noted: what the last instructions said counts
-    db.prepare("update project_members set told = '' where id = ?").run(pm.id);
-    db.prepare("update agent_mail set status = 'sent' where to_id = ?").run(pm.sessionId);
+    // the lead, not picked until now, still hears of what it missed
     assert.equal((await broadcastProject(user, d.id, { mode: 'docs', text: '', memberIds: [pm.id] })).sent, 1);
     assert.match(last(pm), /项目目标：新目标/);
     assert.ok(!/tw board|你的职责/.test(last(pm)));
@@ -907,16 +907,15 @@ test('the PM sizes the team only when allowed, up to the limit, and lets go only
     assert.equal(q.sessionById.get(back.sessionId!), undefined);
     assert.ok(getProjectDetail(user, d.id).timeline.some((e) => e.title === '清理会话' && e.text.includes('回归')));
 
-    // told once
+    // told again only when it is another version
     db.prepare('update sessions set agent_mail = 1 where id = ?').run(boss.id);
-    db.prepare("update project_members set told = '{\"staff\":\"旧\"}' where id = ?").run(pmId);
-    const got2 = () => (db.prepare("select count(*) n from agent_mail where to_id = ? and text like '%请整理一次%'").get(boss.id) as { n: number }).n;
-    tellTidying();
-    tellTidying();
-    assert.equal(got2(), 1);
-    db.prepare('update project_members set told = ? where id = ?').run(JSON.stringify({ staff: '已离队的人也归你管，旧的说法' }), pmId);
-    tellTidying();
-    assert.equal(got2(), 1, '措辞变了不发');
+    const got2 = () => (db.prepare("select count(*) n from agent_mail where to_id = ? and text like '用法有更新%已离队的人也归你管%'").get(boss.id) as { n: number }).n;
+    for (const [v, n] of [['1', 0], ['0', 1]] as const) {
+      q.setMemberTold.run(JSON.stringify({ staff: '旧的说法', 'tidy#v': v }), pmId);
+      tellNews();
+      tellNews();
+      assert.equal(got2(), n);
+    }
 
     // one that somebody else took on isn't for it to let go
     updateProjectMember(user, d.id, d.members[2].id, { canStaff: true });
@@ -1648,32 +1647,19 @@ test('alarms: the lead sets them for anybody, others for themselves; each goes o
     assert.deepEqual([timed.cond, timed.on, timed.nextAt > Date.now()], [null, true, true]);
     assert.equal(runAlarms(Date.now(), idle), 0, 'conditions have no time');
 
-    // a lead from before hears of it once
-    const told = () => (db.prepare("select count(*) n from agent_mail where to_id = ? and text like '新功能%'").get(boss.id) as { n: number }).n;
-    tellAlarms();
-    assert.equal(told(), 0, 'its instructions said so');
-    db.prepare("update project_members set told = '{\"goal\":\"\"}' where session_id = ?").run(boss.id);
-    tellAlarms();
-    tellAlarms();
-    assert.equal(told(), 1);
-    // only said in other words by now: it knows
-    const knows = () => JSON.parse((db.prepare('select told from project_members where session_id = ?').get(boss.id) as { told: string }).told);
+    // what is only said in other words by now is not sent again
+    const told = () => (db.prepare("select count(*) n from agent_mail where to_id = ? and text like '用法有更新%'").get(boss.id) as { n: number }).n;
     const setTold = (o: object) => db.prepare('update project_members set told = ? where session_id = ?').run(JSON.stringify(o), boss.id);
-    setTold({ goal: knows().goal, alarm: '旧的说法', every: '旧的说法', cond: '旧的说法' });
-    tellAlarms();
-    assert.equal(told(), 1, '措辞变了不发');
-    // from before it was noted: its instructions, in the words of then
-    setTold({});
-    db.prepare("update project_members set told = '' where session_id = ?").run(boss.id);
-    db.prepare("update agent_mail set text = replace(text, '可以定闹钟', '你能设闹钟') where to_id = ?").run(boss.id);
-    db.prepare("update agent_mail set status = 'sent' where to_id = ? and text like '%你已加入多 Agent 协作项目%'").run(boss.id);
-    tellAlarms();
-    assert.equal(told(), 1, '旧说明里已经有这些命令');
+    tellNews();
+    assert.equal(told(), 0, 'its instructions said so');
+    setTold({ goal: '', alarm: '旧的说法', every: '旧的说法', cond: '旧的说法' });
+    tellNews();
+    assert.equal(told(), 0, '措辞变了不发');
     setTold({ goal: '', alarm: '旧的说法', every: '旧的说法', cond: '旧的说法', 'cond#v': '0' });
-    tellAlarms();
-    tellAlarms();
-    assert.equal(told(), 2, '功能有了新版本，说一次');
-    const said = db.prepare("select text from agent_mail where to_id = ? and text like '新功能%' order by rowid desc limit 1").get(boss.id) as { text: string };
+    tellNews();
+    tellNews();
+    assert.equal(told(), 1, '功能有了新版本，说一次');
+    const said = db.prepare("select text from agent_mail where to_id = ? and text like '用法有更新%' order by rowid desc limit 1").get(boss.id) as { text: string };
     assert.ok(said.text.includes('--on-error') && !said.text.includes('--patrol'), '只说变了的那项');
   } finally {
     setProjectSessionOpsForTest();
@@ -1950,11 +1936,11 @@ test('projects that shared a folder: the oldest keeps it and has its files writt
     put(b.id, '都登记了.png');
     put(c.id, '都登记了.png');
     db.prepare("update projects set doc_dir = '' where id in (?, ?, ?)").run(a.id, b.id, c.id);
-    // told of the old one: noted, and (the third's) only by what it was sent
+    // told of the old one
     for (const p of [b, c]) for (const m of p.members) {
       const told = JSON.parse(q.projectMemberById.get(m.id)!.told);
       delete told.files;
-      q.setMemberTold.run(p === b ? JSON.stringify(told) : '', m.id);
+      q.setMemberTold.run(JSON.stringify(told), m.id);
       db.prepare("update agent_mail set status = 'sent', text = replace(text, ?, ?) where to_id = ?").run(`.tw-project-${p.id}`, FIRST, m.sessionId);
     }
     const before = fs.readdirSync(at(FIRST), { recursive: true }).sort();
@@ -1988,6 +1974,8 @@ test('projects that shared a folder: the oldest keeps it and has its files writt
     tellFolders();
     assert.deepEqual([a, b, c].map((p) => p.members.map((m) => count(m.sessionId))), [[0, 0], [1, 1], [1, 1]]);
     // one that had left before, and comes back, too
+    const { files: _, ...unaware } = JSON.parse(q.projectMemberById.get(b.members[1].id)!.told);
+    q.setMemberTold.run(JSON.stringify(unaware), b.members[1].id);
     await removeProjectMember(user, b.id, b.members[1].id);
     db.prepare("delete from agent_mail where to_id = ? and text like '本项目的文件夹换了%'").run(b.members[1].sessionId);
     await addProjectMember(user, b.id, { sessionId: b.members[1].sessionId!, roleKeys: ['dev'], roleTitle: '开发' }, undefined, true);

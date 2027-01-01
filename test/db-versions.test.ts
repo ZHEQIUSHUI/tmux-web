@@ -9,17 +9,21 @@ import { build } from 'esbuild';
 import { upgrade } from '../src/server/db-upgrade.js';
 import { tmp } from './helpers.js';
 
-/** The last version without sent_msgs and session_deletes. */
-const OLD = 'f1e34c5';
+/** Programs from before, as they were: what they make of a database, and whether they can go on with ours. */
+const COMMITS = {
+  /** the last that did not count versions: with the tables its other files made */
+  uncounted: '3aa207e',
+  /** the first that did: version 1 */
+  one: '905b3e9',
+  /** the last that took on those without a version: the one people are sent to */
+  bridge: '75cbb72',
+};
+type Version = keyof typeof COMMITS | 'new';
 const git = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8' });
-const haveOld = git('cat-file', '-e', `${OLD}^{commit}`).status === 0;
-const NEW_TABLES = ['sent_msgs', 'session_deletes'];
-/** The last version that did not count versions: with the tables its other files made. */
-const UNCOUNTED = '3aa207e';
-const haveUncounted = git('cat-file', '-e', `${UNCOUNTED}^{commit}`).status === 0;
+const have = Object.values(COMMITS).every((c) => git('cat-file', '-e', `${c}^{commit}`).status === 0);
 
 /** Opens the database in `dir` as that version of the program does, runs `then` with its `db` and `q`, and prints what that returns. */
-async function open(version: 'old' | 'uncounted' | 'new', dir: string, then: string): Promise<any> {
+async function open(version: Version, dir: string, then: string): Promise<any> {
   const out = await program(version);
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const { db, q } = await import(${JSON.stringify(out)}); console.log(JSON.stringify((() => { ${then} })() ?? null))`], {
     env: { PATH: process.env.PATH!, HOME: process.env.HOME!, DATA_DIR: dir },
@@ -30,15 +34,14 @@ async function open(version: 'old' | 'uncounted' | 'new', dir: string, then: str
 }
 
 /** That version's database code, built. */
-async function program(version: 'old' | 'uncounted' | 'new'): Promise<string> {
+async function program(version: Version): Promise<string> {
   const src = path.join(tmp, `src-${version}`);
   // in the project, so that its packages are found
   const out = path.resolve('.test-out', `db-${version}-${process.pid}.mjs`);
   if (!fs.existsSync(out)) {
     fs.mkdirSync(src, { recursive: true });
-    const commit = version === 'old' ? OLD : UNCOUNTED;
-    for (const f of version === 'old' ? ['db.ts', 'config.ts'] : version === 'new' ? ['db.ts', 'db-upgrade.ts', 'config.ts'] : ['db.ts', 'config.ts', 'docs.ts', 'roles.ts'])
-      fs.writeFileSync(path.join(src, f), version === 'new' ? fs.readFileSync(`src/server/${f}`) : git('show', `${commit}:src/server/${f}`).stdout);
+    for (const f of version === 'uncounted' ? ['db.ts', 'config.ts', 'docs.ts', 'roles.ts'] : ['db.ts', 'db-upgrade.ts', 'config.ts'])
+      fs.writeFileSync(path.join(src, f), version === 'new' ? fs.readFileSync(`src/server/${f}`) : git('show', `${COMMITS[version]}:src/server/${f}`).stdout);
     let entry = 'db.ts';
     if (version === 'uncounted') {
       fs.writeFileSync(path.join(src, 'http.ts'), 'export class HttpError extends Error {}');
@@ -70,46 +73,6 @@ const FILL = `
   }
   return [names.length, names.filter((t) => !db.prepare('select 1 from "' + t + '"').get()), db.pragma('foreign_key_check').length];`;
 
-test('a database from before: opened by this version, every table there is as it was, row by row', { skip: !haveOld }, async () => {
-  const dir = fs.mkdtempSync(path.join(tmp, 'was-'));
-  const [n, empty, broken] = await open('old', dir, FILL);
-  assert.ok(n > 15);
-  assert.deepEqual([empty, broken], [[], 0], '每张表都有数据，而且引用都对');
-  // opening tidies up some made-up values: the old version does it too, so that is what to compare with
-  await open('old', dir, '');
-  const before = contents(dir);
-  await open('new', dir, '');
-  const { sent_msgs, session_deletes, docs, project_roles, ...rest } = contents(dir);
-  // columns that came later: empty, and the rest as it was
-  for (const r of rest.projects.rows as { doc_dir?: string }[]) {
-    assert.equal(r.doc_dir, '');
-    delete r.doc_dir;
-  }
-  rest.projects.sql = rest.projects.sql.replace(/, doc_dir text not null default ''/, '');
-  assert.deepEqual(rest, before);
-  assert.deepEqual([sent_msgs.rows, session_deletes.rows], [[], []]);
-});
-
-test('back to the version before: it opens and uses a database this one has worked with', { skip: !haveOld }, async () => {
-  const dir = fs.mkdtempSync(path.join(tmp, 'back-'));
-  await open('old', dir, FILL);
-  await open('new', dir, `
-    q.noteSentMsg.run(1, 'a', 'typing', Date.now()); q.noteSentMsg.run(2, 'b', 'sent', Date.now());
-    q.notePendingDelete.run(1, 'clean', '连不上', 1); q.notePendingDelete.run(2, '', '连不上', 1); q.setDocDir.run('.tw-project-1', 1);`);
-  const left = await open('old', dir, `
-    const had = q.sessions.all().length;
-    q.deleteSession.run(1);
-    q.setNote.run('改过', 2);
-    return [had, q.sessions.all().map((s) => [s.id, s.note]), db.pragma('integrity_check', { simple: true }), db.pragma('foreign_key_check').length];`);
-  assert.deepEqual(left, [2, [[2, '改过']], 'ok', 0]);
-  assert.equal((contents(dir).projects.rows[0] as any).doc_dir, '.tw-project-1', '旧程序不认识它，也不动它');
-  // what the old one deleted took its entries along
-  assert.deepEqual(NEW_TABLES.map((t) => contents(dir)[t].rows.map((r: any) => r.session_id)), [[2], [2]]);
-  // and they can be dropped, and come back empty: with the version taken back too, or the new one takes them for there
-  await open('old', dir, NEW_TABLES.map((t) => `db.exec('drop table ${t}');`).join(' ') + " db.pragma('user_version = 0');");
-  assert.deepEqual(await open('new', dir, 'return [q.pendingDeletes.all().length, q.sessions.all().length]'), [0, 1]);
-});
-
 /** the version this program makes of it */
 const NOW = 2;
 const place = (name: string) => fs.mkdtempSync(path.join(tmp, name));
@@ -123,79 +86,127 @@ const version = (file: string) => {
   }
 };
 const dbIn = (dir: string) => path.join(dir, 'tmux-web.db');
-/** A small one, not of any version of ours, for the steps of a test. */
+/** A small one of version 1, not with any table of ours, for the steps of a test. */
 function small(dir: string, n = 3) {
   const d = new Database(dbIn(dir));
   d.pragma('journal_mode = WAL');
   d.exec('create table t (id integer primary key, a text)');
   for (let i = 1; i <= n; i++) d.prepare('insert into t (a) values (?)').run(`行${i}`);
+  d.pragma('user_version = 1');
   return d;
 }
 const one = (d: Database.Database) => void d.exec('create table if not exists t (id integer primary key, a text)');
 const two = (d: Database.Database) => void d.exec("alter table t add column b text not null default ''");
 
+/** Starts it where it is not to start: what it says. It waits a while before it goes, which isn't waited for. */
+async function refused(dir: string): Promise<string> {
+  const p = spawn(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(await program('new'))}); console.log('started')`], { env: { PATH: process.env.PATH!, HOME: process.env.HOME!, DATA_DIR: dir } });
+  let said = '';
+  p.stdout.on('data', (b) => (said += b));
+  await new Promise<void>((done) => (p.on('exit', () => done()), p.stderr.on('data', (b) => ((said += b), said.includes('\n') && done()))));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(p.exitCode, null, '先等着，不马上退出');
+  p.kill();
+  assert.ok(!said.includes('started'));
+  return said;
+}
+
 test('a new database: made at the current version, and nothing to copy', async () => {
   const dir = place('new-');
   assert.equal(await open('new', dir, "return db.pragma('user_version', { simple: true })"), NOW);
   assert.deepEqual(copies(dir), []);
+  assert.equal(await open('new', dir, "return db.pragma('user_version', { simple: true })"), NOW);
 });
 
-test('there and back: upgraded, used, the program before, upgraded again, and once from the copy', { skip: !haveUncounted }, async () => {
-  const dir = place('rehearsal-');
+test('a new database is the same as one that came all the way, and the program before can use it', { skip: !have }, async () => {
+  const [ours, came] = [place('ours-'), place('came-')];
+  await Promise.all([open('new', ours, FILL), open('uncounted', came, '')]);
+  await open('bridge', came, '');
+  const shape = (dir: string) => {
+    const d = new Database(dbIn(dir), { readonly: true });
+    const all = (d.prepare("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name").all() as { name: string }[]).map(({ name: t }) => [
+      t,
+      (d.pragma(`table_info("${t}")`) as any[]).map(({ cid, ...c }) => c).sort((a, b) => a.name.localeCompare(b.name)),
+      d.pragma(`foreign_key_list("${t}")`),
+      (d.pragma(`index_list("${t}")`) as any[]).map((i) => [i.name, i.unique, i.origin, (d.pragma(`index_info("${i.name}")`) as any[]).map((c) => c.name)]).sort(),
+    ]);
+    d.close();
+    return all;
+  };
+  assert.ok(shape(ours).length > 20);
+  assert.deepEqual(shape(ours), shape(came));
+  const was = contents(ours);
+  assert.deepEqual(await open('bridge', ours, "q.setNote.run('旧程序写的', 2); return [q.sessions.all().length, db.pragma('integrity_check', { simple: true }), db.pragma('foreign_key_check').length]"), [2, 'ok', 0]);
+  (was.sessions.rows[1] as any).note = '旧程序写的';
+  assert.deepEqual(contents(ours), was);
+});
+
+test('without a version: it does not start, says what to do, and nothing is touched; done as it says, all is there', { skip: !have }, async () => {
+  const dir = place('unversioned-');
   const [n, empty, broken] = await open('uncounted', dir, FILL);
   assert.ok(n > 20);
   assert.deepEqual([empty, broken], [[], 0]);
   await open('uncounted', dir, ''); // tidies up made-up values, as every start did
   const before = contents(dir);
-  assert.equal(version(dbIn(dir)), 0);
+  const said = await refused(dir);
+  assert.match(said, /数据库没有升级，服务没有启动：.*没有版本号.*数据没有改动.*git checkout 75cbb72/);
+  assert.deepEqual([contents(dir), version(dbIn(dir)), copies(dir)], [before, 0, []]);
 
-  // up: nothing in it changes, and the copy is the same, whole, and nobody else's to read
+  await open('bridge', dir, '');
+  assert.equal(version(dbIn(dir)), 2);
   await open('new', dir, '');
   assert.deepEqual(contents(dir), before);
-  assert.equal(version(dbIn(dir)), NOW);
-  const [copy, ...more] = copies(dir);
-  assert.match(copy, /^tmux-web-v0-\d{8}-\d{6}\.db$/);
-  assert.deepEqual(more, []);
-  const kept = path.join(dir, 'backups', copy);
-  assert.deepEqual([fs.statSync(kept).mode & 0o777, fs.statSync(path.dirname(kept)).mode & 0o777], [0o600, 0o700]);
-  const other = place('restored-');
-  fs.copyFileSync(kept, dbIn(other));
-  assert.deepEqual(contents(other), before);
-  assert.equal(version(dbIn(other)), 0);
+});
 
-  // used by the new one, then by the one before: each finds what the other wrote
-  await open('new', dir, "q.setNote.run('新程序写的', 1); q.noteSentMsg.run(1, 'x', 'sent', 1);");
-  const seen = await open('uncounted', dir, "const was = q.sessionById.get(1).note; q.setNote.run('旧程序写的', 2); return [was, db.pragma('user_version', { simple: true }), db.pragma('integrity_check', { simple: true }), db.pragma('foreign_key_check').length]");
-  assert.deepEqual(seen, ['新程序写的', NOW, 'ok', 0]);
-  const used = contents(dir);
-  assert.deepEqual(await open('new', dir, 'return [q.sessionById.get(1).note, q.sessionById.get(2).note]'), ['新程序写的', '旧程序写的']);
-  assert.deepEqual(contents(dir), used, '再升级：什么都没变');
-  assert.equal(copies(dir).length, 1, '没有升级就不备份');
+test('without a version, whatever is in it: not taken for a new one', async () => {
+  const dir = place('foreign-');
+  const d = small(dir);
+  d.pragma('user_version = 0');
+  const was = contents(dir);
+  let ran = 0;
+  await assert.rejects(() => upgrade(d, [() => void ran++]), /没有版本号/);
+  assert.deepEqual([ran, d.inTransaction, contents(dir), version(dbIn(dir)), copies(dir)], [0, false, was, 0, []]);
+  d.close();
+});
 
-  // from the copy: the broken one put aside with what belongs to it, the copy in its place
-  for (const f of ['', '-wal', '-shm']) fs.rmSync(dbIn(dir) + f, { force: true });
-  fs.copyFileSync(kept, dbIn(dir));
-  await open('uncounted', dir, '');
-  assert.deepEqual(contents(dir), before, '恢复后旧程序能用');
+test('version 2, as it is in use: opened, nothing in it changes, no copy; back to the program before and here again', { skip: !have }, async () => {
+  const dir = place('two-');
+  await open('bridge', dir, FILL);
+  assert.equal(version(dbIn(dir)), 2);
+  const before = contents(dir);
   await open('new', dir, '');
-  assert.deepEqual(contents(dir), before, '恢复后新程序也能用');
+  assert.deepEqual(contents(dir), before);
+  await open('new', dir, "q.setNote.run('新程序写的', 1)");
+  assert.equal(await open('bridge', dir, "q.setNote.run('旧程序写的', 2); return q.sessionById.get(1).note"), '新程序写的');
+  assert.deepEqual(await open('new', dir, "return [q.sessionById.get(2).note, db.pragma('integrity_check', { simple: true }), db.pragma('foreign_key_check').length]"), ['旧程序写的', 'ok', 0]);
+  assert.deepEqual([version(dbIn(dir)), copies(dir)], [2, []]);
+});
+
+test('of a later version: it starts, says so, and leaves it at that', async () => {
+  const dir = place('later-');
+  await open('new', dir, `${FILL.replace(/return [^]*$/, '')} db.exec('create table later (id integer primary key, a text)'); db.exec("insert into later (a) values ('新的')"); db.exec("alter table sessions add column later text not null default 'x'"); db.pragma('user_version = ${NOW + 5}');`);
+  const before = contents(dir);
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const { q } = await import(${JSON.stringify(await program('new'))}); console.log(q.sessions.all().length)`], { env: { PATH: process.env.PATH!, HOME: process.env.HOME!, DATA_DIR: dir }, encoding: 'utf8' });
+  assert.deepEqual([r.status, r.stdout.trim()], [0, '2']);
+  assert.match(r.stderr, /更新的版本用过的（7，这一版是 2），照常启动/);
+  assert.deepEqual([contents(dir), version(dbIn(dir)), copies(dir)], [before, NOW + 5, []]);
 });
 
 test('steps: each once, in order, only those that are missing', async () => {
   const dir = place('steps-');
   const d = small(dir);
   const ran: string[] = [];
-  const s1 = (x: Database.Database) => (x.memory || ran.push('一'), one(x));
   const s2 = (x: Database.Database) => (x.memory || ran.push('二'), two(x));
-  await upgrade(d, [s1]);
-  await upgrade(d, [s1, s2]);
-  await upgrade(d, [s1, s2]);
-  assert.deepEqual(ran, ['一', '二']);
-  assert.equal(d.pragma('user_version', { simple: true }), 2);
-  assert.deepEqual(copies(dir).map((f) => f.slice(0, 11)), ['tmux-web-v0', 'tmux-web-v1']);
+  const s3 = (x: Database.Database) => (x.memory || ran.push('三'), x.exec('create table u (id integer)'), undefined);
+  await upgrade(d, [one, s2]);
+  await upgrade(d, [one, s2, s3]);
+  await upgrade(d, [one, s2, s3]);
+  assert.deepEqual(ran, ['二', '三']);
+  assert.equal(d.pragma('user_version', { simple: true }), 3);
+  assert.deepEqual(copies(dir).map((f) => f.slice(0, 11)), ['tmux-web-v1', 'tmux-web-v2']);
   // used by a later version: left alone
-  await upgrade(d, [s1]);
-  assert.equal(d.pragma('user_version', { simple: true }), 2);
+  await upgrade(d, [one]);
+  assert.equal(d.pragma('user_version', { simple: true }), 3);
   d.close();
 });
 
@@ -216,7 +227,7 @@ test('a step that fails, or leaves something out: the database is as it was, and
   }
   assert.equal(d.inTransaction, false);
   assert.deepEqual(contents(dir), was);
-  assert.equal(version(dbIn(dir)), 0);
+  assert.equal(version(dbIn(dir)), 1);
   assert.deepEqual(copies(dir), []);
   d.close();
 });
@@ -225,17 +236,17 @@ test('no copy, no upgrade: what is there stays, and a failed one leaves nothing,
   const dir = place('nocopy-');
   const d = small(dir);
   const was = contents(dir);
-  const none = () => assert.deepEqual([contents(dir), version(dbIn(dir)), copies(dir)], [was, 0, []]);
+  const none = () => assert.deepEqual([contents(dir), version(dbIn(dir)), copies(dir)], [was, 1, []]);
   const full = t.mock.method(fs, 'statfsSync', () => ({ bavail: 1, bsize: 4096 }));
-  for (let i = 0; i < 3; i++) await assert.rejects(() => upgrade(d, [one]), /升级前的备份没有做成.*磁盘空间不够/);
+  for (let i = 0; i < 3; i++) await assert.rejects(() => upgrade(d, [one, two]), /升级前的备份没有做成.*磁盘空间不够/);
   full.mock.restore();
   none();
   // it goes wrong with the copy written already
   const stuck = t.mock.method(fs, 'renameSync', () => { throw new Error('写不进去'); });
-  for (let i = 0; i < 3; i++) await assert.rejects(() => upgrade(d, [one]), /写不进去/);
+  for (let i = 0; i < 3; i++) await assert.rejects(() => upgrade(d, [one, two]), /写不进去/);
   stuck.mock.restore();
   none();
-  await upgrade(d, [one]);
+  await upgrade(d, [one, two]);
   assert.equal(copies(dir).length, 1);
   d.close();
 });
@@ -247,8 +258,8 @@ test('a damaged database is not upgraded', async () => {
   fs.writeSync(f, Buffer.alloc(4096, 0x5a), 0, 4096, 4096 * 5);
   fs.closeSync(f);
   const d = new Database(dbIn(dir));
-  await assert.rejects(() => upgrade(d, [one]), /升级前的备份没有做成/);
-  assert.equal(d.pragma('user_version', { simple: true }), 0);
+  await assert.rejects(() => upgrade(d, [one, two]), /升级前的备份没有做成/);
+  assert.equal(d.pragma('user_version', { simple: true }), 1);
   assert.deepEqual(copies(dir), []);
   d.close();
 });
@@ -261,16 +272,16 @@ test('the last three copies stay, those cut off go, and what is not ours is not 
   const others = ['tmux-web.db', 'tmux-web-v0-手动.db', '说明.txt'];
   for (const f of [...mine, ...others, 'tmux-web-v0-20260104-000000.db.part', 'tmux-web-v0-20260104-000000.db.part-journal']) fs.writeFileSync(path.join(b, f), 'x');
   const d = small(dir);
-  await upgrade(d, [one]);
+  await upgrade(d, [one, two]);
   d.close();
   const left = copies(dir);
   assert.equal(left.length, 6);
   for (const f of [...others, mine[1], mine[2]]) assert.ok(left.includes(f), f);
 });
 
-test('two that start at once: the second waits, and one copy is made', { skip: !haveUncounted }, async () => {
+test('two that start at once: the second waits, and one copy is made', { skip: !have }, async () => {
   const dir = place('both-');
-  await open('uncounted', dir, FILL);
+  await open('one', dir, FILL);
   const out = await program('new');
   const run = () =>
     new Promise<number | null>((done) => {
@@ -282,10 +293,10 @@ test('two that start at once: the second waits, and one copy is made', { skip: !
   assert.equal(version(dbIn(dir)), NOW);
 });
 
-test('killed in the middle: the next start goes on from what was there', { skip: !haveUncounted }, async () => {
+test('killed in the middle: the next start goes on from what was there', { skip: !have }, async () => {
   const dir = place('killed-');
-  await open('uncounted', dir, FILL);
-  await open('uncounted', dir, '');
+  await open('one', dir, FILL);
+  await open('one', dir, '');
   const was = contents(dir);
   // gone at the last moment, with everything done but not yet kept
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', `
@@ -295,29 +306,21 @@ test('killed in the middle: the next start goes on from what was there', { skip:
     await import(${JSON.stringify(await program('new'))});`], { env: { PATH: process.env.PATH!, HOME: process.env.HOME!, DATA_DIR: dir }, encoding: 'utf8' });
   assert.equal(r.signal, 'SIGKILL', r.stderr);
   assert.deepEqual(contents(dir), was);
-  assert.equal(version(dbIn(dir)), 0);
+  assert.equal(version(dbIn(dir)), 1);
   await open('new', dir, '');
   assert.deepEqual(contents(dir), was);
   assert.equal(version(dbIn(dir)), NOW);
 });
 
-test('it does not start without its upgrade, says why, and does not hurry to try again', { skip: !haveUncounted }, async () => {
+test('it does not start without its upgrade, says why, and does not hurry to try again', { skip: !have }, async () => {
   const dir = place('stops-');
-  await open('uncounted', dir, '');
+  await open('one', dir, '');
   fs.writeFileSync(path.join(dir, 'backups'), '挡住备份目录');
-  const p = spawn(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(await program('new'))}); console.log('started')`], { env: { PATH: process.env.PATH!, HOME: process.env.HOME!, DATA_DIR: dir } });
-  let said = '';
-  p.stdout.on('data', (b) => (said += b));
-  await new Promise<void>((done) => p.stderr.on('data', (b) => ((said += b), said.includes('\n') && done())));
-  assert.match(said, /数据库没有升级，服务没有启动：升级前的备份没有做成/);
-  await new Promise((r) => setTimeout(r, 300));
-  assert.equal(p.exitCode, null, '先等着，不马上退出');
-  assert.ok(!said.includes('started'));
-  p.kill();
-  assert.equal(version(dbIn(dir)), 0);
+  assert.match(await refused(dir), /数据库没有升级，服务没有启动：升级前的备份没有做成/);
+  assert.equal(version(dbIn(dir)), 1);
 });
 
-test("the lead's 总体方向 becomes the goal where there is none; nothing the person wrote changes, and the old words stay", { skip: !haveUncounted }, async () => {
+test("the lead's 总体方向 becomes the goal where there is none; nothing the person wrote changes, and the old words stay", { skip: !have }, async () => {
   const dir = place('aim-');
   const rows: [string, string][] = [
     ['', '{"aim":" 先稳后快 ","stage":"开发"}'],
@@ -328,7 +331,7 @@ test("the lead's 总体方向 becomes the goal where there is none; nothing the 
     ['', '坏的{'],
     ['只有目标', ''],
   ];
-  await open('uncounted', dir, `db.pragma('foreign_keys = off'); for (const [g, b] of ${JSON.stringify(rows)}) db.prepare('insert into projects (owner_id, name, host_id, cwd, goal, board, created_at, updated_at) values (1, ?, 1, ?, ?, ?, 5, 6)').run('p', '/', g, b);`);
+  await open('one', dir, `db.pragma('foreign_keys = off'); for (const [g, b] of ${JSON.stringify(rows)}) db.prepare('insert into projects (owner_id, name, host_id, cwd, goal, board, created_at, updated_at) values (1, ?, 1, ?, ?, ?, 5, 6)').run('p', '/', g, b);`);
   const was = contents(dir).projects.rows as any[];
   await open('new', dir, '');
   const is = contents(dir).projects.rows as any[];

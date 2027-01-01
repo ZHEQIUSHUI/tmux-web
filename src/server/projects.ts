@@ -67,19 +67,13 @@ import { FIRST, folderOf, newFolder, settleFolder } from './project-folder.js';
 import { makeDir, type NewDir } from './project-dir.js';
 import { BOARD_PARTS, boardOf, goalLine, syncProjectDocs } from './project-md.js';
 import {
-  ALARMS,
-  briefOf,
   buildOnboardingPrompt,
   changesFor,
-  EVERY,
-  FEATURES,
-  knows,
+  newsFor,
+  noteBack,
   noteTold,
   ownFolder,
-  ON_COND,
   shq,
-  TIDYING,
-  TALK,
   toldTo,
   versionsOf,
 } from './project-brief.js';
@@ -808,10 +802,8 @@ export async function addProjectMember(user: UserRow, projectId: number, input: 
   }));
   const added = allRoster.find((r) => r.id === memberId);
   if (added && back) {
-    const knew = toldTo(added, briefOf(proj, added, allRoster));
-    noteTold(proj, added, allRoster); // nothing new to it, so it isn't woken
-    if (!knew.files) noteFolder(added.id, ''); // (but for this: see tellFolders)
-    if (!heardTalk(sess.id)) forgetTalk(added.id); // (and this: see tellTalk)
+    const left = q.formerBySession.get(sess.id, proj.id);
+    noteBack(proj, added, allRoster, left ? toldTo(JSON.parse(left.member)) : {}); // its place isn't news to it, so it isn't woken for that
   }
   else if (added) {
     try {
@@ -1090,70 +1082,19 @@ export function formerMate(sender: SessionRow | null, to: string): string | null
   return proj ? (formerNamed(proj, to)?.sess.name ?? null) : null;
 }
 
-/** Leads from before they could do this are told once, where there is something to tidy up. */
-export function tellTidying() {
-  for (const proj of q.projectsAll.all()) {
-    if (proj.status !== 'active') continue;
-    const left = formerOf(proj);
-    if (!left.length) continue;
-    const members = q.projectMembers.all(proj.id);
-    for (const m of members) {
-      const sess = m.can_staff && m.session_id ? q.sessionById.get(m.session_id) : undefined;
-      if (!sess) continue;
-      const now = briefOf(proj, m, members);
-      const was = toldTo(m, now);
-      // noted without a version: by how it has begun since the first
-      if (knows(was, 'tidy') || (FEATURES.tidy === 1 && was.staff?.includes('已离队的人也归你管'))) continue;
-      try {
-        void dispatch(
-          sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` }, sess.name, `${TIDYING}。\n现在已离队的有：${left.map((x) => x.title).join('、')}。请整理一次：还在干活的召回，确定用不上的删掉，拿不准的留着。不用汇报。`),
-        );
-        q.setMemberTold.run(JSON.stringify({ ...was, staff: now.staff, ...versionsOf(['tidy']) }), m.id);
-      } catch {
-        /* it takes no messages */
-      }
-    }
-  }
-}
-
-/** Leads from before there were alarms, or some kind of them, hear of it, once. */
-export function tellAlarms() {
-  for (const proj of q.projectsAll.all()) {
-    if (proj.status !== 'active') continue;
-    const members = q.projectMembers.all(proj.id);
-    const lead = leadOf(members);
-    const sess = lead?.session_id ? q.sessionById.get(lead.session_id) : undefined;
-    if (!lead || !sess) continue;
-    const was = toldTo(lead, briefOf(proj, lead, members));
-    const news = Object.entries({ alarm: ALARMS, every: EVERY, cond: ON_COND }).filter(([k]) => !knows(was, k));
-    if (!news.length) continue;
-    try {
-      void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` }, sess.name, `新功能，知道就行，不用回复：\n${news.map(([, v]) => v).join('\n')}`));
-      q.setMemberTold.run(JSON.stringify({ ...was, ...Object.fromEntries(news), ...versionsOf(news.map(([k]) => k)) }), lead.id);
-    } catch {
-      /* it takes no messages */
-    }
-  }
-}
-
-/** Has this session been sent it, in whatever team? */
-const heardTalk = (sessionId: number) => !!db.prepare("select 1 from agent_mail where to_id = ? and status in ('queued', 'sent') and instr(text, ?) > 0").get(sessionId, TALK.slice(2));
-
-/** Members from before there was no limit to their messages hear how to use them, once each. */
-export function tellTalk() {
+/** Whoever was told of something that has changed since (FEATURES) hears of it again, once. */
+export function tellNews() {
   for (const proj of q.projectsAll.all()) {
     if (proj.status !== 'active') continue; // (when it goes on)
     const members = q.projectMembers.all(proj.id);
     for (const m of members) {
       const sess = m.session_id ? q.sessionById.get(m.session_id) : undefined;
       if (!sess?.agent_mail) continue;
-      // just joining: its instructions, which say it, are on their way
-      if (!m.told && Date.now() - m.created_at < 10 * 60_000) continue;
-      const was = toldTo(m, briefOf(proj, m, members));
-      if (knows(was, 'talk')) continue;
+      const news = newsFor(proj, m, members);
+      if (!Object.keys(news).length) continue;
       try {
-        if (!heardTalk(sess.id)) void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` }, sess.name, `项目成员之间互发消息不再有条数上限。\n${TALK}。\n这条知道就行，不用回复。`));
-        q.setMemberTold.run(JSON.stringify({ ...was, talk: TALK, ...versionsOf(['talk']) }), m.id);
+        void dispatch(sendMail({ ownerId: proj.owner_id, row: null, label: `项目「${proj.name}」` }, sess.name, `用法有更新，知道就行，不用回复：\n${Object.values(news).join('\n')}`));
+        q.setMemberTold.run(JSON.stringify({ ...toldTo(m), ...news, ...versionsOf(Object.keys(news)) }), m.id);
       } catch {
         /* it takes no messages just now */
       }
@@ -1161,15 +1102,6 @@ export function tellTalk() {
   }
 }
 
-const forgetTalk = (memberId: number) => {
-  const { talk: _, 'talk#v': __, ...told } = JSON.parse(q.projectMemberById.get(memberId)?.told || '{}');
-  q.setMemberTold.run(JSON.stringify(told), memberId);
-};
-
-const noteFolder = (memberId: number, files: string) => {
-  const m = q.projectMemberById.get(memberId);
-  if (m?.told) q.setMemberTold.run(JSON.stringify({ ...JSON.parse(m.told), files }), m.id);
-};
 /** Those whose project got a folder of its own after they had been told of the common one. */
 export function tellFolders() {
   for (const proj of q.projectsAll.all()) {
@@ -1179,7 +1111,7 @@ export function tellFolders() {
       const sess = m.session_id ? q.sessionById.get(m.session_id) : undefined;
       if (!sess?.agent_mail) continue;
       const files = ownFolder(proj.doc_dir);
-      const was = toldTo(m, briefOf(proj, m, members));
+      const was = toldTo(m);
       if (was.files?.includes(`${proj.doc_dir}/`)) continue; // (in whatever words)
       try {
         const dir = proj.cwd.replace(/\/$/, '');
@@ -1219,7 +1151,7 @@ export async function settleFolders(atStart = false): Promise<void> {
 }
 export function startFolders() {
   void settleFolders(true);
-  folderTimer ??= setInterval(() => void settleFolders().then(() => (tellFolders(), tellTalk())), 60_000).unref();
+  folderTimer ??= setInterval(() => void settleFolders().then(() => (tellFolders(), tellNews())), 60_000).unref();
 }
 
 // ---------- broadcast / meeting / status ----------

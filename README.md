@@ -63,6 +63,8 @@ loginctl enable-linger "$USER"   # 不登录也开机启动
 
 服务文件里设置了 `KillMode=process`：重启或停止服务时只结束网页服务这一个进程，tmux 会话和里面的 agent 都会保留。升级时执行 `git pull && npm run build && systemctl --user restart tmux-web`。
 
+从很早的版本（数据库还没有版本号）升级时，新版本不会启动，也不会改数据库，日志里会提示先装过渡版：`git checkout 75cbb72`，构建并启动一次，日志出现「数据库已升级」后，再 `git checkout main` 升到最新。
+
 ## 原理
 
 ```

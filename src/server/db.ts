@@ -138,12 +138,10 @@ export interface ProjectRow {
   base_branch: string;
   folder_id: number | null;
   status: ProjectStatus;
-  pm_heartbeat_min: number;
   /** how many members those with can_staff may have taken on at a time; 0: the default */
   dev_limit: number;
   /** what the lead says of the state of the project (ProjectBoard as JSON), '' before it has */
   board: string;
-  pm_last_ping_at: number;
   /** the folder in its directory with its files (project-folder.ts); '' not decided yet */
   doc_dir: string;
   created_at: number;

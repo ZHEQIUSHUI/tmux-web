@@ -56,9 +56,7 @@ import {
   formerMate,
   recallMember,
   startFolders,
-  tellAlarms,
-  tellTalk,
-  tellTidying,
+  tellNews,
   setBoardParts,
   broadcastProject,
   sayToMember,
@@ -2046,7 +2044,7 @@ watchHeld();
 await restoreAll();
 startAlarms();
 startFolders();
-setTimeout(() => (resumeMail(), tellTidying(), tellAlarms(), tellTalk()), 30_000).unref(); // the sessions are connected by then
+setTimeout(() => (resumeMail(), tellNews()), 30_000).unref(); // the sessions are connected by then
 server.listen(config.port, config.host, () => {
   console.log(`Banyan listening on http://${config.host}:${config.port}`);
 });
