@@ -15,6 +15,7 @@ import { contactText } from './contact';
 import { DOC_INLINE, docText } from './doc-text';
 import { DocShortcuts, DocsModal, type Doc } from './docs';
 import { PinchZoom } from './pinch';
+import { useHand } from './hand';
 import { pastedFiles } from './paste';
 import { onFileDrop } from './upload';
 import { UploadChips, useUploads } from './uploads';
@@ -1390,7 +1391,9 @@ export function ChatView({
   const restoreTop = useRef(cached?.scrollTop ?? null);
   // last scroll position, kept as we go: the element is already gone when we unmount
   const lastTop = useRef<number | null>(cached?.scrollTop ?? null);
-  const anchor = useRef<{ height: number; top: number } | null>(null);
+  // older ones are about to come in above: what is seen then stays where it is
+  const joining = useRef(false);
+  const anchor = useRef<{ el: HTMLElement; id: string; top: number; height: number; at: number } | null>(null);
   // scrolled up a fair way: the ↓ button shows; `unseen`: something new arrived meanwhile
   const [away, setAway] = useState(false);
   const [unseen, setUnseen] = useState(false);
@@ -1434,10 +1437,29 @@ export function ChatView({
   // scrolling up has loaded the gap between them (then they are joined again)
   const behind = useRef(false);
   const held = useRef<{ items: ChatItem[]; page: ChatCache['page']; end: number } | null>(null);
+  // the latest page, when it doesn't join what is being read further up: shown once the reader is back at the end.
+  // `was`: where what is shown ends
+  const ahead = useRef<{ items: ChatItem[]; page: ChatCache['page']; was: number } | null>(null);
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const pageRef = useRef(page);
   pageRef.current = page;
+
+  const showAhead = () => {
+    const a = ahead.current;
+    if (!a) return null;
+    ahead.current = null;
+    held.current = { items: itemsRef.current, page: pageRef.current!, end: a.was };
+    setItems(a.items);
+    setPage(a.page);
+    return a.page;
+  };
+  /** The latest page in place of what is shown, which ends before it at `was`: at once, or when who reads further up is done. */
+  const skipTo = (items: ChatItem[], page: ChatCache['page'], was: number) => {
+    ahead.current = { items, page, was };
+    if (stick.current && !hand.busy()) showAhead();
+    else setUnseen(true);
+  };
 
   // initial page (tail of the log), then the live stream from where it ended
   useEffect(() => {
@@ -1455,10 +1477,12 @@ export function ChatView({
             msg: (fresh: ChatItem[], to) => {
               if (to) endRef.current = to;
               if (fresh.length) {
-                setItems((cur) => {
+                const add = (cur: ChatItem[]) => {
                   const seen = new Set(cur.map((i) => i.id));
                   return [...cur, ...fresh.filter((i) => !seen.has(i.id))];
-                });
+                };
+                if (ahead.current) ahead.current.items = add(ahead.current.items);
+                else setItems(add);
                 arrived(id, fresh, logRef.current, true);
               }
               setPage((pg) => (pg && pg.pending ? { ...pg, pending: false } : pg));
@@ -1474,6 +1498,7 @@ export function ChatView({
               clearPending(id);
               logRef.current = undefined;
               held.current = null;
+              ahead.current = null;
               setGeneration((g) => g + 1);
             },
             behind: () => {
@@ -1498,13 +1523,13 @@ export function ChatView({
           if (cancelled) return;
           const j = joinTail(cached, p);
           arrived(id, p.items, p.log, false);
-          if (j.page !== cached.page) {
-            stick.current = true; // replaced, not joined: start at the bottom
-            // the same conversation: the cached part joins on again once scrolling up gets there
-            if (cached.log && p.log === cached.log && cached.items.length) held.current = { items: cached.items, page: cached.page, end: cached.end };
+          // replaced, not joined; the same conversation: the cached part joins on again once scrolling up gets there
+          if (j.page !== cached.page && cached.log && p.log === cached.log && cached.items.length) skipTo(j.items, j.page, cached.end);
+          else {
+            if (j.page !== cached.page) stick.current = true;
+            setItems(j.items);
+            setPage(j.page);
           }
-          setItems(j.items);
-          setPage(j.page);
           logRef.current = p.log;
           begin(p.end);
         })
@@ -1514,15 +1539,17 @@ export function ChatView({
       // far behind: the latest page, joined to what's shown when they meet, else shown on its own
       // with what was there held for when scrolling up reaches it
       behind.current = false;
-      const was = { items: itemsRef.current, page: pageRef.current, end: endRef.current };
+      const was = { items: itemsRef.current, page: pageRef.current, end: ahead.current?.was ?? endRef.current };
       api<Page>('GET', `/_tw/api/sessions/${id}/messages?limit=30`)
         .then((p) => {
           if (cancelled) return;
           arrived(id, p.items, p.log, false);
+          ahead.current = null;
           if (p.log === logRef.current && p.start <= was.end && was.items.length) {
             setItems([...was.items, ...p.items.filter((i) => offsetOf(i) >= was.end)]);
+          } else if (p.log === logRef.current && was.items.length && was.page) {
+            skipTo(p.items, { start: p.start, hasMore: p.hasMore, pending: !!p.pending, gone: p.gone }, was.end);
           } else {
-            if (p.log === logRef.current && was.items.length && was.page) held.current = { items: was.items, page: was.page, end: was.end };
             stick.current = true;
             setItems(p.items);
             setPage({ start: p.start, hasMore: p.hasMore, pending: !!p.pending, gone: p.gone });
@@ -1530,11 +1557,12 @@ export function ChatView({
           logRef.current = p.log;
           begin(p.end);
         })
-        .catch(() => !cancelled && begin(was.end));
+        .catch(() => !cancelled && begin(endRef.current));
     } else {
       // starting over (another conversation): what's shown stays up until the new page is here
       stick.current = true;
       held.current = null;
+      ahead.current = null;
       api<Page>('GET', `/_tw/api/sessions/${id}/messages?limit=30`)
         .then((p) => {
           if (cancelled) return;
@@ -1555,7 +1583,7 @@ export function ChatView({
   // remember the view for next time
   useEffect(() => {
     if (!page) return;
-    putCache(id, { items, page, end: endRef.current, at: Date.now(), scrollTop: chatCache.get(id)?.scrollTop ?? null, topAt: chatCache.get(id)?.topAt, claude, activityAt: Math.max(session.activityAt, Date.now()), log: logRef.current });
+    putCache(id, { items, page, end: ahead.current?.was ?? endRef.current, at: Date.now(), scrollTop: chatCache.get(id)?.scrollTop ?? null, topAt: chatCache.get(id)?.topAt, claude, activityAt: Math.max(session.activityAt, Date.now()), log: logRef.current });
   }, [items, page, claude]);
   useEffect(
     () => () => {
@@ -1769,13 +1797,28 @@ export function ChatView({
     runCommand('/rewind');
   };
 
-  const loadOlder = useCallback(async () => {
-    if (!page?.hasMore || loadingOlder) return;
+  // one at a time; after one that didn't come there is a pause, longer each time, before the next by itself
+  const older = useRef<{ busy: boolean; failed: number; timer?: ReturnType<typeof setTimeout> }>({ busy: false, failed: 0 });
+  const [olderFailed, setOlderFailed] = useState(false);
+  useEffect(() => () => clearTimeout(older.current.timer), []);
+  const nearTop = () => !!scroller.current && scroller.current.scrollTop < 200;
+  const loadOlder = async () => {
+    const o = older.current;
+    const pg = pageRef.current;
+    if (!pg?.hasMore || o.busy) return;
+    o.busy = true;
+    clearTimeout(o.timer);
+    o.timer = undefined;
     setLoadingOlder(true);
     try {
-      const p = await api<Page>('GET', `/_tw/api/sessions/${id}/messages?before=${page.start}&limit=30`);
-      const el = scroller.current!;
-      anchor.current = { height: el.scrollHeight, top: el.scrollTop };
+      const p = await api<Page>('GET', `/_tw/api/sessions/${id}/messages?before=${pg.start}&limit=30`, undefined, { timeoutMs: 20_000 });
+      o.failed = 0;
+      setOlderFailed(false);
+      // put in above what is read, it has to be scrolled by as much: not under a finger
+      await hand.rest();
+      // something else has been loaded in the meantime (a jump, another conversation)
+      if (!mountedRef.current || pageRef.current?.start !== pg.start) return;
+      joining.current = true;
       const h = held.current;
       if (h && p.start <= h.end) {
         // the gap is filled: what was shown before joins on again, no need to load it twice
@@ -1786,12 +1829,18 @@ export function ChatView({
         setItems((cur) => [...p.items, ...cur]);
         setPage((pg) => ({ ...pg!, start: p.start, hasMore: p.hasMore }));
       }
-    } catch (e: any) {
-      setError(e.message);
+    } catch {
+      if (!mountedRef.current) return;
+      setOlderFailed(true); // said on the button itself: a message below would change the height of it all
+      o.timer = setTimeout(() => {
+        o.timer = undefined;
+        if (nearTop()) void loadOlder();
+      }, Math.min(30_000, 3000 * 2 ** o.failed++));
     } finally {
-      setLoadingOlder(false);
+      o.busy = false;
+      if (mountedRef.current) setLoadingOlder(false);
     }
-  }, [id, page, loadingOlder]);
+  };
 
   const expand = async (it: ChatItem) => {
     const off = it.id.split(':')[0];
@@ -1853,6 +1902,7 @@ export function ChatView({
       onJumpHandled?.();
     };
 
+    if (ahead.current) return void showAhead(); // what is looked for may be in there; this runs again with it
     const found = resolveJumpItemId(items, jumpReq, { pageStart: page.start, hasMore: page.hasMore });
     if (found) {
       finish(found);
@@ -1902,10 +1952,11 @@ export function ChatView({
 
   const jump = async (hitId: string) => {
     const off = Number(hitId.split(':')[0]);
-    if (page?.hasMore && off < page.start) {
+    const from = (ahead.current && off >= ahead.current.was && showAhead()) || page;
+    if (from?.hasMore && off < from.start) {
       setLoadingOlder(true);
       try {
-        const p = await api<Page>('GET', `/_tw/api/sessions/${id}/messages?before=${page.start}&limit=10&until=${off}`);
+        const p = await api<Page>('GET', `/_tw/api/sessions/${id}/messages?before=${from.start}&limit=10&until=${off}`);
         if (held.current && p.start <= held.current.end) held.current = null; // loaded past it already
         setItems((cur) => [...p.items, ...cur]);
         setPage((pg) => ({ ...pg!, start: p.start, hasMore: p.hasMore }));
@@ -1923,18 +1974,46 @@ export function ChatView({
     setHit(hitId);
   };
 
+  // Who scrolls: as long as a finger is on it, or it still runs on, only that does. What the page would do waits until
+  // it is at rest.
+  const wrote = useRef(-1); // where the page itself has put it
+  const put = (el: HTMLElement, top: number) => {
+    el.scrollTop = top;
+    lastTop.current = wrote.current = el.scrollTop;
+  };
+  const follow = () => {
+    const el = scroller.current;
+    if (!el || !stick.current || hand.busy()) return;
+    if (ahead.current) showAhead();
+    put(el, el.scrollHeight);
+  };
+  const hand = useHand(scroller, () => {
+    follow();
+    if (!stick.current && nearTop() && pageRef.current?.hasMore && !older.current.timer) void loadOlder();
+  });
+
+  // measured right before the older ones are drawn: the first message on screen
+  if (joining.current && scroller.current) {
+    joining.current = false;
+    const el = scroller.current;
+    const top = el.getBoundingClientRect().top;
+    const seen = [...el.querySelectorAll<HTMLElement>('.messages > [data-id]')].find((m) => m.getBoundingClientRect().bottom > top);
+    if (seen) anchor.current = { el: seen, id: seen.dataset.id!, top: seen.getBoundingClientRect().top, height: el.scrollHeight, at: el.scrollTop };
+  }
   // keep the view pinned to the bottom unless the user scrolled up; keep position when prepending
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
+    const a = anchor.current;
+    anchor.current = null;
     if (restoreTop.current !== null) {
-      el.scrollTop = restoreTop.current;
+      put(el, restoreTop.current);
       if (cached?.topAt) bringToTop(el, cached.topAt);
       restoreTop.current = null;
-    } else if (anchor.current) {
-      el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height);
-      anchor.current = null;
-    } else if (stick.current) el.scrollTop = el.scrollHeight;
+    } else if (a) {
+      const now = a.el.isConnected ? a.el : el.querySelector(`.messages > [data-id="${a.id}"]`);
+      put(el, now ? el.scrollTop + (now.getBoundingClientRect().top - a.top) / scaleOf(el) : a.at + el.scrollHeight - a.height);
+    } else follow();
     if (jumpTo.current) {
       const target = el.querySelector(`[data-id="${jumpTo.current}"]`);
       jumpTo.current = null;
@@ -1955,7 +2034,7 @@ export function ChatView({
     if (!el) return;
     const o = new ResizeObserver(() => {
       fitted.current = { size: sizeOf(el), until: Date.now() + 800 };
-      if (stick.current) el.scrollTop = el.scrollHeight;
+      follow();
     });
     o.observe(el);
     return () => o.disconnect();
@@ -1975,6 +2054,7 @@ export function ChatView({
     byHand();
     stick.current = true;
     setUnseen(false);
+    if (showAhead()) return; // drawn at its end
     // a long way: jump most of it, glide the rest
     if (el.scrollHeight - el.scrollTop - el.clientHeight > el.clientHeight * 3) el.scrollTop = el.scrollHeight - el.clientHeight * 2;
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
@@ -1982,16 +2062,27 @@ export function ChatView({
 
   const onScroll = () => {
     const el = scroller.current!;
-    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (stick.current && (sizeOf(el) !== fitted.current.size || Date.now() < fitted.current.until)) {
-      if (gap > 1) el.scrollTop = el.scrollHeight;
+    const top = el.scrollTop;
+    const up = top < (lastTop.current ?? 0) - 0.5;
+    const gap = el.scrollHeight - top - el.clientHeight;
+    const byPage = Math.abs(top - wrote.current) < 1;
+    const held = hand.busy();
+    if (stick.current && !held && (sizeOf(el) !== fitted.current.size || Date.now() < fitted.current.until)) {
+      if (gap > 1) put(el, el.scrollHeight);
       return;
     }
-    stick.current = gap < 60;
+    wrote.current = -1;
+    // it runs on after the finger, or glides; being at the end already is no reason to wait
+    if (!byPage && (held || gap > 2)) hand.moved();
+    // A finger that pulls it up a little wants to read there. Without one (the browser brings something into view) it
+    // takes more; and with two it is about the size.
+    if (gap <= 2) stick.current = true;
+    else if (hand.pinching()) stick.current = gap < 60;
+    else if (up && !byPage && (held || gap >= 60)) stick.current = false;
     setAway(gap > 300);
-    if (gap < 60) setUnseen(false);
-    lastTop.current = el.scrollTop;
-    if (el.scrollTop < 200 && page?.hasMore && !loadingOlder) loadOlder();
+    if (stick.current) setUnseen(false);
+    lastTop.current = top;
+    if (top < 200 && pageRef.current?.hasMore && !older.current.timer) void loadOlder();
   };
 
   const blocks = useMemo(() => groupItems(items), [items]);
@@ -2064,8 +2155,8 @@ export function ChatView({
       <div class="scroller" ref={scroller} onScroll={onScroll} onTouchStart={byHand} onWheel={byHand}>
         <div class="messages" ref={messages}>
           {page?.hasMore && (
-            <button class="older" onClick={loadOlder} disabled={loadingOlder}>
-              {loadingOlder ? '加载中…' : '加载更早的消息'}
+            <button class="older" onClick={() => void loadOlder()} disabled={loadingOlder}>
+              {loadingOlder ? '加载中…' : olderFailed ? '没加载出来，点这里重试' : '加载更早的消息'}
             </button>
           )}
           {page && !items.length && (
@@ -2275,7 +2366,7 @@ export function ChatView({
           )}
         </div>
       </div>
-      {away && (
+      {(away || unseen) && (
         // beside what two fingers make smaller or bigger, not in it: there an iPhone lost its place
         <div
           class="to-bottom-wrap"

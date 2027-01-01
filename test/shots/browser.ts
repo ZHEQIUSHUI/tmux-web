@@ -240,6 +240,22 @@ export class Tab {
     for (let i = 1; i <= 5; i++) await this.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(from * (1 + ((times - 1) * i) / 5)) });
     if (lift) await this.lift();
   }
+  /** One finger in the middle of it, pulled down by this much (up: less than nothing), 4 px a frame; `lift`: and off again. Doesn't wait for the page to be at rest. */
+  async drag(selector: string, by: number, lift = true) {
+    const [x, y] = await this.eval<number[]>(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    const at = (d: number) => [{ x, y: y - by / 2 + d, id: 0 }];
+    await this.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) });
+    for (let d = 4; d <= Math.abs(by); d += 4) {
+      await this.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(Math.sign(by) * d) });
+      await this.eval(`new Promise((r) => requestAnimationFrame(() => r()))`);
+    }
+    if (lift) await this.lift();
+  }
+  /** A mouse's wheel turned over the middle of it. */
+  async wheel(selector: string, by: number) {
+    const [x, y] = await this.eval<number[]>(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    await this.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: by });
+  }
   lift = () => this.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 
   /**

@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { Browser, type Tab, type View } from './browser';
+import { LONG_CHAT } from './long-chat';
 import { ANSWERS, FILE_TEXT, live, NOW, PDF, TERMINAL } from './data';
 
 const HOME = 'http://banyan.test/';
@@ -144,13 +145,16 @@ const WATCH = `(() => {
 async function readUp(t: Tab) {
   await t.see('.msg table');
   await t.rest();
-  await t.eval(`(() => {
+  await t.eval(`(async () => {
     const more = document.createElement('div');
     more.style.cssText = 'flex: none; height: 6000px';
     document.querySelector('.messages').append(more);
     const e = document.querySelector('.scroller');
-    e.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
-    e.scrollTop = 200;
+    for (const to of [e.scrollHeight, 200]) {
+      e.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+      e.scrollTop = to;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }
   })()`);
   await t.see('.to-bottom');
   await t.rest();
@@ -176,6 +180,30 @@ async function unmoved(t: Tab, what: string, zoomed: string, times: number) {
 }
 /** ↓ stands this far from the corner of its conversation: from its right edge, and from what is below. */
 const cornered = (t: Tab) => t.until('右下角的 ↓', `(() => { const b = document.querySelector('.to-bottom').getBoundingClientRect(), c = document.querySelector('.to-bottom').closest('.chat'), r = c.getBoundingClientRect(), below = c.querySelector('.composer').getBoundingClientRect(); return b.width === 40 && Math.abs(below.top - b.bottom - 14) < 2 && Math.abs(r.right - Math.max(0, r.width - 860) / 2 - b.right - 16) < 1; })()`);
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** The long conversation of long-chat.ts, at this size, at its end. */
+async function longChat(t: Tab, z = 1) {
+  await t.reload(`localStorage.setItem('tw:sizes', '${z === 1 ? '[]' : `[["chat",${z}]]`}');${LONG_CHAT}`);
+  await t.until('长对话', `long.seen().length > 2`);
+  await t.rest();
+  await atEnd(t);
+}
+/** As drawn since `long.watch()`: it went down with the finger, this far at least, and never back; and the page kept its hands off. */
+async function oneWay(t: Tab, least: number) {
+  const { moves, meddled } = await t.eval<{ moves: (number | string)[]; meddled: number }>(`({ moves: long.moves(), meddled: long.meddled })`);
+  const back = moves.filter((m) => typeof m === 'string' || m < -0.6);
+  if (back.length) throw new Error(`往上拖时被拽回 ${back.length} 次（共 ${moves.length} 帧）：${back.slice(0, 5).join('、')}`);
+  const far = moves.reduce<number>((a, m) => a + Number(m), 0);
+  if (far < least) throw new Error(`往上拖不动：只走了 ${far}，应有 ${least}`);
+  if (meddled) throw new Error(`手指按着时，程序动了 ${meddled} 次滚动位置`);
+}
+const follows = async (t: Tab) => {
+  for (let i = 0; i < 3; i++) {
+    const was = await t.eval<number>(`long.last`);
+    await t.until('新的消息', `long.last > ${was + 1}`);
+    await atEnd(t);
+  }
+};
 const termFont = (t: Tab, px: number) => t.until(`终端字号 ${px}`, `Math.abs(parseFloat(getComputedStyle(document.querySelector('.xterm-rows')).fontSize) - ${px}) < 0.01`);
 const PAGES: Shot[] = [
   { name: '登录', out: true, go: (t) => t.see('.login-form') },
@@ -291,6 +319,7 @@ const PAGES: Shot[] = [
       await t.until('↓ 收起', `!document.querySelector('.to-bottom')`);
       await atEnd(t);
       await readUp(t);
+      await chip(t, false);
     },
   })),
   {
@@ -300,6 +329,133 @@ const PAGES: Shot[] = [
     go: async (t) => {
       await t.see('.fv-text');
       await unmoved(t, '.fv-file-head', '.fv-body', 0.42);
+    },
+  },
+  ...[1, 0.42].map((z): Shot => ({
+    // (the page is never at rest while the agent works: nothing here waits for that)
+    name: `正在输出时往上翻-${z * 100}%`,
+    hash: '#/s/1',
+    phone: true,
+    go: async (t) => {
+      await longChat(t, z);
+      await t.eval(`long.work()`);
+      await follows(t);
+      await t.eval(`long.watch()`);
+      await t.drag('.scroller', 320);
+      await pause(400);
+      await oneWay(t, 250);
+      // only a little: it stays there too
+      await t.eval(`document.querySelector('.to-bottom').click()`);
+      await pause(900);
+      await follows(t);
+      await t.eval(`long.watch()`);
+      await t.drag('.scroller', 48);
+      await pause(400);
+      await oneWay(t, 20);
+      // back to the end by hand: it follows again
+      await t.eval(`long.rest()`);
+      await pause(300);
+      for (let i = 0; i < 12 && (await t.eval(`(() => { const e = long.box(); return e.scrollHeight - e.clientHeight - e.scrollTop > 2; })()`)); i++) await t.drag('.scroller', -400);
+      await pause(300);
+      await t.eval(`long.work()`);
+      await follows(t);
+      await t.drag('.scroller', 320);
+      await t.eval(`long.rest()`);
+      await t.until('↓', `!!document.querySelector('.to-bottom')`);
+      // how much has been said by now depends on the machine: the picture is of another one
+      await t.eval(`location.hash = '#/s/2'`);
+      await t.until('另一个会话', `!document.querySelector('[data-id]')`);
+      await chip(t, false);
+    },
+  })),
+  {
+    name: '长对话里滚轮、搜索和发消息',
+    hash: '#/s/1',
+    go: async (t, phone) => {
+      if (phone) return;
+      await longChat(t);
+      await t.eval(`long.work()`);
+      await follows(t);
+      await t.eval(`long.watch()`);
+      for (let i = 0; i < 6; i++) (await t.wheel('.scroller', -60), await pause(60));
+      await pause(300);
+      await oneWay(t, 250);
+      await t.eval(`long.rest()`);
+      await t.click('搜索聊天记录', '.pane-head');
+      await t.type('.chat-search input', '8950');
+      await t.press('.cs-list li');
+      await t.until('搜到的更早消息', `(() => { const e = document.querySelector('[data-id="895000:0"]'), b = long.box().getBoundingClientRect(), r = e?.getBoundingClientRect(); return !!r && r.top > b.top && r.bottom < b.bottom; })()`);
+      await t.type('.composer textarea', '继续');
+      await t.click('发送', '.composer');
+      await t.until('发出的消息', `document.querySelector('.msg.pending')?.innerText.includes('继续')`);
+      await atEnd(t);
+    },
+  },
+  {
+    name: '更早的消息晚到时按着手指',
+    hash: '#/s/1',
+    phone: true,
+    go: async (t) => {
+      await longChat(t);
+      await t.eval(`(() => { long.late = 500; const e = long.box(); e.dispatchEvent(new WheelEvent('wheel')); e.scrollTop = 260; })()`);
+      await pause(300);
+      await t.eval(`long.watch()`);
+      await t.drag('.scroller', 120, false);
+      await t.until('回来的更早消息', `long.answered === 1`);
+      await pause(300);
+      await oneWay(t, 90);
+      await t.eval(`(() => { const e = long.seen()[1]; window.read = [e.dataset.id, e.getBoundingClientRect().top]; long.watch(); })()`);
+      await t.lift();
+      await t.until('放进来的更早消息', `!!document.querySelector('[data-id="896900:0"]')`);
+      await pause(300);
+      const off = await t.eval<number>(`document.querySelector('[data-id="' + read[0] + '"]').getBoundingClientRect().top - read[1]`);
+      if (Math.abs(off) > 1) throw new Error(`更早的消息放进来时，看着的那条动了 ${off}`);
+      const moves = await t.eval<(number | string)[]>(`long.moves()`);
+      if (moves.some((m) => typeof m === 'string' || Math.abs(m) > 1)) throw new Error(`更早的消息放进来时闪了一下：${moves.filter((m) => m)}`);
+    },
+  },
+  {
+    name: '更早的消息加载失败',
+    hash: '#/s/1',
+    phone: true,
+    go: async (t) => {
+      await longChat(t);
+      await t.eval(`(() => { long.fails = true; const e = long.box(); e.dispatchEvent(new WheelEvent('wheel')); e.scrollTop = 120; })()`);
+      await t.until('没加载出来', `document.querySelector('.older').textContent.includes('重试')`);
+      for (let i = 0; i < 4; i++) await t.drag('.scroller', i % 2 ? -60 : 60);
+      const asked = await t.eval<number>(`long.asked`);
+      if (asked !== 1) throw new Error(`失败后马上又请求，共 ${asked} 次`);
+      await t.shot();
+      await t.eval(`long.fails = false`);
+      await t.until('自己再试一次', `!!document.querySelector('[data-id="896900:0"]')`);
+      await t.rest();
+      await t.eval(`(() => { const e = long.box(); e.dispatchEvent(new WheelEvent('wheel')); e.scrollTop = e.scrollHeight; })()`);
+    },
+  },
+  {
+    // too much was missed: the latest page doesn't join what is being read
+    name: '往上翻时断线太久',
+    hash: '#/s/1',
+    phone: true,
+    go: async (t) => {
+      await longChat(t);
+      await t.drag('.scroller', 320);
+      await t.rest();
+      await t.eval(`(() => { window.read = long.seen()[1].dataset.id; long.watch(); long.last += 60; long.push('behind', null); })()`);
+      await t.until('小红点', `!!document.querySelector('.to-bottom.unseen')`);
+      await pause(300);
+      await oneWay(t, 0);
+      await t.eval(`long.say()`);
+      await t.press('.to-bottom');
+      await t.until('最新的', `!!document.querySelector('[data-id="906000:0"]') && !document.querySelector('.to-bottom')`);
+      await atEnd(t);
+      // and up again: what was read before is joined on
+      for (let i = 0; i < 4 && !(await t.eval(`!!document.querySelector('[data-id="' + read + '"]')`)); i++) {
+        await t.eval(`(() => { const e = long.box(); e.dispatchEvent(new WheelEvent('wheel')); e.scrollTop = 50; })()`);
+        await pause(500);
+      }
+      const ids = await t.eval<number[]>(`[...document.querySelectorAll('.messages > [data-id]')].map((e) => parseInt(e.dataset.id) / 100)`);
+      if (ids.some((n, i) => i && n !== ids[i - 1] + 1) || !ids.includes(8999)) throw new Error(`中间缺了或重了：${ids}`);
     },
   },
   {
